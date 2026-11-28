@@ -24,6 +24,7 @@ func SetupRoutes(
 
 	protected := router.Group("")
 	protected.Use(authMiddleware)
+	protected.GET("/internal/media/access", postController.CanAccessMedia)
 
 	// Estas se quedan igual porque están en la ruta base /posts, no en /api/v1/posts
 	protected.POST("/posts/:postId/likes", likeController.AddLike)

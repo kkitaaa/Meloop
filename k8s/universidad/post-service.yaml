@@ -37,6 +37,8 @@ spec:
                 secretKeyRef:
                   name: post-service-secrets
                   key: DATABASE_URL
+            - name: AUTH_SERVICE_URL
+              value: "http://auth-service.meloop.svc.cluster.local:8083"
             - name: RABBITMQ_URL
               valueFrom:
                 secretKeyRef:

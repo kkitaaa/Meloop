@@ -17,6 +17,24 @@ type mockStorageRepository struct {
 	deleteObjectFunc         func(ctx context.Context, objectKey string) error
 }
 
+type mockMediaAccessAuthorizer struct {
+	profileAllowed bool
+	postAllowed    bool
+	err            error
+	profileCalls   int
+	postCalls      int
+}
+
+func (m *mockMediaAccessAuthorizer) CanAccessProfileMedia(_ context.Context, _, _, _, _, _ string) (bool, error) {
+	m.profileCalls++
+	return m.profileAllowed, m.err
+}
+
+func (m *mockMediaAccessAuthorizer) CanAccessPostMedia(_ context.Context, _, _, _ string) (bool, error) {
+	m.postCalls++
+	return m.postAllowed, m.err
+}
+
 func (m *mockStorageRepository) GeneratePresignedUploadURL(ctx context.Context, objectKey, contentType string, expires time.Duration) (string, error) {
 	if m.presignedUploadURLFunc != nil {
 		return m.presignedUploadURLFunc(ctx, objectKey, contentType, expires)
@@ -270,8 +288,9 @@ func TestVerifyMedia(t *testing.T) {
 func TestCreatePresignedDownload(t *testing.T) {
 	t.Run("Genera enlace para objeto existente", func(t *testing.T) {
 		repo := &mockStorageRepository{}
-		srv := NewMediaService(repo)
-		resp, err := srv.CreatePresignedDownload(context.Background(), "usr-1", "profiles/usr-1/avatar.png")
+		authorizer := &mockMediaAccessAuthorizer{profileAllowed: true}
+		srv := NewMediaService(repo, authorizer)
+		resp, err := srv.CreatePresignedDownload(context.Background(), "usr-1", "profiles/usr-1/avatar.png", "Bearer valid")
 		if err != nil {
 			t.Fatalf("error inesperado: %v", err)
 		}
@@ -281,13 +300,14 @@ func TestCreatePresignedDownload(t *testing.T) {
 	})
 
 	t.Run("Rechaza claves fuera de los prefijos multimedia", func(t *testing.T) {
-		srv := NewMediaService(&mockStorageRepository{})
+		srv := NewMediaService(&mockStorageRepository{}, &mockMediaAccessAuthorizer{})
 		for _, key := range []string{
 			"private/secrets.txt",
 			"profiles/usr-1/../private.txt",
 			`profiles\usr-1\avatar.png`,
+			"profiles/usr-1/",
 		} {
-			_, err := srv.CreatePresignedDownload(context.Background(), "usr-1", key)
+			_, err := srv.CreatePresignedDownload(context.Background(), "usr-1", key, "Bearer valid")
 			var validationErr *ValidationError
 			if !errors.As(err, &validationErr) || validationErr.Issue != "invalid_path" {
 				t.Errorf("clave %q: se esperaba invalid_path, se obtuvo: %v", key, err)
@@ -301,10 +321,41 @@ func TestCreatePresignedDownload(t *testing.T) {
 				return false, 0, "", nil
 			},
 		}
-		srv := NewMediaService(repo)
-		_, err := srv.CreatePresignedDownload(context.Background(), "usr-1", "posts/usr-1/missing.png")
+		srv := NewMediaService(repo, &mockMediaAccessAuthorizer{postAllowed: true})
+		_, err := srv.CreatePresignedDownload(context.Background(), "usr-1", "posts/usr-1/missing.png", "Bearer valid")
 		if !errors.Is(err, ErrObjectNotFound) {
 			t.Fatalf("se esperaba ErrObjectNotFound, se obtuvo: %v", err)
+		}
+	})
+
+	t.Run("Rechaza archivo ajeno antes de consultar MinIO", func(t *testing.T) {
+		existenceChecks := 0
+		repo := &mockStorageRepository{
+			objectExistsFunc: func(context.Context, string) (bool, int64, string, error) {
+				existenceChecks++
+				return true, 1, "image/png", nil
+			},
+		}
+		authorizer := &mockMediaAccessAuthorizer{}
+		srv := NewMediaService(repo, authorizer)
+		_, err := srv.CreatePresignedDownload(context.Background(), "usr-2", "profiles/usr-1/avatar.png", "Bearer valid")
+		if !errors.Is(err, ErrAccessDenied) {
+			t.Fatalf("se esperaba ErrAccessDenied, se obtuvo: %v", err)
+		}
+		if existenceChecks != 0 {
+			t.Fatal("no se debía consultar MinIO para un objeto no autorizado")
+		}
+	})
+
+	t.Run("Verifica permisos de publicaciones y falla cerrado si el servicio no responde", func(t *testing.T) {
+		authorizer := &mockMediaAccessAuthorizer{err: errors.New("post-service unavailable")}
+		srv := NewMediaService(&mockStorageRepository{}, authorizer)
+		_, err := srv.CreatePresignedDownload(context.Background(), "usr-2", "posts/usr-1/post.png", "Bearer valid")
+		if !errors.Is(err, ErrAuthorizationUnavailable) {
+			t.Fatalf("se esperaba ErrAuthorizationUnavailable, se obtuvo: %v", err)
+		}
+		if authorizer.postCalls != 1 || authorizer.profileCalls != 0 {
+			t.Fatalf("se consultó el autorizador incorrecto: %+v", authorizer)
 		}
 	})
 }

@@ -16,8 +16,17 @@ import (
 
 type mockMediaService struct {
 	createPresignedUploadFunc   func(ctx context.Context, userID string, req *models.PresignedUploadRequest) (*models.PresignedUploadResponse, error)
-	createPresignedDownloadFunc func(ctx context.Context, userID, objectKey string) (*models.PresignedDownloadResponse, error)
+	createPresignedDownloadFunc func(ctx context.Context, userID, objectKey, authorization string) (*models.PresignedDownloadResponse, error)
 	verifyMediaFunc             func(ctx context.Context, objectKey string) (*models.VerifyMediaResponse, error)
+}
+
+type mockSessionVerifier struct{}
+
+func (mockSessionVerifier) AuthenticatedUserID(_ context.Context, authorization string) (string, error) {
+	if authorization != "Bearer valid-session" {
+		return "", ErrInvalidSession
+	}
+	return "usr-authenticated", nil
 }
 
 func (m *mockMediaService) CreatePresignedUpload(ctx context.Context, userID string, req *models.PresignedUploadRequest) (*models.PresignedUploadResponse, error) {
@@ -44,9 +53,9 @@ func (m *mockMediaService) VerifyMedia(ctx context.Context, objectKey string) (*
 	}, nil
 }
 
-func (m *mockMediaService) CreatePresignedDownload(ctx context.Context, userID, objectKey string) (*models.PresignedDownloadResponse, error) {
+func (m *mockMediaService) CreatePresignedDownload(ctx context.Context, userID, objectKey, authorization string) (*models.PresignedDownloadResponse, error) {
 	if m.createPresignedDownloadFunc != nil {
-		return m.createPresignedDownloadFunc(ctx, userID, objectKey)
+		return m.createPresignedDownloadFunc(ctx, userID, objectKey, authorization)
 	}
 	return &models.PresignedDownloadResponse{
 		DownloadURL: "http://localhost:9000/meloop-media/" + objectKey + "?signature=test",
@@ -58,13 +67,13 @@ func (m *mockMediaService) CreatePresignedDownload(ctx context.Context, userID, 
 func setupTestRouter(srv services.MediaService) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	ctrl := NewMediaController(srv)
+	ctrl := NewMediaController(srv, mockSessionVerifier{})
 
-	r.POST("/media/upload", ctrl.GeneratePresignedUpload)
-	r.POST("/v1/media/upload", ctrl.GeneratePresignedUpload)
+	r.POST("/media/upload", ctrl.RequireAuthenticatedSession, ctrl.GeneratePresignedUpload)
+	r.POST("/v1/media/upload", ctrl.RequireAuthenticatedSession, ctrl.GeneratePresignedUpload)
 	r.POST("/media/verify", ctrl.VerifyMedia)
 	r.GET("/media/verify", ctrl.VerifyMedia)
-	r.GET("/media/download-url", ctrl.GeneratePresignedDownload)
+	r.GET("/media/download-url", ctrl.RequireAuthenticatedSession, ctrl.GeneratePresignedDownload)
 
 	return r
 }
@@ -82,6 +91,7 @@ func TestMediaController_GeneratePresignedUpload_200(t *testing.T) {
 
 	req, _ := http.NewRequest(http.MethodPost, "/v1/media/upload", bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer valid-session")
 	req.Header.Set("X-User-ID", "usr-123")
 
 	w := httptest.NewRecorder()
@@ -144,6 +154,7 @@ func TestMediaController_GeneratePresignedUpload_Validacion_400(t *testing.T) {
 
 	req, _ := http.NewRequest(http.MethodPost, "/v1/media/upload", bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer valid-session")
 	req.Header.Set("X-User-ID", "usr-123")
 
 	w := httptest.NewRecorder()
@@ -197,9 +208,25 @@ func TestMediaController_VerifyMedia_FalloAlmacenamiento_502(t *testing.T) {
 }
 
 func TestMediaController_GeneratePresignedDownload(t *testing.T) {
-	router := setupTestRouter(&mockMediaService{})
+	service := &mockMediaService{
+		createPresignedDownloadFunc: func(_ context.Context, userID, key, authorization string) (*models.PresignedDownloadResponse, error) {
+			if userID != "usr-authenticated" {
+				t.Errorf("userID = %q, want identity validated from session", userID)
+			}
+			if key != "profiles/usr-1/avatar.png" {
+				t.Errorf("objectKey = %q", key)
+			}
+			if authorization != "Bearer valid-session" {
+				t.Errorf("authorization = %q", authorization)
+			}
+			return &models.PresignedDownloadResponse{DownloadURL: "https://media.example.test/object", ObjectKey: key, ExpiresIn: 900}, nil
+		},
+	}
+	router := setupTestRouter(service)
 	req, _ := http.NewRequest(http.MethodGet, "/media/download-url?key=profiles/usr-1/avatar.png", nil)
+	req.Header.Set("Authorization", "Bearer valid-session")
 	req.Header.Set("X-User-ID", "usr-1")
+	req.Header.Set("X-User-Id", "spoofed-user")
 
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -219,12 +246,63 @@ func TestMediaController_GeneratePresignedDownload(t *testing.T) {
 func TestMediaController_GeneratePresignedDownload_RequiresUser(t *testing.T) {
 	router := setupTestRouter(&mockMediaService{})
 	req, _ := http.NewRequest(http.MethodGet, "/media/download-url?key=profiles/usr-1/avatar.png", nil)
+	req.Header.Set("X-User-ID", "usr-1")
 
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("se esperaba código 401, se obtuvo: %d", w.Code)
+	}
+}
+
+func TestMediaController_GeneratePresignedDownload_RejectsSpoofedIdentityHeaders(t *testing.T) {
+	router := setupTestRouter(&mockMediaService{})
+	req := httptest.NewRequest(http.MethodGet, "/media/download-url?key=profiles/usr-1/avatar.png", nil)
+	req.Header.Set("X-User-ID", "usr-1")
+	req.Header.Set("X-User-Id", "usr-1")
+	w := httptest.NewRecorder()
+
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("headers falsificados deben responder 401, se obtuvo %d", w.Code)
+	}
+}
+
+func TestMediaController_GeneratePresignedDownload_RejectsUnauthorizedObject(t *testing.T) {
+	service := &mockMediaService{
+		createPresignedDownloadFunc: func(context.Context, string, string, string) (*models.PresignedDownloadResponse, error) {
+			return nil, services.ErrAccessDenied
+		},
+	}
+	router := setupTestRouter(service)
+	req := httptest.NewRequest(http.MethodGet, "/media/download-url?key=profiles/usr-1/avatar.png", nil)
+	req.Header.Set("Authorization", "Bearer valid-session")
+	w := httptest.NewRecorder()
+
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("acceso ajeno debe responder 403, se obtuvo %d", w.Code)
+	}
+}
+
+func TestMediaController_GeneratePresignedDownload_RejectsInvalidKey(t *testing.T) {
+	service := &mockMediaService{
+		createPresignedDownloadFunc: func(context.Context, string, string, string) (*models.PresignedDownloadResponse, error) {
+			return nil, &services.ValidationError{Field: "object_key", Issue: "invalid_path", Message: "clave inválida"}
+		},
+	}
+	router := setupTestRouter(service)
+	req := httptest.NewRequest(http.MethodGet, "/media/download-url?key=private/secrets.txt", nil)
+	req.Header.Set("Authorization", "Bearer valid-session")
+	w := httptest.NewRecorder()
+
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("clave inválida debe responder 400, se obtuvo %d", w.Code)
 	}
 }
 

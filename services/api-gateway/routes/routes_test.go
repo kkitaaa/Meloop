@@ -61,6 +61,43 @@ func TestSavedPostsRouteForwardsToPostService(t *testing.T) {
 	require.Equal(t, "GET /v1/me/saved?offset=20&limit=20", <-forwarded)
 }
 
+func TestV1MediaRouteReplacesClientIdentityHeaders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	forwarded := make(chan http.Header, 1)
+	mediaService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwarded <- r.Header.Clone()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer mediaService.Close()
+	authService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/auth/validate" || r.Header.Get("Authorization") != "Bearer valid-session" {
+			t.Errorf("auth request = %s with Authorization %q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"data":{"id":"authenticated-user","role":"user"},"error":null}`))
+	}))
+	defer authService.Close()
+
+	t.Setenv("MEDIA_SERVICE_URL", mediaService.URL)
+	t.Setenv("AUTH_SERVICE_URL", authService.URL)
+	gateway := httptest.NewServer(funcRouter())
+	defer gateway.Close()
+
+	request, err := http.NewRequest(http.MethodGet, gateway.URL+"/v1/media/download-url?key=profiles/authenticated-user/avatar.png", nil)
+	require.NoError(t, err)
+	request.Header.Set("Authorization", "Bearer valid-session")
+	request.Header.Set("X-User-ID", "spoofed-user")
+	request.Header.Set("X-User-Id", "also-spoofed")
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	defer response.Body.Close()
+	require.Equal(t, http.StatusNoContent, response.StatusCode)
+
+	headers := <-forwarded
+	require.Equal(t, "authenticated-user", headers.Get("X-User-ID"))
+	require.Equal(t, "Bearer valid-session", headers.Get("Authorization"))
+}
+
 func funcRouter() http.Handler {
 	router := gin.New()
 	SetupRoutes(router)

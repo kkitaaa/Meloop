@@ -149,6 +149,25 @@ func (ctrl *PostController) GetPostByID(c *gin.Context) {
 	c.JSON(http.StatusOK, post)
 }
 
+func (ctrl *PostController) CanAccessMedia(c *gin.Context) {
+	requesterID := c.GetString("userID")
+	if requesterID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
+		return
+	}
+	objectKey := c.Query("key")
+	allowed, err := ctrl.postService.CanAccessMedia(c.Request.Context(), requesterID, objectKey)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudieron verificar los permisos del archivo"})
+		return
+	}
+	if !allowed {
+		c.JSON(http.StatusNotFound, gin.H{"error": "archivo multimedia no disponible"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"allowed": true})
+}
+
 // GetPostsByAuthor devuelve los posts de un usuario específico (paginado)
 func (ctrl *PostController) GetPostsByAuthor(c *gin.Context) {
 	authorID := c.Param("authorId")

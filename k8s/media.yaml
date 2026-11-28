@@ -22,6 +22,12 @@ spec:
           env:
             - name: PORT
               value: "8085"
+            - name: AUTH_SERVICE_URL
+              value: "http://auth-service.meloop.svc.cluster.local:8083"
+            - name: USER_SERVICE_URL
+              value: "http://meloop-user.student-acofre.svc.cluster.local:8082"
+            - name: POST_SERVICE_URL
+              value: "http://post-service.student-mcrisosto.svc.cluster.local:8084"
             - name: MINIO_ENDPOINT
               value: "minio:9000"
             - name: MINIO_PUBLIC_ENDPOINT

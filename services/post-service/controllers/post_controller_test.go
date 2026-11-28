@@ -67,6 +67,9 @@ func (repo *controllerPostRepositoryFake) GetSavedPosts(_ context.Context, userI
 	repo.savedArgs = []any{userID, excluded, limit, offset}
 	return nil, nil
 }
+func (*controllerPostRepositoryFake) CanAccessMedia(context.Context, string, string, string, []string) (bool, error) {
+	return true, nil
+}
 func (*controllerPostRepositoryFake) RemoveLike(context.Context, string, string) error { return nil }
 
 func newPostControllerRequest(method, path, body, userID string, repo *controllerPostRepositoryFake) *httptest.ResponseRecorder {

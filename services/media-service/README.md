@@ -35,6 +35,21 @@ con `download_url`, una URL GET firmada que vence en 15 minutos. La app debe
 solicitar una URL nueva cuando expire; no persista `download_url` en la base de
 datos.
 
+Media Service valida el Bearer token directamente con Auth Service; los headers
+`X-User-ID` y `X-User-Id` no autentican peticiones directas. Para descargar
+fotos o banners, el User Service debe confirmar que la clave sigue siendo visible
+para el solicitante según privacidad y bloqueos. Para adjuntos, Post Service
+confirma que la clave está asociada a una publicación visible, aplicando
+visibilidad, autoría y bloqueos. Si cualquiera de esos servicios no está
+disponible, la descarga se rechaza.
+
+Configure `AUTH_SERVICE_URL`, `USER_SERVICE_URL` y `POST_SERVICE_URL` con
+endpoints internos accesibles desde Media Service. En Docker Compose,
+`POST_SERVICE_URL` puede apuntar al servicio local ejecutado en el host mediante
+`host.docker.internal:8084`; sobrescríbalo si Post Service está en otro entorno.
+Las URLs PUT y GET firmadas usan `MINIO_PUBLIC_ENDPOINT`, que debe ser accesible
+desde el dispositivo Flutter, no solo desde la red de Kubernetes.
+
 ## Ejecutar la prueba de integración
 
 Levante MinIO y los servicios necesarios. La prueba requiere dos sesiones JWT de

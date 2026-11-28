@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 
@@ -53,6 +54,7 @@ type PostRepository interface {
 	SavePost(context.Context, string, string) error
 	UnsavePost(context.Context, string, string) error
 	GetSavedPosts(context.Context, string, []string, int, int) ([]repositories.Post, error)
+	CanAccessMedia(context.Context, string, string, string, []string) (bool, error)
 	RemoveLike(context.Context, string, string) error
 }
 
@@ -117,6 +119,21 @@ func (s *PostService) GetPost(ctx context.Context, postID string, requesterID st
 		return nil, err
 	}
 	return s.repo.GetPostByIDExcluding(ctx, postID, requesterID, blocked)
+}
+
+func (s *PostService) CanAccessMedia(ctx context.Context, requesterID, objectKey string) (bool, error) {
+	requesterID = strings.TrimSpace(requesterID)
+	parts := strings.Split(objectKey, "/")
+	if requesterID == "" || len(parts) != 3 || parts[0] != "posts" || parts[1] == "" ||
+		parts[2] == "" || path.Clean(objectKey) != objectKey {
+		return false, nil
+	}
+
+	blocked, err := s.blockedWithFresh(ctx, requesterID)
+	if err != nil {
+		return false, err
+	}
+	return s.repo.CanAccessMedia(ctx, requesterID, parts[1], objectKey, blocked)
 }
 
 func (s *PostService) GetAuthorPosts(ctx context.Context, authorID string, requesterID string, limit int, offset int) ([]repositories.Post, error) {

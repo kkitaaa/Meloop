@@ -58,6 +58,12 @@ func TestGeneratePresignedUploadURL_UsesPublicEndpoint(t *testing.T) {
 	if download.Host != "media.example.test" {
 		t.Fatalf("la URL de descarga debe usar el host público, se obtuvo %q", download.Host)
 	}
+	if download.Scheme != "https" {
+		t.Fatalf("la URL de descarga debe conservar el esquema público HTTPS, se obtuvo %q", download.Scheme)
+	}
+	if strings.Contains(download.Host, "minio:9000") {
+		t.Fatalf("la URL de descarga expone el host interno: %s", downloadURL)
+	}
 }
 
 func TestNewMinIOStorageRepository_RejectsInvalidPublicEndpoint(t *testing.T) {
