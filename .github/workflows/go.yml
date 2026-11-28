@@ -33,15 +33,24 @@ jobs:
           go-version: '1.27'
           cache: true
           cache-dependency-path: |
-            services/**/go.mod
-            services/**/go.sum
+            **/go.mod
+            **/go.sum
       - name: Apply Supabase migrations
         env:
           PGPASSWORD: postgres
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
-          for migration in supabase/migrations/*.sql; do
+          psql "postgres://postgres:postgres@localhost:5432/post_service_test?sslmode=disable" \
+            -v ON_ERROR_STOP=1 \
+            -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm;'
+          shopt -s nullglob
+          migrations=(supabase/migrations/*.sql)
+          if [ "${#migrations[@]}" -eq 0 ]; then
+            echo "::error::No Supabase migrations found"
+            exit 1
+          fi
+          for migration in "${migrations[@]}"; do
             psql "postgres://postgres:postgres@localhost:5432/post_service_test?sslmode=disable" \
               -v ON_ERROR_STOP=1 -f "$migration"
           done
@@ -64,29 +73,23 @@ jobs:
           go-version: '1.27'
           cache: true
           cache-dependency-path: |
-            services/**/go.mod
-            services/**/go.sum
+            **/go.mod
+            **/go.sum
       - name: Check formatting and run tests for every module
         shell: bash
         run: |
           cd "${GITHUB_WORKSPACE:-$PWD}"
           failed=0
-          if [ ! -d services ]; then
-            echo "::error::services/ directory not found from $(pwd)"
-            exit 1
-          fi
-
-          mapfile -t go_mod_files < <(find services -mindepth 2 -maxdepth 2 -type f -name go.mod -print | sort)
+          mapfile -t go_mod_files < <(find . -type f -name go.mod -not -path '*/.git/*' -not -path '*/vendor/*' -print | sort)
           if [ "${#go_mod_files[@]}" -eq 0 ]; then
-            echo "::error::No go.mod files found under $(pwd)/services/"
-            find services -maxdepth 2 -type f -print | sort
+            echo "::error::No go.mod files found under $(pwd)"
             exit 1
           fi
 
           for go_mod in "${go_mod_files[@]}"; do
-            module="${go_mod%/go.mod}"
+            module="$(dirname "$go_mod")"
             echo "::group::$module"
-            unformatted=$(find "$module" -type f -name '*.go' -print0 | xargs -0 -r gofmt -l)
+            unformatted=$(find "$module" -type f -name '*.go' -not -path '*/vendor/*' -print0 | xargs -0 -r gofmt -l)
             if [ -n "$unformatted" ]; then
               echo "$unformatted"
               failed=1

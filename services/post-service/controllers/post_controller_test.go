@@ -20,10 +20,13 @@ type controllerPostRepositoryFake struct {
 	createErr  error
 	updateErr  error
 	saveErr    error
+	unsaveErr  error
+	authorErr  error
 	authorID   string
 	createArgs []any
 	updateArgs []any
 	saveArgs   []any
+	unsaveArgs []any
 	savedArgs  []any
 	savedCalls int
 }
@@ -51,16 +54,17 @@ func (*controllerPostRepositoryFake) SearchPostsExcluding(context.Context, strin
 func (*controllerPostRepositoryFake) AddLike(context.Context, string, string) error { return nil }
 func (repo *controllerPostRepositoryFake) GetPostAuthorID(context.Context, string) (string, error) {
 	if repo.authorID == "" {
-		return "author-1", nil
+		return "author-1", repo.authorErr
 	}
-	return repo.authorID, nil
+	return repo.authorID, repo.authorErr
 }
 func (repo *controllerPostRepositoryFake) SavePost(_ context.Context, userID, postID string) error {
 	repo.saveArgs = []any{userID, postID}
 	return repo.saveErr
 }
-func (*controllerPostRepositoryFake) UnsavePost(context.Context, string, string) error {
-	return nil
+func (repo *controllerPostRepositoryFake) UnsavePost(_ context.Context, userID, postID string) error {
+	repo.unsaveArgs = []any{userID, postID}
+	return repo.unsaveErr
 }
 func (repo *controllerPostRepositoryFake) GetSavedPosts(_ context.Context, userID string, excluded []string, limit, offset int) ([]repositories.Post, error) {
 	repo.savedCalls++

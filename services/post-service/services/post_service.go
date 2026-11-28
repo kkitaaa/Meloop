@@ -171,6 +171,9 @@ func (s *PostService) SavePost(ctx context.Context, userID, postID string) error
 }
 
 func (s *PostService) UnsavePost(ctx context.Context, userID, postID string) error {
+	if _, err := s.repo.GetPostAuthorID(ctx, postID); err != nil {
+		return err
+	}
 	return s.repo.UnsavePost(ctx, userID, postID)
 }
 

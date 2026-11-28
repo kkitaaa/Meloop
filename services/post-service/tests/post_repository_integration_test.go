@@ -72,6 +72,17 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 	require.Equal(t, "persisted post", persistedContent)
 	require.Equal(t, mediaURL, persistedMediaURL)
 
+	require.ErrorIs(t,
+		repository.UpdatePost(ctx, post.ID, readerID, "unauthorized edit"),
+		repositories.ErrPostNotFoundOrUnauthorized,
+	)
+	err = db.QueryRowContext(ctx, `SELECT texto FROM publicacion WHERE id_publicacion = $1`, post.ID).Scan(&persistedContent)
+	require.NoError(t, err)
+	require.Equal(t, "persisted post", persistedContent)
+
+	_, err = repository.GetPostByIDExcluding(ctx, post.ID, readerID, []string{authorID})
+	require.ErrorIs(t, err, repositories.ErrPostNotFound)
+
 	require.NoError(t, repository.AddLike(ctx, post.ID, readerID))
 	require.ErrorIs(t, repository.AddLike(ctx, post.ID, readerID), repositories.ErrAlreadyLiked)
 	require.NoError(t, repository.SavePost(ctx, readerID, post.ID))
@@ -89,6 +100,20 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, savedPosts, 1)
 	require.Equal(t, post.ID, savedPosts[0].ID)
+
+	missingPostID := uuid.NewString()
+	require.Error(t, repository.AddLike(ctx, missingPostID, readerID))
+	require.Error(t, repository.SavePost(ctx, readerID, missingPostID))
+
+	require.NoError(t, repository.UnsavePost(ctx, readerID, post.ID))
+	require.NoError(t, repository.UnsavePost(ctx, readerID, post.ID))
+	require.NoError(t, repository.RemoveLike(ctx, post.ID, readerID))
+	require.NoError(t, db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FILTER (WHERE tipo = 'like'), COUNT(*) FILTER (WHERE tipo = 'save')
+		FROM interaccion WHERE id_publicacion = $1 AND id_usuario = $2
+	`, post.ID, readerID).Scan(&likeCount, &saveCount))
+	require.Zero(t, likeCount)
+	require.Zero(t, saveCount)
 
 	require.NoError(t, repository.UpdatePost(ctx, post.ID, authorID, "edited post"))
 	err = db.QueryRowContext(ctx, `SELECT texto FROM publicacion WHERE id_publicacion = $1`, post.ID).Scan(&persistedContent)
