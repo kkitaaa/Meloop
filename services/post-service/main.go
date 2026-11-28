@@ -17,6 +17,7 @@ import (
 	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/routes"
 	"github.com/meloop/post-service/services"
+	"github.com/meloop/services/common/authz"
 	"github.com/meloop/services/common/logging"
 )
 
@@ -107,14 +108,9 @@ func main() {
 	if recommendationServiceURL == "" {
 		recommendationServiceURL = "http://localhost:8087"
 	}
-	authServiceURL := os.Getenv("AUTH_SERVICE_URL")
-	if authServiceURL == "" {
-		authServiceURL = "http://localhost:8083"
-	}
 	postgresTimeout := feedTimeout("FEED_POSTGRES_TIMEOUT", 220*time.Millisecond)
 	socialTimeout := feedTimeout("FEED_SOCIAL_TIMEOUT", 100*time.Millisecond)
 	recommendationTimeout := feedTimeout("FEED_RECOMMENDATION_TIMEOUT", 50*time.Millisecond)
-	authTimeout := feedTimeout("FEED_AUTH_TIMEOUT", 60*time.Millisecond)
 	feedService := services.NewFeedService(
 		repositories.NewPostgresFeedRepository(db, postgresTimeout),
 		repositories.NewRedisFeedSnapshotStore(redisClient, redisTimeout),
@@ -123,23 +119,20 @@ func main() {
 	)
 	feedController := controllers.NewFeedController(
 		feedService,
-		services.NewHTTPFeedIdentityVerifier(authServiceURL, authTimeout),
 		feedTimeout("FEED_REQUEST_TIMEOUT", 480*time.Millisecond),
 	)
 
 	// 9. Configurar Rutas
 	router := gin.Default()
 
-	// --- MIDDLEWARE DE PRUEBAS ---
-	// Extrae el ID del usuario desde el header para simular que pasó por el API Gateway
+	// El Gateway valida el token y reenvía aquí la identidad autenticada.
 	router.Use(func(c *gin.Context) {
 		userID := c.GetHeader("X-User-ID")
 		if userID != "" {
-			c.Set("userID", userID)
+			c.Set(authz.ContextUserIDKey, userID)
 		}
 		c.Next()
 	})
-	// ------------------------------
 
 	// Rutas de módulos (Mezclado: con middleware de tu rama y likeController de la rama main)
 	routes.SetupRoutes(router, likeController, commentController, postController, minioClient)

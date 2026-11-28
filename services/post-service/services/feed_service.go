@@ -21,24 +21,23 @@ import (
 )
 
 const (
-	feedSnapshotTTL   = 2 * time.Minute
-	maxFeedPageSize   = 50
-	maxFeedCandidates = 200
+	feedSnapshotTTL        = 2 * time.Minute
+	maxFeedPageSize        = 50
+	maxFeedSnapshotPosts   = 200
+	maxFeedRecommendations = 200
+	maxBlockFilterBatch    = 200
 )
 
 var (
-	ErrFeedSnapshotExpired = errors.New("el cursor del feed expiró; inicia una nueva consulta")
-	ErrInvalidFeedCursor   = errors.New("el cursor del feed no es válido")
-	ErrInvalidFeedLimit    = errors.New("limit debe ser un entero entre 1 y 50")
-	ErrInvalidFeedIdentity = errors.New("la identidad del feed no es válida o no coincide con la sesión")
+	ErrFeedSnapshotExpired     = errors.New("el cursor del feed expiró; inicia una nueva consulta")
+	ErrFeedSnapshotUnavailable = errors.New("la instantánea del feed no está disponible temporalmente")
+	ErrInvalidFeedCursor       = errors.New("el cursor del feed no es válido")
+	ErrInvalidFeedLimit        = errors.New("limit debe ser un entero entre 1 y 50")
+	ErrInvalidFeedIdentity     = errors.New("la identidad del feed no es válida o no coincide con la sesión")
 )
 
 type FeedBlockFilter interface {
 	ExcludeBlocked(ctx context.Context, userID string, authorIDs []string) ([]string, error)
-}
-
-type FeedIdentityVerifier interface {
-	AuthenticatedUserID(ctx context.Context, authorization string) (string, error)
 }
 
 type FeedRecommendation struct {
@@ -110,12 +109,9 @@ func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cur
 		if err != nil {
 			return FeedPage{}, err
 		}
-		snapshot, err = s.getSnapshot(ctx, userID)
+		snapshot, err = s.getSnapshot(ctx, userID, decoded.SnapshotID)
 		if err != nil {
 			return FeedPage{}, err
-		}
-		if snapshot.ID != decoded.SnapshotID {
-			return FeedPage{}, ErrFeedSnapshotExpired
 		}
 		offset = decoded.Offset
 		if offset < 0 || offset > len(snapshot.PostIDs) {
@@ -128,7 +124,7 @@ func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cur
 	}
 
 	remainingIDs := snapshot.PostIDs[offset:]
-	if len(remainingIDs) > maxFeedCandidates {
+	if len(remainingIDs) > maxFeedSnapshotPosts {
 		return FeedPage{}, ErrInvalidFeedCursor
 	}
 	pageIDs := remainingIDs
@@ -158,12 +154,12 @@ func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models
 	recommendationScores := make(map[string]float64)
 	recommendedIDs := []string{}
 	if s.recommendations != nil {
-		items, err := s.recommendations.GetPostRecommendations(ctx, userID, maxFeedCandidates)
+		items, err := s.recommendations.GetPostRecommendations(ctx, userID, maxFeedRecommendations)
 		if err != nil {
 			slog.Warn("feed_recommendations_unavailable", "user_id", userID, "error", err)
 		} else {
-			if len(items) > maxFeedCandidates {
-				items = items[:maxFeedCandidates]
+			if len(items) > maxFeedRecommendations {
+				items = items[:maxFeedRecommendations]
 			}
 			recommendations = items
 			for _, item := range recommendations {
@@ -182,7 +178,7 @@ func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models
 		}
 	}
 
-	candidates, err := s.repo.ListCandidates(ctx, userID, recommendedIDs, maxFeedCandidates)
+	candidates, err := s.repo.ListCandidates(ctx, userID, recommendedIDs)
 	if err != nil {
 		return models.FeedSnapshot{}, err
 	}
@@ -203,11 +199,7 @@ func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models
 		}
 		return candidates[i].ID < candidates[j].ID
 	})
-	if len(candidates) > maxFeedCandidates {
-		candidates = candidates[:maxFeedCandidates]
-	}
-
-	postIDs := make([]string, 0, len(candidates))
+	postIDs := make([]string, 0, maxFeedSnapshotPosts)
 	seen := make(map[string]struct{}, len(candidates))
 	for _, candidate := range candidates {
 		if candidate.ID == "" {
@@ -218,15 +210,20 @@ func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models
 		}
 		seen[candidate.ID] = struct{}{}
 		postIDs = append(postIDs, candidate.ID)
+		if len(postIDs) == maxFeedSnapshotPosts {
+			break
+		}
 	}
 
 	snapshot := models.FeedSnapshot{ID: uuid.NewString(), PostIDs: postIDs}
-	key := feedSnapshotKey(userID)
-	s.rememberSnapshot(key, snapshot)
+	key := feedSnapshotKey(userID, snapshot.ID)
 	if s.snapshots != nil {
 		if err := s.snapshots.Set(ctx, key, snapshot, feedSnapshotTTL); err != nil {
 			slog.Warn("feed_snapshot_redis_write_failed", "user_id", userID, "error", err)
+			return models.FeedSnapshot{}, fmt.Errorf("%w: no se pudo guardar la paginación compartida", ErrFeedSnapshotUnavailable)
 		}
+	} else {
+		s.rememberSnapshot(key, snapshot)
 	}
 	return snapshot, nil
 }
@@ -247,46 +244,57 @@ func (s *FeedService) allowedAuthors(ctx context.Context, userID string, posts [
 	if len(authorIDs) == 0 {
 		return map[string]struct{}{}, nil
 	}
-	var allowed []string
-	var err error
-	if s.blockFilter == nil {
-		err = errors.New("social-service block filter is not configured")
-	} else {
-		allowed, err = s.blockFilter.ExcludeBlocked(ctx, userID, authorIDs)
-	}
-	if err != nil {
-		slog.Error("feed_social_block_filter_failed", "user_id", userID, "error", err)
-		allowed, err = s.repo.ExcludeBlockedAuthors(ctx, userID, authorIDs)
-		if err != nil {
-			return nil, fmt.Errorf("social-service and PostgreSQL block filtering failed: %w", err)
+	allowedSet := make(map[string]struct{}, len(authorIDs))
+	for start := 0; start < len(authorIDs); start += maxBlockFilterBatch {
+		end := start + maxBlockFilterBatch
+		if end > len(authorIDs) {
+			end = len(authorIDs)
 		}
-		slog.Warn("feed_postgres_block_filter_fallback", "user_id", userID, "author_count", len(authorIDs))
-	}
-	allowedSet := make(map[string]struct{}, len(allowed))
-	for _, authorID := range allowed {
-		allowedSet[authorID] = struct{}{}
+		batch := authorIDs[start:end]
+		allowed, err := s.allowedAuthorBatch(ctx, userID, batch)
+		if err != nil {
+			return nil, err
+		}
+		for _, authorID := range allowed {
+			allowedSet[authorID] = struct{}{}
+		}
 	}
 	return allowedSet, nil
 }
 
-func (s *FeedService) getSnapshot(ctx context.Context, userID string) (models.FeedSnapshot, error) {
-	key := feedSnapshotKey(userID)
+func (s *FeedService) allowedAuthorBatch(ctx context.Context, userID string, authorIDs []string) ([]string, error) {
+	if s.blockFilter == nil {
+		return s.repo.ExcludeBlockedAuthors(ctx, userID, authorIDs)
+	}
+	allowed, err := s.blockFilter.ExcludeBlocked(ctx, userID, authorIDs)
+	if err == nil {
+		return allowed, nil
+	}
+
+	slog.Error("feed_social_block_filter_failed", "user_id", userID, "error", err)
+	allowed, fallbackErr := s.repo.ExcludeBlockedAuthors(ctx, userID, authorIDs)
+	if fallbackErr != nil {
+		return nil, fmt.Errorf("social-service and PostgreSQL block filtering failed: %w", fallbackErr)
+	}
+	slog.Warn("feed_postgres_block_filter_fallback", "user_id", userID, "author_count", len(authorIDs))
+	return allowed, nil
+}
+
+func (s *FeedService) getSnapshot(ctx context.Context, userID, snapshotID string) (models.FeedSnapshot, error) {
+	key := feedSnapshotKey(userID, snapshotID)
 	if s.snapshots != nil {
 		snapshot, err := s.snapshots.Get(ctx, key)
 		if err == nil {
-			s.rememberSnapshot(key, snapshot)
+			if snapshot.ID != snapshotID {
+				return models.FeedSnapshot{}, ErrFeedSnapshotExpired
+			}
 			return snapshot, nil
-		}
-		if !errors.Is(err, redis.Nil) {
-			slog.Warn("feed_snapshot_redis_read_failed", "user_id", userID, "error", err)
-		}
-		if localSnapshot, found := s.localSnapshot(key); found {
-			return localSnapshot, nil
 		}
 		if errors.Is(err, redis.Nil) {
 			return models.FeedSnapshot{}, ErrFeedSnapshotExpired
 		}
-		return models.FeedSnapshot{}, fmt.Errorf("%w: no local snapshot is available", ErrFeedSnapshotExpired)
+		slog.Warn("feed_snapshot_redis_read_failed", "user_id", userID, "error", err)
+		return models.FeedSnapshot{}, fmt.Errorf("%w: no se pudo recuperar la paginación compartida", ErrFeedSnapshotUnavailable)
 	}
 	if snapshot, found := s.localSnapshot(key); found {
 		return snapshot, nil
@@ -388,8 +396,8 @@ func selectFeedPage(
 	return ordered, nextOffset
 }
 
-func feedSnapshotKey(userID string) string {
-	return "feed:" + userID
+func feedSnapshotKey(userID, snapshotID string) string {
+	return "feed:" + userID + ":" + snapshotID
 }
 
 func ValidateFeedUserID(userID string) bool {

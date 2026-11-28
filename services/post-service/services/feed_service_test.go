@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,7 +21,7 @@ type feedRepositoryFake struct {
 	blockErr   error
 }
 
-func (repo *feedRepositoryFake) ListCandidates(context.Context, string, []string, int) ([]repositories.FeedCandidate, error) {
+func (repo *feedRepositoryFake) ListCandidates(context.Context, string, []string) ([]repositories.FeedCandidate, error) {
 	return repo.candidates, nil
 }
 
@@ -48,29 +49,35 @@ func (repo *feedRepositoryFake) ExcludeBlockedAuthors(_ context.Context, _ strin
 }
 
 type feedSnapshotStoreFake struct {
-	snapshot models.FeedSnapshot
-	getErr   error
-	setErr   error
+	snapshots map[string]models.FeedSnapshot
+	lastSet   models.FeedSnapshot
+	getErr    error
+	setErr    error
 }
 
-func (store *feedSnapshotStoreFake) Get(context.Context, string) (models.FeedSnapshot, error) {
+func (store *feedSnapshotStoreFake) Get(_ context.Context, key string) (models.FeedSnapshot, error) {
 	if store.getErr != nil {
 		return models.FeedSnapshot{}, store.getErr
 	}
-	if store.snapshot.ID == "" {
+	snapshot, exists := store.snapshots[key]
+	if !exists {
 		return models.FeedSnapshot{}, redis.Nil
 	}
-	return store.snapshot, nil
+	return snapshot, nil
 }
 
-func (store *feedSnapshotStoreFake) Set(_ context.Context, _ string, snapshot models.FeedSnapshot, ttl time.Duration) error {
+func (store *feedSnapshotStoreFake) Set(_ context.Context, key string, snapshot models.FeedSnapshot, ttl time.Duration) error {
 	if ttl != feedSnapshotTTL {
 		return errors.New("unexpected feed snapshot TTL")
 	}
 	if store.setErr != nil {
 		return store.setErr
 	}
-	store.snapshot = snapshot
+	if store.snapshots == nil {
+		store.snapshots = make(map[string]models.FeedSnapshot)
+	}
+	store.snapshots[key] = snapshot
+	store.lastSet = snapshot
 	return nil
 }
 
@@ -131,7 +138,7 @@ func TestGetFeedKeepsSnapshotOrderAndFiltersBlockedAuthors(t *testing.T) {
 	if firstPage.NextCursor == "" {
 		t.Fatal("expected a cursor for the next page")
 	}
-	if got, want := store.snapshot.PostIDs, []string{"post-b", "post-a"}; !equalStrings(got, want) {
+	if got, want := store.lastSet.PostIDs, []string{"post-b", "post-a"}; !equalStrings(got, want) {
 		t.Fatalf("snapshot IDs = %v, want %v", got, want)
 	}
 
@@ -219,7 +226,7 @@ func TestGetFeedFailsClosedWhenBothBlockFiltersFail(t *testing.T) {
 	}
 }
 
-func TestGetFeedContinuesWhenRedisIsUnavailable(t *testing.T) {
+func TestGetFeedReturnsControlledErrorWhenRedisIsUnavailable(t *testing.T) {
 	now := time.Now()
 	repo := &feedRepositoryFake{
 		candidates: []repositories.FeedCandidate{
@@ -232,34 +239,91 @@ func TestGetFeedContinuesWhenRedisIsUnavailable(t *testing.T) {
 		},
 	}
 	store := &feedSnapshotStoreFake{
-		getErr: errors.New("redis unavailable"),
 		setErr: errors.New("redis unavailable"),
 	}
-	recommendationServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		http.Error(writer, "unavailable", http.StatusServiceUnavailable)
-	}))
-	defer recommendationServer.Close()
-	service := NewFeedService(
-		repo,
-		store,
-		feedBlockFilterFake{},
-		NewHTTPFeedRecommendationProvider(recommendationServer.URL, time.Second),
-	)
+	service := NewFeedService(repo, store, feedBlockFilterFake{}, nil)
+
+	if _, err := service.GetFeed(context.Background(), "viewer", 1, ""); !errors.Is(err, ErrFeedSnapshotUnavailable) {
+		t.Fatalf("first page error = %v, want ErrFeedSnapshotUnavailable", err)
+	}
+
+	store.setErr = nil
+	firstPage, err := service.GetFeed(context.Background(), "viewer", 1, "")
+	if err != nil {
+		t.Fatalf("get first page while Redis is available: %v", err)
+	}
+	if firstPage.NextCursor == "" {
+		t.Fatal("expected a cursor for the next page")
+	}
+
+	store.getErr = errors.New("redis unavailable")
+	if _, err := service.GetFeed(context.Background(), "viewer", 1, firstPage.NextCursor); !errors.Is(err, ErrFeedSnapshotUnavailable) {
+		t.Fatalf("next page error = %v, want ErrFeedSnapshotUnavailable", err)
+	}
+}
+
+func TestGetFeedUsesDistinctSharedSnapshotsForConcurrentPagination(t *testing.T) {
+	now := time.Now()
+	repo := &feedRepositoryFake{
+		candidates: []repositories.FeedCandidate{
+			{Post: repositories.Post{ID: "first", AuthorID: "author-first", CreatedAt: now}},
+			{Post: repositories.Post{ID: "second", AuthorID: "author-second", CreatedAt: now.Add(-time.Minute)}},
+			{Post: repositories.Post{ID: "third", AuthorID: "author-third", CreatedAt: now.Add(-2 * time.Minute)}},
+		},
+		posts: map[string]repositories.Post{
+			"first":  {ID: "first", AuthorID: "author-first"},
+			"second": {ID: "second", AuthorID: "author-second"},
+			"third":  {ID: "third", AuthorID: "author-third"},
+		},
+	}
+	store := &feedSnapshotStoreFake{}
+	service := NewFeedService(repo, store, feedBlockFilterFake{}, nil)
 
 	firstPage, err := service.GetFeed(context.Background(), "viewer", 1, "")
 	if err != nil {
-		t.Fatalf("get first page while Redis is unavailable: %v", err)
+		t.Fatalf("create first snapshot: %v", err)
 	}
-	if len(firstPage.Posts) != 1 || firstPage.NextCursor == "" {
-		t.Fatalf("first page = %+v, want one post and a cursor", firstPage)
-	}
-
-	secondPage, err := service.GetFeed(context.Background(), "viewer", 1, firstPage.NextCursor)
+	secondSnapshot, err := service.GetFeed(context.Background(), "viewer", 2, "")
 	if err != nil {
-		t.Fatalf("get next page from in-memory snapshot: %v", err)
+		t.Fatalf("create second snapshot: %v", err)
 	}
-	if len(secondPage.Posts) != 1 || secondPage.Posts[0].ID == firstPage.Posts[0].ID {
-		t.Fatalf("second page = %+v, want the next distinct post", secondPage)
+	nextPage, err := service.GetFeed(context.Background(), "viewer", 1, firstPage.NextCursor)
+	if err != nil {
+		t.Fatalf("continue first snapshot after creating another: %v", err)
+	}
+	if len(nextPage.Posts) != 1 || nextPage.Posts[0].ID != "second" {
+		t.Fatalf("next page = %+v, want second post from first snapshot", nextPage)
+	}
+	if secondSnapshot.NextCursor == "" {
+		t.Fatal("expected second snapshot to have a cursor")
+	}
+}
+
+func TestGetFeedSelectsTopPostsBeforeApplyingSnapshotLimit(t *testing.T) {
+	now := time.Now()
+	candidates := make([]repositories.FeedCandidate, 201)
+	posts := make(map[string]repositories.Post, len(candidates))
+	for index := range candidates {
+		id := fmt.Sprintf("post-%03d", index)
+		authorID := fmt.Sprintf("author-%03d", index)
+		candidates[index] = repositories.FeedCandidate{
+			Post: repositories.Post{ID: id, AuthorID: authorID, CreatedAt: now},
+		}
+		posts[id] = repositories.Post{ID: id, AuthorID: authorID}
+	}
+	candidates[200].LikesCount = 1000000
+	repo := &feedRepositoryFake{candidates: candidates, posts: posts}
+	store := &feedSnapshotStoreFake{}
+	service := NewFeedService(repo, store, feedBlockFilterFake{}, nil)
+
+	if _, err := service.GetFeed(context.Background(), "viewer", maxFeedPageSize, ""); err != nil {
+		t.Fatalf("create ranked snapshot: %v", err)
+	}
+	if len(store.lastSet.PostIDs) != maxFeedSnapshotPosts {
+		t.Fatalf("snapshot size = %d, want %d", len(store.lastSet.PostIDs), maxFeedSnapshotPosts)
+	}
+	if store.lastSet.PostIDs[0] != "post-200" {
+		t.Fatalf("top-ranked post = %q, want post-200", store.lastSet.PostIDs[0])
 	}
 }
 
