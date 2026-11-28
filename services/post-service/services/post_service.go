@@ -172,7 +172,17 @@ func (s *PostService) EnsureCanInteract(ctx context.Context, userID, postID stri
 	if err != nil {
 		return err
 	}
-	return s.EnsureCanInteractWithUser(ctx, userID, authorID)
+	if err := s.EnsureCanInteractWithUser(ctx, userID, authorID); err != nil {
+		return err
+	}
+	post, err := s.repo.GetPostByIDExcluding(ctx, postID, userID, nil)
+	if err != nil {
+		return err
+	}
+	if post == nil {
+		return repositories.ErrPostNotFound
+	}
+	return nil
 }
 
 func (s *PostService) EnsureCanInteractWithUser(ctx context.Context, userID, targetUserID string) error {

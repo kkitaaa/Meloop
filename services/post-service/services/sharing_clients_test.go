@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHTTPFriendshipValidatorForwardsSessionAndFriendID(t *testing.T) {
@@ -46,6 +47,50 @@ func TestHTTPFriendshipValidatorRejectsBlockedOrNonFriend(t *testing.T) {
 		ValidateFriendship(context.Background(), "sender-1", "blocked-1", "Bearer token")
 	if !errors.Is(err, ErrNotFriend) {
 		t.Fatalf("error = %v, want ErrNotFriend", err)
+	}
+}
+
+func TestHTTPFriendshipValidatorMapsDependencyResponses(t *testing.T) {
+	tests := []struct {
+		name     string
+		status   int
+		wantErr  error
+		response string
+	}{
+		{name: "unauthorized", status: http.StatusUnauthorized, wantErr: ErrSharingUnavailable},
+		{name: "forbidden", status: http.StatusForbidden, wantErr: ErrNotFriend},
+		{name: "missing route", status: http.StatusNotFound, wantErr: ErrNotFriend},
+		{name: "server error", status: http.StatusBadGateway, wantErr: ErrSharingUnavailable},
+		{name: "invalid json", status: http.StatusOK, wantErr: ErrSharingUnavailable, response: `{"success":`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				writer.WriteHeader(test.status)
+				_, _ = writer.Write([]byte(test.response))
+			}))
+			defer server.Close()
+
+			err := NewHTTPFriendshipValidator(server.URL, time.Second).
+				ValidateFriendship(context.Background(), "sender-1", "friend-1", "Bearer token")
+			if !errors.Is(err, test.wantErr) {
+				t.Fatalf("ValidateFriendship() error = %v, want %v", err, test.wantErr)
+			}
+		})
+	}
+}
+
+func TestHTTPFriendshipValidatorTimesOut(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		time.Sleep(30 * time.Millisecond)
+		_, _ = writer.Write([]byte(`{"success":true}`))
+	}))
+	defer server.Close()
+
+	err := NewHTTPFriendshipValidator(server.URL, time.Millisecond).
+		ValidateFriendship(context.Background(), "sender-1", "friend-1", "Bearer token")
+	if !errors.Is(err, ErrSharingUnavailable) {
+		t.Fatalf("ValidateFriendship() error = %v, want ErrSharingUnavailable", err)
 	}
 }
 

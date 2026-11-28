@@ -92,8 +92,43 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, savedPosts, 1)
 	require.Equal(t, post.ID, savedPosts[0].ID)
+
+	privacyID := uuid.NewString()
+	_, err = db.ExecContext(ctx, `
+		INSERT INTO configuracion_privacidad (id_privacidad, id_usuario, visibilidad_publicaciones)
+		VALUES ($1, $2, 'PRIVADO')
+	`, privacyID, authorID)
+	require.NoError(t, err)
+	_, err = repository.GetPostByIDExcluding(ctx, post.ID, readerID, nil)
+	require.ErrorIs(t, err, repositories.ErrPostNotFound)
+	_, err = repository.GetPostByIDExcluding(ctx, post.ID, authorID, nil)
+	require.NoError(t, err)
+	savedPosts, err = repository.GetSavedPosts(ctx, readerID, nil, 10, 0)
+	require.NoError(t, err)
+	require.Empty(t, savedPosts)
+
+	_, err = db.ExecContext(ctx, `
+		UPDATE configuracion_privacidad
+		SET visibilidad_publicaciones = 'AMIGOS'
+		WHERE id_privacidad = $1
+	`, privacyID)
+	require.NoError(t, err)
+	_, err = repository.GetPostByIDExcluding(ctx, post.ID, readerID, nil)
+	require.ErrorIs(t, err, repositories.ErrPostNotFound)
+	_, err = db.ExecContext(ctx, `
+		INSERT INTO amistad (id_amistad, id_usuario_1, id_usuario_2, estado)
+		VALUES ($1, $2, $3, 'ACEPTADA')
+	`, uuid.NewString(), authorID, readerID)
+	require.NoError(t, err)
+	_, err = repository.GetPostByIDExcluding(ctx, post.ID, readerID, nil)
+	require.NoError(t, err)
+	savedPosts, err = repository.GetSavedPosts(ctx, readerID, nil, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, savedPosts, 1)
+
 	require.NoError(t, repository.UnsavePost(ctx, readerID, post.ID))
-	require.NoError(t, repository.UnsavePost(ctx, readerID, post.ID))
+	require.ErrorIs(t, repository.UnsavePost(ctx, readerID, post.ID), repositories.ErrSavedPostNotFound)
+	require.ErrorIs(t, repository.UnsavePost(ctx, readerID, uuid.NewString()), repositories.ErrPostNotFound)
 	savedPosts, err = repository.GetSavedPosts(ctx, readerID, nil, 10, 0)
 	require.NoError(t, err)
 	require.Empty(t, savedPosts)
