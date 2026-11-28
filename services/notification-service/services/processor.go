@@ -26,6 +26,7 @@ type Processor struct {
 
 const (
 	eventPostLiked        = "post.liked"
+	eventCommentLiked     = "comment.liked"
 	eventCommentCreated   = "comment.created"
 	eventCommentCommented = "comment.commented"
 	eventCommentReplied   = "comment.replied"
@@ -124,7 +125,7 @@ func (p *Processor) Process(ctx context.Context, routingKey, messageID string, b
 
 func preferenceType(eventType string) string {
 	switch eventType {
-	case eventPostLiked:
+	case eventPostLiked, eventCommentLiked:
 		return "LIKE"
 	case eventCommentCreated, eventCommentCommented:
 		return "COMENTARIO"
@@ -163,6 +164,11 @@ func (p *Processor) resolveFields(ctx context.Context, typeName string, event mo
 			return p.resolveOwner(ctx, fields, event.TargetID, p.repository.ResolveInteractionOwner, "comment")
 		}
 		return p.resolveOwner(ctx, fields, objectID, p.repository.ResolvePostOwner, "post")
+	case eventCommentLiked:
+		fields.actor = firstNonEmpty(event.ActorID, event.UserID)
+		fields.recipient = firstNonEmpty(fields.recipient, validTargetAuthor(event.TargetAuthorID))
+		fields.targetID = event.CommentID
+		return p.resolveOwner(ctx, fields, event.CommentID, p.repository.ResolveInteractionOwner, "comment")
 	case eventCommentReplied:
 		fields.actor = firstNonEmpty(event.ActorID, event.UserID)
 		fields.actor = firstNonEmpty(fields.actor, event.CommentAuthorID)
@@ -220,6 +226,7 @@ func (p *Processor) resolveOwner(
 
 var supportedEvents = map[string]bool{
 	eventPostLiked:        true,
+	eventCommentLiked:     true,
 	eventCommentCreated:   true,
 	eventCommentCommented: true,
 	eventCommentReplied:   true,

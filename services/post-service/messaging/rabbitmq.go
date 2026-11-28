@@ -24,6 +24,7 @@ type PostInteractionEvent struct {
 }
 
 type CommentLikedEvent struct {
+	EventID   string `json:"event_id"`
 	Event     string `json:"event"`
 	UserID    string `json:"userId"`
 	CommentID string `json:"commentId"`
@@ -97,19 +98,7 @@ func publishPostEvent(eventName, routingKey, userID, postID string) error {
 		return fmt.Errorf("error serializando evento: %w", err)
 	}
 
-	err = ch.Publish(
-		exchange,
-		routingKey,
-		false,
-		false,
-		amqp.Publishing{
-			ContentType:  "application/json",
-			DeliveryMode: amqp.Persistent,
-			MessageId:    event.EventID,
-			Body:         body,
-		},
-	)
-	if err != nil {
+	if err := publishConfirmed(ch, routingKey, event.EventID, body); err != nil {
 		return fmt.Errorf("error publicando evento: %w", err)
 	}
 
@@ -192,20 +181,18 @@ func PublishCommentLiked(userID string, commentID string) error {
 		return fmt.Errorf("error declarando exchange: %w", err)
 	}
 
-	event := CommentLikedEvent{Event: "CommentLiked", UserID: userID, CommentID: commentID}
+	eventID := uuid.NewString()
+	event := CommentLikedEvent{EventID: eventID, Event: "CommentLiked", UserID: userID, CommentID: commentID}
 	body, err := json.Marshal(event)
 	if err != nil {
 		return fmt.Errorf("error serializando evento: %w", err)
 	}
 
-	if err = ch.Publish(exchange, "like.created", false, false, amqp.Publishing{
-		ContentType: "application/json",
-		Body:        body,
-	}); err != nil {
+	if err = publishConfirmed(ch, "comment.liked", eventID, body); err != nil {
 		return fmt.Errorf("error publicando evento comment liked: %w", err)
 	}
 
-	logger.Info("event_published", "event", "like.created", "payload_bytes", len(body))
+	logger.Info("event_published", "event", "comment.liked", "payload_bytes", len(body))
 	return nil
 }
 
@@ -269,14 +256,40 @@ func PublishCommentCreated(event CommentCreatedEvent) error {
 		return fmt.Errorf("error serializando evento: %w", err)
 	}
 
-	if err = ch.Publish(exchange, "comment.created", false, false, amqp.Publishing{
-		ContentType:  "application/json",
-		DeliveryMode: amqp.Persistent, // Mensajes persistentes (RNF-05)
-		Body:         body,
-	}); err != nil {
+	if err = publishConfirmed(ch, "comment.created", event.EventID, body); err != nil {
 		return fmt.Errorf("error publicando evento comment.created: %w", err)
 	}
 
 	logger.Info("event_published", "event", "comment.created", "payload_bytes", len(body))
 	return nil
+}
+
+func publishConfirmed(channel *amqp.Channel, routingKey, messageID string, body []byte) error {
+	if err := channel.Confirm(false); err != nil {
+		return fmt.Errorf("enable publisher confirms: %w", err)
+	}
+	confirms := channel.NotifyPublish(make(chan amqp.Confirmation, 1))
+	returns := channel.NotifyReturn(make(chan amqp.Return, 1))
+	if err := channel.Publish(exchange, routingKey, true, false, amqp.Publishing{
+		ContentType:  "application/json",
+		DeliveryMode: amqp.Persistent,
+		MessageId:    messageID,
+		Body:         body,
+	}); err != nil {
+		return err
+	}
+	select {
+	case confirmation := <-confirms:
+		if !confirmation.Ack {
+			return fmt.Errorf("RabbitMQ negatively acknowledged event %q", routingKey)
+		}
+	case <-time.After(5 * time.Second):
+		return fmt.Errorf("timeout waiting for publisher confirm for %q", routingKey)
+	}
+	select {
+	case returned := <-returns:
+		return fmt.Errorf("RabbitMQ returned unrouted event %q: %s", returned.RoutingKey, returned.ReplyText)
+	default:
+		return nil
+	}
 }

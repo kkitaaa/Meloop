@@ -50,9 +50,30 @@ func TestProcessPostLikedResolvesPostOwner(t *testing.T) {
 	}
 }
 
+func TestProcessCommentLikedResolvesCommentOwner(t *testing.T) {
+	repository := &fakeRepository{interactionOwner: "comment-owner"}
+	processor := NewProcessor(repository)
+	body := []byte(`{"event":"CommentLiked","userId":"liker","commentId":"comment-1"}`)
+
+	if err := processor.Process(context.Background(), "comment.liked", "comment-like-event", body); err != nil {
+		t.Fatalf("Process() error = %v", err)
+	}
+	if len(repository.notifications) != 1 {
+		t.Fatalf("notification count = %d, want 1", len(repository.notifications))
+	}
+	notification := repository.notifications[0]
+	if notification.Recipient != "comment-owner" || notification.Type != eventCommentLiked || notification.TargetID == nil || *notification.TargetID != "comment-1" {
+		t.Fatalf("unexpected comment-like notification: %+v", notification)
+	}
+	if notification.Actor == nil || *notification.Actor != "liker" || notification.PreferenceType != "LIKE" {
+		t.Fatalf("unexpected actor or preference: %+v", notification)
+	}
+}
+
 func TestPreferenceTypeMapsAllSupportedEvents(t *testing.T) {
 	tests := map[string]string{
 		eventPostLiked:        "LIKE",
+		eventCommentLiked:     "LIKE",
 		eventCommentCreated:   "COMENTARIO",
 		eventCommentCommented: "COMENTARIO",
 		eventCommentReplied:   "RESPUESTA",

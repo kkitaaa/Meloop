@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/meloop/services/common/logging"
 	"github.com/meloop/social-service/models"
@@ -57,6 +58,8 @@ type FriendRequestCancelledEvent struct {
 
 type amqpChannel interface {
 	ExchangeDeclare(name, kind string, durable, autoDelete, internal, noWait bool, args amqp.Table) error
+	Confirm(noWait bool) error
+	NotifyPublish(confirm chan amqp.Confirmation) chan amqp.Confirmation
 	Publish(exchange, key string, mandatory, immediate bool, msg amqp.Publishing) error
 	NotifyReturn(c chan amqp.Return) chan amqp.Return
 	Close() error
@@ -170,6 +173,10 @@ func (p *Publisher) publish(routingKey, messageID string, body []byte, mandatory
 	if err := channel.ExchangeDeclare(exchange, exchangeType, true, false, false, false, nil); err != nil {
 		return fmt.Errorf("error declarando exchange: %w", err)
 	}
+	if err := channel.Confirm(false); err != nil {
+		return fmt.Errorf("error habilitando publisher confirms: %w", err)
+	}
+	confirms := channel.NotifyPublish(make(chan amqp.Confirmation, 1))
 
 	var returnChan chan amqp.Return
 	if mandatory {
@@ -184,6 +191,14 @@ func (p *Publisher) publish(routingKey, messageID string, body []byte, mandatory
 		Body:         body,
 	}); err != nil {
 		return err
+	}
+	select {
+	case confirmation := <-confirms:
+		if !confirmation.Ack {
+			return fmt.Errorf("RabbitMQ rechazó el evento %q", routingKey)
+		}
+	case <-time.After(5 * time.Second):
+		return fmt.Errorf("timeout esperando publisher confirm para %q", routingKey)
 	}
 
 	if mandatory {

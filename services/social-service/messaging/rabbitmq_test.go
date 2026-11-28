@@ -13,19 +13,20 @@ import (
 )
 
 type mockChannel struct {
-	declaredExchange string
-	declaredKind     string
-	publishedKey     string
-	publishedMand    bool
-	publishedMsg     amqp.Publishing
-	notifyReturnChan chan amqp.Return
-	notifyRegistered bool
-	returnOnClose    *amqp.Return
-	callOrder        []string
-	closeCalled      bool
-	publishErr       error
-	exchangeErr      error
-	closeErr         error
+	declaredExchange  string
+	declaredKind      string
+	publishedKey      string
+	publishedMand     bool
+	publishedMsg      amqp.Publishing
+	notifyReturnChan  chan amqp.Return
+	notifyConfirmChan chan amqp.Confirmation
+	notifyRegistered  bool
+	returnOnClose     *amqp.Return
+	callOrder         []string
+	closeCalled       bool
+	publishErr        error
+	exchangeErr       error
+	closeErr          error
 }
 
 func (m *mockChannel) ExchangeDeclare(name, kind string, durable, autoDelete, internal, noWait bool, args amqp.Table) error {
@@ -42,11 +43,25 @@ func (m *mockChannel) NotifyReturn(c chan amqp.Return) chan amqp.Return {
 	return c
 }
 
+func (m *mockChannel) Confirm(bool) error {
+	m.callOrder = append(m.callOrder, "Confirm")
+	return nil
+}
+
+func (m *mockChannel) NotifyPublish(c chan amqp.Confirmation) chan amqp.Confirmation {
+	m.callOrder = append(m.callOrder, "NotifyPublish")
+	m.notifyConfirmChan = c
+	return c
+}
+
 func (m *mockChannel) Publish(exchange, key string, mandatory, immediate bool, msg amqp.Publishing) error {
 	m.callOrder = append(m.callOrder, "Publish")
 	m.publishedKey = key
 	m.publishedMand = mandatory
 	m.publishedMsg = msg
+	if m.notifyConfirmChan != nil {
+		m.notifyConfirmChan <- amqp.Confirmation{Ack: true}
+	}
 	return m.publishErr
 }
 

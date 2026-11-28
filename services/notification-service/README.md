@@ -20,12 +20,13 @@ Notification preferences remain managed through `GET` and `PATCH /users/me/notif
 
 ## Supported events
 
-The consumer binds `post.liked`, `comment.created`, `comment.commented`, `comment.replied`, `friend.requested`, `friend.accepted`, `message.sent`, `report.created`, `moderation.action`, `user.level_up`, and `reward.unlocked`.
+The consumer binds `post.liked`, `comment.liked`, `comment.created`, `comment.commented`, `comment.replied`, `friend.requested`, `friend.accepted`, `message.sent`, `report.created`, `moderation.action`, `user.level_up`, and `reward.unlocked`.
 
 Messages are JSON. IDs accept camelCase or snake_case. Use `eventId` (or AMQP `MessageId`) as a unique event identifier when identical event bodies can represent different actions. If neither is present, the service derives a stable key from the event and payload.
 
 - `post.liked`: `userId`, `postId`; the service looks up the publication owner. The post service publishes a unique `event_id`/AMQP `MessageId` and persistent message so redelivery is idempotent.
-- `comment.created`: the post service payload uses `comment_author_id`, `target_author_id`, `target_type`, and `target_id`. For `target_type: "post"`, the service looks up the publication owner; for `target_type: "comment"`, it creates a reply notification for the parent interaction owner. Placeholder target author IDs are ignored and resolved from PostgreSQL.
+- `comment.liked`: `userId`, `commentId`; the service looks up the comment owner. The post service publishes a unique `event_id`/AMQP `MessageId` and persistent message.
+- `comment.created`: the post service payload uses `comment_id`, `comment_author_id`, `target_type`, and `target_id`. For `target_type: "post"`, the service looks up the publication owner; for `target_type: "comment"`, it creates a reply notification for the parent comment owner. Placeholder target author IDs are ignored and resolved from PostgreSQL.
 - `comment.commented`: `userId`, `postId`; the service looks up the publication owner.
 - `comment.replied`: `userId`, `replyToId` (or `parentCommentId`); the service looks up the parent interaction owner.
 - `friend.requested`: `sender_id`, `receiver_id`; the receiver is notified.
@@ -59,6 +60,10 @@ $env:RABBITMQ_PASSWORD = "<RabbitMQ password>"
 k6 run .\notification_k6_test.js
 ```
 
-Optional settings: `BASE_URL` (default `http://localhost:8080`), `AUTH_URL` (default `http://localhost:8083`), `RABBITMQ_MANAGEMENT_URL` (default `http://localhost:15672`), `RABBITMQ_VHOST` (default `/`), `VUS` and `ITERATIONS` (default one end-to-end flow), and `POLL_TIMEOUT_SECONDS` (default 15). The test creates users and notification records in the configured test database.
+Optional settings: `BASE_URL` (default `http://localhost:8080`), `AUTH_URL` (default `http://localhost:8083`), `POST_SERVICE_URL` (default `http://localhost:8084`), `RABBITMQ_MANAGEMENT_URL` (default `http://localhost:15672`), `RABBITMQ_VHOST` (default `/`), `VUS` and `ITERATIONS` (default one end-to-end flow), and `POLL_TIMEOUT_SECONDS` (default 15). The test creates users, a post, comments, and notification records in the configured test environment. Comment and like events omit recipient fields so Post Service records and PostgreSQL owner lookups are exercised.
 
 Publish a test event to the `meloop.events` exchange with routing key `user.level_up` and payload `{"eventId":"test-level-001","userId":"<existing-user-id>","level":2}`. Verify a row in Supabase with `tipo = 'user.level_up'`, the target `id_usuario`, `leida = false`, and `id_evento = 'test-level-001'`. Publish it again with the same ID to verify that it is not duplicated.
+
+## Producer delivery limit
+
+Post Service notification events and Social Service friendship events use persistent messages, publisher confirms, and mandatory routing. This detects broker rejection and missing bindings, but it does not make publishing atomic with the business database transaction. A process or broker failure after the business write can still leave an action without its notification. A transactional outbox is required to close that gap.

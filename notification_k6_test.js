@@ -4,6 +4,7 @@ import { Rate, Trend } from 'k6/metrics';
 
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 const AUTH_URL = __ENV.AUTH_URL || 'http://localhost:8083';
+const POST_SERVICE_URL = __ENV.POST_SERVICE_URL || 'http://localhost:8084';
 const RABBITMQ_MANAGEMENT_URL = __ENV.RABBITMQ_MANAGEMENT_URL || 'http://localhost:15672';
 const RABBITMQ_USER = __ENV.RABBITMQ_USER || 'guest';
 const RABBITMQ_PASSWORD = __ENV.RABBITMQ_PASSWORD || 'guest';
@@ -122,6 +123,48 @@ function listNotifications(token) {
   });
 }
 
+function createPost(owner, runID) {
+  const response = http.post(
+    `${POST_SERVICE_URL}/api/v1/posts`,
+    JSON.stringify({ content: `notification k6 ${runID}` }),
+    { ...jsonParams, headers: { ...jsonParams.headers, 'X-User-ID': owner.id } },
+  );
+  const body = parseJSON(response);
+  const ok = check(response, {
+    'post real de k6 devuelve 201': (r) => r.status === 201 && Boolean(body?.id),
+  });
+  setupFailures.add(!ok);
+  return ok ? body : null;
+}
+
+function createComment(postID, author, runID) {
+  const response = http.post(
+    `${POST_SERVICE_URL}/api/v1/posts/${postID}/comments`,
+    JSON.stringify({ author_id: author.id, content: `notification comment ${runID}` }),
+    jsonParams,
+  );
+  const body = parseJSON(response);
+  const ok = check(response, {
+    'comentario real de k6 devuelve 201': (r) => r.status === 201 && Boolean(body?.id),
+  });
+  setupFailures.add(!ok);
+  return ok ? body : null;
+}
+
+function createReply(postID, commentID, author, runID) {
+  const response = http.post(
+    `${POST_SERVICE_URL}/api/v1/posts/${postID}/comments/${commentID}/replies`,
+    JSON.stringify({ author_id: author.id, content: `notification reply ${runID}` }),
+    jsonParams,
+  );
+  const body = parseJSON(response);
+  const ok = check(response, {
+    'respuesta real de k6 devuelve 201': (r) => r.status === 201 && Boolean(body?.id),
+  });
+  setupFailures.add(!ok);
+  return ok ? body : null;
+}
+
 function waitForEvents(token, expectedEventIDs) {
   const startedAt = Date.now();
   const deadline = startedAt + POLL_TIMEOUT_SECONDS * 1000;
@@ -163,32 +206,42 @@ export default function () {
   const actor = createUser('actor', runID);
   const recipient = createUser('dest', runID);
   if (!actor || !recipient) fail('No se pudieron crear y autenticar los usuarios de prueba');
+  const post = createPost(recipient, runID);
+  if (!post) fail('No se pudo crear una publicación real para la prueba');
+  const parentComment = createComment(post.id, recipient, runID);
+  const actorComment = createComment(post.id, actor, runID);
+  const reply = parentComment && createReply(post.id, parentComment.id, actor, runID);
+  if (!parentComment || !actorComment || !reply) fail('No se pudieron crear comentarios reales para la prueba');
 
   const events = [
     {
       route: 'post.liked',
       id: `k6-like-${runID}`,
-      payload: { userId: actor.id, recipientId: recipient.id, postId: `k6-post-${runID}` },
+      payload: { userId: actor.id, postId: post.id },
+    },
+    {
+      route: 'comment.liked',
+      id: `k6-comment-like-${runID}`,
+      payload: { userId: actor.id, commentId: parentComment.id },
     },
     {
       route: 'comment.created',
       id: `k6-comment-${runID}`,
       payload: {
+        comment_id: actorComment.id,
         comment_author_id: actor.id,
-        target_author_id: recipient.id,
         target_type: 'post',
-        target_id: `k6-post-${runID}`,
+        target_id: post.id,
       },
     },
     {
       route: 'comment.created',
       id: `k6-reply-${runID}`,
       payload: {
-        comment_id: `k6-comment-id-${runID}`,
+        comment_id: reply.id,
         comment_author_id: actor.id,
-        target_author_id: recipient.id,
         target_type: 'comment',
-        target_id: `k6-parent-comment-${runID}`,
+        target_id: parentComment.id,
       },
       expectedType: 'comment.replied',
     },
@@ -241,6 +294,8 @@ export default function () {
   // Republish one event with the same ID. The inbox must still contain one row for it.
   const duplicate = events.find((event) => event.route === 'user.level_up');
   publishEvent(duplicate.route, duplicate.id, duplicate.payload);
+  const selfLikeID = `k6-self-like-${runID}`;
+  publishEvent('comment.liked', selfLikeID, { userId: recipient.id, commentId: parentComment.id });
 
   const usersToCheck = new Map();
   for (const item of expected) usersToCheck.set(item.user.id, item.user);
@@ -257,6 +312,9 @@ export default function () {
     if (userID === recipient.id) {
       check(rows.counts[duplicate.id], {
         'evento repetido no duplica la notificación': () => rows.counts[duplicate.id] === 1,
+      });
+      check(rows.byEventID[selfLikeID], {
+        'un usuario no recibe notificación por su propio like': () => !rows.byEventID[selfLikeID],
       });
     }
   }

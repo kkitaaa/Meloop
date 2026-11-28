@@ -27,6 +27,7 @@ var retryDelays = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second
 
 var eventRoutingKeys = []string{
 	"post.liked",
+	"comment.liked",
 	"comment.created",
 	"comment.commented",
 	"comment.replied",
@@ -37,6 +38,20 @@ var eventRoutingKeys = []string{
 	"moderation.action",
 	"user.level_up",
 	"reward.unlocked",
+}
+
+type eventForwarder interface {
+	Forward(amqp.Delivery, string, string, amqp.Table) error
+}
+
+type rabbitForwarder struct {
+	channel  *amqp.Channel
+	confirms <-chan amqp.Confirmation
+	returns  <-chan amqp.Return
+}
+
+func (f rabbitForwarder) Forward(delivery amqp.Delivery, targetExchange, routingKey string, headers amqp.Table) error {
+	return publishRouted(f.channel, delivery, targetExchange, routingKey, headers, f.confirms, f.returns)
 }
 
 func Run(ctx context.Context, rabbitURL string, processor *services.Processor) error {
@@ -67,7 +82,7 @@ func Run(ctx context.Context, rabbitURL string, processor *services.Processor) e
 	confirms := channel.NotifyPublish(make(chan amqp.Confirmation, 1))
 	returns := channel.NotifyReturn(make(chan amqp.Return, 1))
 	logger.Info("event_consumer_started", "queue", queue.Name, "bindings", len(eventRoutingKeys))
-	return consumeDeliveries(ctx, channel, deliveries, processor, logger, confirms, returns)
+	return consumeDeliveries(ctx, deliveries, processor, logger, rabbitForwarder{channel: channel, confirms: confirms, returns: returns})
 }
 
 func declareTopology(channel *amqp.Channel) (amqp.Queue, error) {
@@ -119,9 +134,9 @@ func declareTopology(channel *amqp.Channel) (amqp.Queue, error) {
 	return queue, nil
 }
 
-func consumeDeliveries(ctx context.Context, channel *amqp.Channel, deliveries <-chan amqp.Delivery, processor *services.Processor, logger interface {
+func consumeDeliveries(ctx context.Context, deliveries <-chan amqp.Delivery, processor *services.Processor, logger interface {
 	Error(string, ...any)
-}, confirms <-chan amqp.Confirmation, returns <-chan amqp.Return) error {
+}, forwarder eventForwarder) error {
 	for {
 		select {
 		case <-ctx.Done():
@@ -130,16 +145,16 @@ func consumeDeliveries(ctx context.Context, channel *amqp.Channel, deliveries <-
 			if !ok {
 				return errors.New("RabbitMQ delivery channel closed")
 			}
-			if err := handleDelivery(ctx, channel, delivery, processor, logger, confirms, returns); err != nil {
+			if err := handleDelivery(ctx, delivery, processor, logger, forwarder); err != nil {
 				return err
 			}
 		}
 	}
 }
 
-func handleDelivery(ctx context.Context, channel *amqp.Channel, delivery amqp.Delivery, processor *services.Processor, logger interface {
+func handleDelivery(ctx context.Context, delivery amqp.Delivery, processor *services.Processor, logger interface {
 	Error(string, ...any)
-}, confirms <-chan amqp.Confirmation, returns <-chan amqp.Return) error {
+}, forwarder eventForwarder) error {
 	if err := processor.Process(ctx, delivery.RoutingKey, delivery.MessageId, delivery.Body); err != nil {
 		logger.Error("event_processing_failed", "event", delivery.RoutingKey, "error", err)
 		if services.IsPermanent(err) {
@@ -150,7 +165,7 @@ func handleDelivery(ctx context.Context, channel *amqp.Channel, delivery amqp.De
 		}
 		attempt := retryCount(delivery.Headers) + 1
 		if attempt > maxRetryAttempts {
-			if publishErr := publishRouted(channel, delivery, deadLetterExchange, deadLetterKey, nil, confirms, returns); publishErr != nil {
+			if publishErr := forwarder.Forward(delivery, deadLetterExchange, deadLetterKey, nil); publishErr != nil {
 				return fmt.Errorf("publish exhausted event to dead-letter queue: %w", publishErr)
 			}
 			if ackErr := delivery.Ack(false); ackErr != nil {
@@ -159,7 +174,7 @@ func handleDelivery(ctx context.Context, channel *amqp.Channel, delivery amqp.De
 			return nil
 		}
 		headers := amqp.Table{retryHeader: int32(attempt)}
-		if publishErr := publishRouted(channel, delivery, retryExchange, retryRoutingKey(delivery.RoutingKey, attempt), headers, confirms, returns); publishErr != nil {
+		if publishErr := forwarder.Forward(delivery, retryExchange, retryRoutingKey(delivery.RoutingKey, attempt), headers); publishErr != nil {
 			// Leave the original unacknowledged; closing the consumer channel will
 			// return it to the main queue and the process-level reconnect backoff applies.
 			return fmt.Errorf("publish event to retry queue: %w", publishErr)
@@ -230,16 +245,23 @@ func publishRouted(channel *amqp.Channel, delivery amqp.Delivery, targetExchange
 	}
 	select {
 	case confirmation := <-confirms:
-		if !confirmation.Ack {
-			return errors.New("RabbitMQ negatively acknowledged forwarded event")
+		select {
+		case returned := <-returns:
+			return validateRoutedConfirmation(confirmation, &returned)
+		default:
+			return validateRoutedConfirmation(confirmation, nil)
 		}
 	case <-time.After(5 * time.Second):
 		return errors.New("timed out waiting for RabbitMQ publisher confirm")
 	}
-	select {
-	case returned := <-returns:
-		return fmt.Errorf("RabbitMQ returned unrouted event for %q: %s", returned.RoutingKey, returned.ReplyText)
-	default:
-		return nil
+}
+
+func validateRoutedConfirmation(confirmation amqp.Confirmation, returned *amqp.Return) error {
+	if !confirmation.Ack {
+		return errors.New("RabbitMQ negatively acknowledged forwarded event")
 	}
+	if returned != nil {
+		return fmt.Errorf("RabbitMQ returned unrouted event for %q: %s", returned.RoutingKey, returned.ReplyText)
+	}
+	return nil
 }
