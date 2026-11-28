@@ -12,6 +12,7 @@ type CommentRepository interface {
 	Create(comment models.Comment) (models.Comment, error)
 	GetThreadedComments(postID string, cursor time.Time, limit int, excludedUserIDs []string) ([]models.Comment, error)
 	GetCommentAuthorID(commentID string) (string, error)
+	ListCommentAuthorIDs(postID string) ([]string, error)
 }
 
 var ErrCommentNotFound = errors.New("comment not found")
@@ -71,4 +72,19 @@ func (r *PostgresCommentRepository) GetCommentAuthorID(commentID string) (string
 		return "", err
 	}
 	return comment.AuthorID, nil
+}
+
+func (r *PostgresCommentRepository) ListCommentAuthorIDs(postID string) ([]string, error) {
+	var authorIDs []string
+	err := r.db.Model(&models.Comment{}).
+		Distinct("id_usuario").
+		Where("id_publicacion = ?", postID).
+		Pluck("id_usuario", &authorIDs).Error
+	if err != nil {
+		return nil, err
+	}
+	if authorIDs == nil {
+		authorIDs = []string{}
+	}
+	return authorIDs, nil
 }

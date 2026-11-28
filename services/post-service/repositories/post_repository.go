@@ -251,24 +251,54 @@ func (r *SQLPostRepository) SearchPostsExcluding(ctx context.Context, searchTerm
 	return posts, nil
 }
 
-func (r *SQLPostRepository) ListUserIDs(ctx context.Context) ([]string, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id_usuario FROM usuario`)
+func (r *SQLPostRepository) ListSearchPostAuthorIDs(ctx context.Context, searchTerm string) ([]string, error) {
+	searchPattern := "%" + searchTerm + "%"
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT DISTINCT id_usuario::text
+		FROM publicacion
+		WHERE texto ILIKE $1 OR id_cancion ILIKE $1
+	`, searchPattern)
 	if err != nil {
-		return nil, fmt.Errorf("list user IDs: %w", err)
+		return nil, fmt.Errorf("list search post authors: %w", err)
 	}
 	defer rows.Close()
-	userIDs := []string{}
+	authorIDs := []string{}
 	for rows.Next() {
-		var userID string
-		if err := rows.Scan(&userID); err != nil {
-			return nil, fmt.Errorf("scan user ID: %w", err)
+		var authorID string
+		if err := rows.Scan(&authorID); err != nil {
+			return nil, fmt.Errorf("scan search post author: %w", err)
 		}
-		userIDs = append(userIDs, userID)
+		authorIDs = append(authorIDs, authorID)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate user IDs: %w", err)
+		return nil, fmt.Errorf("iterate search post authors: %w", err)
 	}
-	return userIDs, nil
+	return authorIDs, nil
+}
+
+func (r *SQLPostRepository) ListSavedPostAuthorIDs(ctx context.Context, userID string) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT DISTINCT p.id_usuario::text
+		FROM interaccion saved
+		JOIN publicacion p ON p.id_publicacion = saved.id_publicacion
+		WHERE saved.id_usuario = $1 AND LOWER(saved.tipo) = 'save'
+	`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list saved post authors: %w", err)
+	}
+	defer rows.Close()
+	authorIDs := []string{}
+	for rows.Next() {
+		var authorID string
+		if err := rows.Scan(&authorID); err != nil {
+			return nil, fmt.Errorf("scan saved post author: %w", err)
+		}
+		authorIDs = append(authorIDs, authorID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate saved post authors: %w", err)
+	}
+	return authorIDs, nil
 }
 
 func (r *SQLPostRepository) GetPostAuthorID(ctx context.Context, postID string) (string, error) {

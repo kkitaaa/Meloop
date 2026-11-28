@@ -181,8 +181,13 @@ func (controller *CommentController) GetComments(c *gin.Context) {
 		}
 	}
 
-	// 2. Obtener lista de usuarios excluidos (bloqueados o inactivos)
-	excludedUserIDs, err := controller.blockedUsers.BlockedWith(c.Request.Context(), requestingUserID)
+	// 2. Consultar solo autores que aparecen en los comentarios de esta publicación.
+	candidateAuthorIDs, err := controller.service.ListCommentAuthorIDs(postID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudieron cargar los autores de comentarios"})
+		return
+	}
+	excludedUserIDs, err := controller.blockedUsers.BlockedWith(c.Request.Context(), requestingUserID, candidateAuthorIDs)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudieron cargar los bloqueos"})
 		return

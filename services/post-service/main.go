@@ -112,7 +112,7 @@ func main() {
 	recommendationTimeout := feedTimeout("FEED_RECOMMENDATION_TIMEOUT", 50*time.Millisecond)
 	authTimeout := feedTimeout("AUTH_SERVICE_TIMEOUT", 5*time.Second)
 	socialClient := services.NewSocialFeedClient(socialServiceURL, socialTimeout)
-	blockedUsers := services.NewRedisBlockedUsers(redisClient, postRepo, socialClient)
+	blockedUsers := services.NewSocialBlockedUsers(socialClient)
 	postService := services.NewPostService(postRepo, blockedUsers)
 	likeController := controllers.NewLikeController(likeService, postService)
 	commentController := controllers.NewCommentController(commentService, postService, blockedUsers)

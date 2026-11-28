@@ -76,17 +76,26 @@ type feedBlockFilterFake struct {
 	err     error
 }
 
-func (filter feedBlockFilterFake) BlockedWith(_ context.Context, _ string) ([]string, error) {
+func (filter feedBlockFilterFake) BlockedWith(_ context.Context, _ string, candidateIDs []string) ([]string, error) {
 	if filter.err != nil {
 		return nil, filter.err
 	}
 	blocked := make([]string, 0, len(filter.blocked))
 	for authorID, isBlocked := range filter.blocked {
-		if isBlocked {
+		if isBlocked && containsString(candidateIDs, authorID) {
 			blocked = append(blocked, authorID)
 		}
 	}
 	return blocked, nil
+}
+
+func containsString(values []string, value string) bool {
+	for _, candidate := range values {
+		if candidate == value {
+			return true
+		}
+	}
+	return false
 }
 
 func stringSet(values []string) map[string]struct{} {

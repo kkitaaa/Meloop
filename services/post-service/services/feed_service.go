@@ -95,15 +95,11 @@ func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cur
 	if s.blockedUsers == nil {
 		return FeedPage{}, errors.New("blocked users provider is not configured")
 	}
-	blockedAuthorIDs, err := s.blockedUsers.BlockedWith(ctx, userID)
-	if err != nil {
-		return FeedPage{}, fmt.Errorf("get blocked users: %w", err)
-	}
-
 	var snapshot models.FeedSnapshot
+	var err error
 	offset := 0
 	if cursor == "" {
-		snapshot, err = s.createSnapshot(ctx, userID, blockedAuthorIDs)
+		snapshot, err = s.createSnapshot(ctx, userID)
 		if err != nil {
 			return FeedPage{}, err
 		}
@@ -134,12 +130,27 @@ func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cur
 		return FeedPage{}, ErrInvalidFeedCursor
 	}
 	pageIDs := remainingIDs
-	posts, err := s.repo.GetPostsByIDs(ctx, userID, pageIDs, blockedAuthorIDs)
+	posts, err := s.repo.GetPostsByIDs(ctx, userID, pageIDs, nil)
 	if err != nil {
 		return FeedPage{}, err
 	}
+	candidateAuthorIDs := make([]string, 0, len(posts))
+	for _, post := range posts {
+		candidateAuthorIDs = append(candidateAuthorIDs, post.AuthorID)
+	}
+	blockedAuthorIDs, err := s.blockedUsers.BlockedWith(ctx, userID, candidateAuthorIDs)
+	if err != nil {
+		return FeedPage{}, fmt.Errorf("get blocked feed authors: %w", err)
+	}
+	blocked := blockedUserSet(blockedAuthorIDs)
+	filteredPosts := make([]repositories.Post, 0, len(posts))
+	for _, post := range posts {
+		if _, isBlocked := blocked[post.AuthorID]; !isBlocked {
+			filteredPosts = append(filteredPosts, post)
+		}
+	}
 
-	posts, nextOffset := selectFeedPage(snapshot.PostIDs, offset, limit, posts)
+	posts, nextOffset := selectFeedPage(snapshot.PostIDs, offset, limit, filteredPosts)
 
 	page := FeedPage{Posts: posts}
 	if nextOffset < len(snapshot.PostIDs) {
@@ -151,7 +162,7 @@ func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cur
 	return page, nil
 }
 
-func (s *FeedService) createSnapshot(ctx context.Context, userID string, blockedAuthorIDs []string) (models.FeedSnapshot, error) {
+func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models.FeedSnapshot, error) {
 	var recommendations []FeedRecommendation
 	recommendationScores := make(map[string]float64)
 	recommendedIDs := []string{}
@@ -180,10 +191,26 @@ func (s *FeedService) createSnapshot(ctx context.Context, userID string, blocked
 		}
 	}
 
-	candidates, err := s.repo.ListCandidates(ctx, userID, recommendedIDs, blockedAuthorIDs, maxFeedCandidates)
+	candidates, err := s.repo.ListCandidates(ctx, userID, recommendedIDs, nil, maxFeedCandidates)
 	if err != nil {
 		return models.FeedSnapshot{}, err
 	}
+	candidateAuthorIDs := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		candidateAuthorIDs = append(candidateAuthorIDs, candidate.AuthorID)
+	}
+	blockedAuthorIDs, err := s.blockedUsers.BlockedWith(ctx, userID, candidateAuthorIDs)
+	if err != nil {
+		return models.FeedSnapshot{}, fmt.Errorf("get blocked feed candidates: %w", err)
+	}
+	blocked := blockedUserSet(blockedAuthorIDs)
+	filteredCandidates := make([]repositories.FeedCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		if _, isBlocked := blocked[candidate.AuthorID]; !isBlocked {
+			filteredCandidates = append(filteredCandidates, candidate)
+		}
+	}
+	candidates = filteredCandidates
 	sort.SliceStable(candidates, func(i, j int) bool {
 		left := feedScore(candidates[i], recommendationScores[candidates[i].ID])
 		right := feedScore(candidates[j], recommendationScores[candidates[j].ID])
