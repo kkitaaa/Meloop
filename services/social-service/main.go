@@ -42,7 +42,7 @@ func run() error {
 	router.Use(logging.GinMiddleware(logger))
 	router.Use(httpresponse.GinRecoveryWithLogger(logger))
 	routes.SetupRoutes(router, controller, authClient)
-	routes.SetupInternalCountRoutes(router, controller, cfg.InternalServiceToken)
+	routes.SetupInternalRoutes(router, controller, cfg.InternalServiceToken)
 
 	logger.Info("service_listening", "port", cfg.Port)
 	if err := router.Run(":" + cfg.Port); err != nil {
