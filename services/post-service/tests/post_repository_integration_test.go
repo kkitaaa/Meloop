@@ -74,11 +74,19 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 
 	require.ErrorIs(t,
 		repository.UpdatePost(ctx, post.ID, readerID, "unauthorized edit"),
-		repositories.ErrPostNotFoundOrUnauthorized,
+		repositories.ErrUnauthorized,
 	)
 	err = db.QueryRowContext(ctx, `SELECT texto FROM publicacion WHERE id_publicacion = $1`, post.ID).Scan(&persistedContent)
 	require.NoError(t, err)
 	require.Equal(t, "persisted post", persistedContent)
+	require.ErrorIs(t, repository.DeletePost(ctx, post.ID, readerID), repositories.ErrUnauthorized)
+	err = db.QueryRowContext(ctx, `SELECT texto FROM publicacion WHERE id_publicacion = $1`, post.ID).Scan(&persistedContent)
+	require.NoError(t, err)
+	require.Equal(t, "persisted post", persistedContent)
+
+	missingPostID := uuid.NewString()
+	require.ErrorIs(t, repository.UpdatePost(ctx, missingPostID, authorID, "missing edit"), repositories.ErrPostNotFound)
+	require.ErrorIs(t, repository.DeletePost(ctx, missingPostID, authorID), repositories.ErrPostNotFound)
 
 	_, err = repository.GetPostByIDExcluding(ctx, post.ID, readerID, []string{authorID})
 	require.ErrorIs(t, err, repositories.ErrPostNotFound)
@@ -101,7 +109,6 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 	require.Len(t, savedPosts, 1)
 	require.Equal(t, post.ID, savedPosts[0].ID)
 
-	missingPostID := uuid.NewString()
 	require.Error(t, repository.AddLike(ctx, missingPostID, readerID))
 	require.Error(t, repository.SavePost(ctx, readerID, missingPostID))
 
@@ -119,4 +126,8 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 	err = db.QueryRowContext(ctx, `SELECT texto FROM publicacion WHERE id_publicacion = $1`, post.ID).Scan(&persistedContent)
 	require.NoError(t, err)
 	require.Equal(t, "edited post", persistedContent)
+
+	require.NoError(t, repository.DeletePost(ctx, post.ID, authorID))
+	err = db.QueryRowContext(ctx, `SELECT texto FROM publicacion WHERE id_publicacion = $1`, post.ID).Scan(&persistedContent)
+	require.ErrorIs(t, err, sql.ErrNoRows)
 }

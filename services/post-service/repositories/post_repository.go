@@ -11,9 +11,9 @@ import (
 )
 
 var (
-	ErrPostNotFoundOrUnauthorized = errors.New("publicación no encontrada o no tienes permisos de autor")
-	ErrAlreadyLiked               = errors.New("el usuario ya dio me gusta a esta publicación")
-	ErrPostNotFound               = errors.New("publicación no encontrada")
+	ErrAlreadyLiked = errors.New("el usuario ya dio me gusta a esta publicación")
+	ErrPostNotFound = errors.New("publicación no encontrada")
+	ErrUnauthorized = errors.New("no tienes permisos para modificar esta publicación")
 )
 
 // Post representa una publicación basada estrictamente en el MER
@@ -38,52 +38,84 @@ func NewPostRepository(db *sql.DB) *SQLPostRepository {
 	return &SQLPostRepository{db: db}
 }
 
-// UpdatePost modifica el contenido de una publicación usando el esquema real del MER
-func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID string, authorID string, newContent string) error {
-	query := `
-		UPDATE publicacion 
-		SET texto = $1 
-		WHERE id_publicacion = $2 AND id_usuario = $3
-	`
-
-	result, err := r.db.ExecContext(ctx, query, newContent, postID, authorID)
+func (r *SQLPostRepository) verifyOwnership(ctx context.Context, tx *sql.Tx, postID, authorID string) error {
+	var ownerID string
+	err := tx.QueryRowContext(ctx, `
+		SELECT id_usuario
+		FROM publicacion
+		WHERE id_publicacion = $1
+		FOR UPDATE
+	`, postID).Scan(&ownerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrPostNotFound
+	}
 	if err != nil {
-		return fmt.Errorf("error al actualizar la publicación: %w", err)
+		return fmt.Errorf("error al verificar la autoría de la publicación: %w", err)
 	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("error al verificar filas afectadas: %w", err)
+	if ownerID != authorID {
+		return ErrUnauthorized
 	}
-
-	if rowsAffected == 0 {
-		return ErrPostNotFoundOrUnauthorized
-	}
-
 	return nil
 }
 
-// DeletePost elimina una publicación validando la autoría con el MER
-func (r *SQLPostRepository) DeletePost(ctx context.Context, postID string, authorID string) error {
-	query := `
-		DELETE FROM publicacion 
-		WHERE id_publicacion = $1 AND id_usuario = $2
-	`
+// UpdatePost modifica el contenido de una publicación de forma transaccional (RF-17).
+func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID, authorID, newContent string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("error al iniciar la actualización de la publicación: %w", err)
+	}
+	defer tx.Rollback()
+	if err := r.verifyOwnership(ctx, tx, postID, authorID); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `
+		UPDATE publicacion
+		SET texto = $1
+		WHERE id_publicacion = $2 AND id_usuario = $3
+	`, newContent, postID, authorID)
+	if err != nil {
+		return fmt.Errorf("error al actualizar la publicación: %w", err)
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("error al verificar filas actualizadas: %w", err)
+	}
+	if rowsAffected == 0 {
+		return ErrPostNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("error al confirmar la actualización de la publicación: %w", err)
+	}
+	return nil
+}
 
-	result, err := r.db.ExecContext(ctx, query, postID, authorID)
+// DeletePost elimina una publicación después de verificar su autoría bajo bloqueo (RF-18).
+func (r *SQLPostRepository) DeletePost(ctx context.Context, postID, authorID string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("error al iniciar la eliminación de la publicación: %w", err)
+	}
+	defer tx.Rollback()
+	if err := r.verifyOwnership(ctx, tx, postID, authorID); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `
+		DELETE FROM publicacion
+		WHERE id_publicacion = $1 AND id_usuario = $2
+	`, postID, authorID)
 	if err != nil {
 		return fmt.Errorf("error al eliminar la publicación: %w", err)
 	}
-
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("error al verificar filas afectadas: %w", err)
+		return fmt.Errorf("error al verificar filas eliminadas: %w", err)
 	}
-
 	if rowsAffected == 0 {
-		return ErrPostNotFoundOrUnauthorized
+		return ErrPostNotFound
 	}
-
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("error al confirmar la eliminación de la publicación: %w", err)
+	}
 	return nil
 }
 

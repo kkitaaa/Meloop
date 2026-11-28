@@ -166,8 +166,8 @@ func TestEditPostValidatesAndUpdatesContent(t *testing.T) {
 	require.NoError(t, service.EditPost(context.Background(), "post-1", "author-1", "edited"))
 	assert.Equal(t, []any{"post-1", "author-1", "edited"}, repo.updateArgs)
 
-	repo.updateErr = repositories.ErrPostNotFoundOrUnauthorized
-	assert.ErrorIs(t, service.EditPost(context.Background(), "post-1", "author-1", "new"), repositories.ErrPostNotFoundOrUnauthorized)
+	repo.updateErr = repositories.ErrUnauthorized
+	assert.ErrorIs(t, service.EditPost(context.Background(), "post-1", "author-1", "new"), repositories.ErrUnauthorized)
 }
 
 func TestLikeSaveAndShareRespectBlockedIdentity(t *testing.T) {
