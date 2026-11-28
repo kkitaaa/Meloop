@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,24 +9,6 @@ import (
 
 	"github.com/meloop/music-service/config"
 )
-
-type memorySongStore struct {
-	values map[string]map[string]any
-	err    error
-}
-
-func (s *memorySongStore) Get(_ context.Context, id, market string) (map[string]any, bool, error) {
-	value, found := s.values[id+":"+market]
-	return value, found, s.err
-}
-
-func (s *memorySongStore) Set(_ context.Context, id, market string, value map[string]any) error {
-	if s.err != nil {
-		return s.err
-	}
-	s.values[id+":"+market] = value
-	return nil
-}
 
 func testDetailCatalog(t *testing.T, handler http.HandlerFunc) *SpotifyCatalog {
 	t.Helper()
@@ -48,7 +29,7 @@ func testDetailCatalog(t *testing.T, handler http.HandlerFunc) *SpotifyCatalog {
 	return catalog
 }
 
-func TestTrackDetailUsesPersistentStoreAfterFirstRequest(t *testing.T) {
+func TestTrackDetailUsesRedisCacheAfterFirstRequest(t *testing.T) {
 	requests := 0
 	catalog := testDetailCatalog(t, func(w http.ResponseWriter, r *http.Request) {
 		requests++
@@ -57,8 +38,8 @@ func TestTrackDetailUsesPersistentStoreAfterFirstRequest(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`{"id":"track-id","name":"Song","artists":[{"name":"Artist"}],"album":{"name":"Album","images":[{"url":"https://example.test/cover"}]},"external_urls":{"spotify":"https://open.spotify.com/track/example"}}`))
 	})
-	store := &memorySongStore{values: make(map[string]map[string]any)}
-	catalog.SetSongDetailStore(store)
+	cache := &memorySearchCache{values: make(map[string]map[string]any)}
+	catalog.SetSearchCache(cache)
 	for range 2 {
 		detail, err := catalog.Detail(context.Background(), "tracks", "track-id")
 		if err != nil {
@@ -69,8 +50,8 @@ func TestTrackDetailUsesPersistentStoreAfterFirstRequest(t *testing.T) {
 			t.Fatalf("unexpected normalized detail: %+v", detail)
 		}
 	}
-	if requests != 1 || store.values["track-id:CL"] == nil {
-		t.Fatalf("Spotify requests = %d, store = %+v", requests, store.values)
+	if requests != 1 || cache.ttl != 24*time.Hour {
+		t.Fatalf("Spotify requests = %d, TTL = %v", requests, cache.ttl)
 	}
 }
 
@@ -118,16 +99,6 @@ func TestAlbumDetailFollowsTrackPages(t *testing.T) {
 	tracks := detail["tracks"].([]musicSearchItem)
 	if len(tracks) != 2 || tracks[1].SpotifyID != "second" {
 		t.Fatalf("tracks = %+v", tracks)
-	}
-}
-
-func TestTrackDetailFallsBackWhenDatabaseUnavailable(t *testing.T) {
-	catalog := testDetailCatalog(t, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"id":"track-id","name":"Song"}`))
-	})
-	catalog.SetSongDetailStore(&memorySongStore{err: errors.New("database unavailable")})
-	if _, err := catalog.Detail(context.Background(), "tracks", "track-id"); err != nil {
-		t.Fatalf("Spotify fallback failed: %v", err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/services/common/httpresponse"
 	"github.com/meloop/services/common/logging"
+	"github.com/meloop/services/common/musictrack"
 	"github.com/meloop/user-service/config"
 	"github.com/meloop/user-service/controllers"
 	"github.com/meloop/user-service/repositories"
@@ -50,6 +51,7 @@ func main() {
 	profileCtrl := controllers.NewProfileController(profileSrv)
 	musicPreferencesSrv := services.NewMusicPreferencesService(
 		repositories.NewMusicPreferencesRepository(dbPool),
+		musictrack.NewClient(cfg.MusicServiceURL),
 	)
 	musicPreferencesCtrl := controllers.NewMusicPreferencesController(musicPreferencesSrv)
 	sessionValidator := services.NewHTTPSessionValidator(cfg.AuthServiceURL)

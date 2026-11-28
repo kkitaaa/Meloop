@@ -54,11 +54,11 @@ código ISO 3166-1 alpha-2 que el equipo elija (por ejemplo, `CL`).
 del entorno requiere credenciales, inyecta la URL desde el gestor de Secrets en
 vez del valor sin contraseña de `meloop-config`. Sin Redis el servicio registra
 el fallo y consulta Spotify directamente. Redis también guarda detalles de
-artistas y álbumes por 24 horas. Para cachear canciones, aplica la migración
-`supabase/migrations/20261128150000_song_detail_cache.sql` e inyecta
-`DATABASE_URL` desde `meloop-secrets`; el servicio limpia periódicamente los
-detalles vencidos sin eliminar las filas de `CANCION`. Si falla la base,
-registra el error y consulta Spotify.
+canciones, artistas y álbumes por 24 horas. Aplica la migración
+`supabase/migrations/20261128160000_unique_song_spotify_id.sql` para guardar
+canciones usadas; revisa duplicados antes de aplicarla. `user-service` necesita
+`MUSIC_SERVICE_URL` para validar canciones. `music-service` usa `DATABASE_URL`
+para limpiar la caché antigua de `CANCION`, sin borrar filas ni referencias.
 
 ```powershell
 kubectl apply -f .\k8s\namespace.yaml

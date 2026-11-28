@@ -8,6 +8,7 @@ import (
 
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
+	"github.com/meloop/services/common/musictrack"
 )
 
 // spotifyIDRegex valida que el ID sea alfanumérico y de exactamente 22 caracteres
@@ -41,15 +42,31 @@ func ValidateMusicReferences(refs []models.MusicReference) error {
 }
 
 type PostService struct {
-	repo *repositories.SQLPostRepository // <- Cambiado a SQLPostRepository
+	repo   postRepository
+	tracks TrackResolver
 }
 
-func NewPostService(repo *repositories.SQLPostRepository) *PostService {
-	return &PostService{repo: repo}
+type postRepository interface {
+	CreatePost(context.Context, string, string, *string, *musictrack.Track) (*repositories.Post, error)
+	UpdatePost(context.Context, string, string, string) error
+	DeletePost(context.Context, string, string) error
+	GetPostByID(context.Context, string, string) (*repositories.Post, error)
+	GetPostsByAuthor(context.Context, string, string, int, int) ([]repositories.Post, error)
+	SearchPosts(context.Context, string, string, int, int) ([]repositories.Post, error)
+	AddLike(context.Context, string, string) error
+	RemoveLike(context.Context, string, string) error
+}
+
+type TrackResolver interface {
+	Fetch(context.Context, string) (musictrack.Track, error)
+}
+
+func NewPostService(repo postRepository, tracks TrackResolver) *PostService {
+	return &PostService{repo: repo, tracks: tracks}
 }
 
 // CreatePost valida y envía la nueva publicación al repositorio
-func (s *PostService) CreatePost(ctx context.Context, authorID string, content string, mediaURLs []string) (*repositories.Post, error) {
+func (s *PostService) CreatePost(ctx context.Context, authorID string, content string, mediaURLs []string, musicID string) (*repositories.Post, error) {
 	if content == "" {
 		return nil, errors.New("el contenido de la publicación no puede estar vacío")
 	}
@@ -59,7 +76,15 @@ func (s *PostService) CreatePost(ctx context.Context, authorID string, content s
 		url = &mediaURLs[0]
 	}
 
-	return s.repo.CreatePost(ctx, authorID, content, url)
+	var track *musictrack.Track
+	if musicID != "" {
+		resolved, err := s.tracks.Fetch(ctx, musicID)
+		if err != nil {
+			return nil, err
+		}
+		track = &resolved
+	}
+	return s.repo.CreatePost(ctx, authorID, content, url, track)
 }
 
 // EditPost valida los datos antes de enviarlos a la base de datos (RF-17)

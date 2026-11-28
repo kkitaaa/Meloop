@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/post-service/messaging"
 	"github.com/meloop/post-service/services"
+	"github.com/meloop/services/common/musictrack"
 )
 
 type PostController struct {
@@ -47,8 +49,19 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 	}
 
 	// 3. ENVIAR A GUARDAR
-	post, err := ctrl.postService.CreatePost(c.Request.Context(), authorID, req.Content, req.MediaURLs)
+	post, err := ctrl.postService.CreatePost(c.Request.Context(), authorID, req.Content, req.MediaURLs, req.MusicID)
 	if err != nil {
+		switch {
+		case errors.Is(err, musictrack.ErrInvalidID):
+			c.JSON(http.StatusBadRequest, gin.H{"error": "ID de Spotify inválido"})
+			return
+		case errors.Is(err, musictrack.ErrNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "canción no encontrada"})
+			return
+		case errors.Is(err, musictrack.ErrUnavailable):
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "no se pudo validar la canción"})
+			return
+		}
 		println("ERROR AL GUARDAR POST:", err.Error())
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo guardar la publicación en la base de datos"})
 		return

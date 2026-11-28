@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/meloop/services/common/musictrack"
 	"github.com/meloop/user-service/models"
 	"github.com/meloop/user-service/repositories"
 )
@@ -21,7 +22,7 @@ var (
 
 type MusicPreferencesRepository interface {
 	GetMusicPreferences(ctx context.Context, userID string) (*models.MusicPreferencesResponse, error)
-	AddMusicPreference(ctx context.Context, userID string, request *models.AddMusicPreferenceRequest, limit int) (*models.MusicPreferencesResponse, error)
+	AddMusicPreference(ctx context.Context, userID string, request *models.AddMusicPreferenceRequest, track *musictrack.Track, limit int) (*models.MusicPreferencesResponse, error)
 	RemoveMusicPreference(ctx context.Context, userID, itemType, itemID string) (*models.MusicPreferencesResponse, error)
 }
 
@@ -33,10 +34,15 @@ type MusicPreferencesService interface {
 
 type musicPreferencesService struct {
 	repository MusicPreferencesRepository
+	tracks     TrackResolver
 }
 
-func NewMusicPreferencesService(repository MusicPreferencesRepository) MusicPreferencesService {
-	return &musicPreferencesService{repository: repository}
+type TrackResolver interface {
+	Fetch(context.Context, string) (musictrack.Track, error)
+}
+
+func NewMusicPreferencesService(repository MusicPreferencesRepository, tracks TrackResolver) MusicPreferencesService {
+	return &musicPreferencesService{repository: repository, tracks: tracks}
 }
 
 func (s *musicPreferencesService) Get(
@@ -71,7 +77,15 @@ func (s *musicPreferencesService) Add(
 		return nil, ErrInvalidMusicPreference
 	}
 
-	return s.repository.AddMusicPreference(ctx, userID, &normalizedRequest, MusicPreferenceLimit)
+	var track *musictrack.Track
+	if normalizedRequest.Type == "track" {
+		resolved, err := s.tracks.Fetch(ctx, normalizedRequest.ItemID)
+		if err != nil {
+			return nil, err
+		}
+		track = &resolved
+	}
+	return s.repository.AddMusicPreference(ctx, userID, &normalizedRequest, track, MusicPreferenceLimit)
 }
 
 func (s *musicPreferencesService) Remove(

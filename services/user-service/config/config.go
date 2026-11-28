@@ -8,6 +8,7 @@ type Config struct {
 	Port            string
 	MediaServiceURL string
 	AuthServiceURL  string
+	MusicServiceURL string
 }
 
 // Load carga las variables de entorno o utiliza valores por defecto locales
@@ -30,11 +31,16 @@ func Load() *Config {
 	if authServiceURL == "" {
 		authServiceURL = "http://localhost:8083"
 	}
+	musicServiceURL := os.Getenv("MUSIC_SERVICE_URL")
+	if musicServiceURL == "" {
+		musicServiceURL = "http://localhost:8091"
+	}
 
 	return &Config{
 		DatabaseURL:     dbURL,
 		Port:            port,
 		MediaServiceURL: mediaServiceURL,
 		AuthServiceURL:  authServiceURL,
+		MusicServiceURL: musicServiceURL,
 	}
 }

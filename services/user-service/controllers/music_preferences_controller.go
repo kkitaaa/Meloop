@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/services/common/httpresponse"
+	"github.com/meloop/services/common/musictrack"
 	"github.com/meloop/user-service/models"
 	"github.com/meloop/user-service/services"
 )
@@ -64,6 +65,12 @@ func writeMusicPreferenceError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, services.ErrInvalidMusicPreference):
 		httpresponse.BadRequestGin(c, "Tipo, ID, nombre o imagen de preferencia inválidos")
+	case errors.Is(err, musictrack.ErrInvalidID):
+		httpresponse.BadRequestGin(c, "ID de Spotify inválido")
+	case errors.Is(err, musictrack.ErrNotFound):
+		httpresponse.ErrorGin(c, http.StatusNotFound, "MUSIC_NOT_FOUND", "No se encontró la canción")
+	case errors.Is(err, musictrack.ErrUnavailable):
+		httpresponse.ErrorGin(c, http.StatusServiceUnavailable, "MUSIC_UNAVAILABLE", "No se pudo validar la canción")
 	case errors.Is(err, services.ErrPreferenceAlreadyExists):
 		httpresponse.ErrorGin(
 			c,

@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"time"
 )
+
+const detailCacheTTL = 24 * time.Hour
 
 type spotifyDetailPage struct {
 	Items  []spotifySearchItem `json:"items"`
@@ -24,16 +27,7 @@ type spotifyDetail struct {
 func (s *SpotifyCatalog) getDetail(ctx context.Context, itemType, spotifyID string) (map[string]any, error) {
 	market := s.client.market
 	key := fmt.Sprintf("music:detail:v1:%s:%s:%s", itemType, market, spotifyID)
-	if itemType == "tracks" && s.songs != nil {
-		cached, found, err := s.songs.Get(ctx, spotifyID, market)
-		if err != nil {
-			searchLogger.Warn("song_detail_cache_read_failed", "error", err)
-		} else if found && validDetail(cached) {
-			return cached, nil
-		} else if found {
-			searchLogger.Warn("song_detail_cache_invalid")
-		}
-	} else if itemType != "tracks" && s.cache != nil {
+	if s.cache != nil {
 		cached, found, err := s.cache.Get(ctx, key)
 		if err != nil {
 			searchLogger.Warn("music_detail_cache_read_failed", "error", err)
@@ -56,11 +50,7 @@ func (s *SpotifyCatalog) getDetail(ctx context.Context, itemType, spotifyID stri
 	if err != nil {
 		return nil, err
 	}
-	if itemType == "tracks" && s.songs != nil {
-		if err := s.songs.Set(ctx, spotifyID, market, detail); err != nil {
-			searchLogger.Warn("song_detail_cache_write_failed", "error", err)
-		}
-	} else if itemType != "tracks" && s.cache != nil {
+	if s.cache != nil {
 		if err := s.cache.Set(ctx, key, detail, detailCacheTTL); err != nil {
 			searchLogger.Warn("music_detail_cache_write_failed", "error", err)
 		}

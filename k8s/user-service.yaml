@@ -40,6 +40,11 @@ spec:
                 configMapKeyRef:
                   name: meloop-config
                   key: MEDIA_SERVICE_URL
+            - name: MUSIC_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: meloop-config
+                  key: MUSIC_SERVICE_URL
           readinessProbe:
             tcpSocket:
               port: http

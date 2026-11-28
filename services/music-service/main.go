@@ -49,7 +49,6 @@ func main() {
 			os.Exit(1)
 		}
 		defer store.Close()
-		catalog.SetSongDetailStore(store)
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		defer func() {

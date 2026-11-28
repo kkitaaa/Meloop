@@ -108,8 +108,8 @@ paths:
         Devuelve en data un objeto normalizado con spotify_id, type, name,
         artists, album, image_url, external_url, genres y tracks. Las imágenes
         y URLs ausentes son null; genres puede estar vacío. Los álbumes incluyen
-        sus pistas. Los detalles se cachean hasta 24 horas cuando están
-        configurados Postgres (canciones) o Redis (artistas y álbumes).
+        sus pistas. Los detalles se cachean hasta 24 horas en Redis si está
+        configurado.
       parameters:
         - name: type
           in: path
@@ -179,6 +179,10 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     post:
       summary: Guardar una preferencia musical del usuario autenticado
+      description: >
+        Para track se consulta music-service para validar el ID Spotify de 22
+        caracteres y obtener título y artista antes de guardar. Si el catálogo
+        no está disponible, se rechaza el alta para poder reintentar.
       parameters:
         - name: Authorization
           in: header
@@ -226,6 +230,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Canción no encontrada (MUSIC_NOT_FOUND)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: Preferencia duplicada o límite de categoría alcanzado
           content:
@@ -233,7 +243,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: auth-service no está disponible
+          description: auth-service o el catálogo musical no están disponibles
           content:
             application/json:
               schema:

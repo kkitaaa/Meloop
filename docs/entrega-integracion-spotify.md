@@ -22,15 +22,18 @@ validado contra credenciales reales de Spotify ni contra el clúster remoto.
   `/v1/music/artists/{id}` y `/v1/music/albums/{id}`.
 - El detalle valida IDs base62 de 22 caracteres y devuelve datos normalizados;
   el artista puede venir sin géneros y el álbum incluye sus pistas paginadas.
-  Los detalles de canciones completos se cachean 24 horas en `CANCION`; los de
-  artistas y álbumes, en Redis. Los fallos de caché se registran y se consulta
-  Spotify. La limpieza periódica borra datos temporales vencidos, no filas ni
-  referencias de publicaciones.
-- Si la canción no existe, se crea una fila con su ID Spotify; no se rellenan
-  ni sobrescriben `titulo` y `artista_nombre`. Backend debe acordar cómo integrar
-  estos metadatos con publicaciones y recomendaciones. La paginación de álbumes
-  tiene un límite de seguridad de 1000 pistas; si lo supera, devuelve error en
-  vez de entregar una lista incompleta.
+  Los detalles completos de canciones, artistas y álbumes se cachean 24 horas
+  en Redis; consultar un detalle ya no crea filas en `CANCION`. Los fallos de
+  caché se registran y se consulta Spotify. La paginación de álbumes tiene un
+  límite de seguridad de 1000 pistas: si lo supera, devuelve error.
+- Al guardar una preferencia o publicación con canción, se valida el ID con
+  `music-service` y se guarda en `CANCION` únicamente ID, título y primer
+  artista. Se completan metadatos vacíos sin sobrescribir los existentes.
+  Si no se puede validar, se rechaza el alta para reintentar. El registro y la
+  preferencia o publicación se confirman juntos en una transacción.
+- La limpieza periódica elimina detalles vencidos de la caché antigua de
+  `CANCION`. Las columnas y filas antiguas se conservan; no se eliminan datos
+  ni referencias automáticamente.
 - `music-service` obtiene tokens con Spotify Client Credentials, los reutiliza
   hasta su vencimiento y consulta el catálogo. La búsqueda de géneros usa el
   catálogo curado de Meloop y no llama a Spotify.
@@ -56,7 +59,9 @@ validado contra credenciales reales de Spotify ni contra el clúster remoto.
   categoría. Se conservan el nombre y la URL de imagen para que Flutter pueda
   volver a mostrar las preferencias.
 - La actualización del perfil conserva esos metadatos cuando el ID musical
-  sigue seleccionado.
+  sigue seleccionado. La ruta anterior de edición masiva de perfil aún puede
+  insertar preferencias sin validar ni crear filas en `CANCION`; coordinar su
+  migración con backend antes de afirmar que todos los flujos están cubiertos.
 - Una preferencia duplicada responde `409 ALREADY_EXISTS`; alcanzar el máximo
   responde `409 PREFERENCE_LIMIT`. Una petición inválida responde `400`.
 
@@ -94,8 +99,15 @@ Las respuestas exitosas usan el envelope Meloop:
 - Aplicar, mediante el flujo de migraciones aprobado,  
   `supabase/migrations/20261128140100_music_preference_metadata.sql`.
 - Aplicar también `supabase/migrations/20261128150000_song_detail_cache.sql`
-  antes de desplegar el nuevo `music-service`. Confirmar que `DATABASE_URL`
-  permite leer y actualizar `CANCION` en el esquema compartido.
+  para permitir la limpieza de la caché antigua si se usa `DATABASE_URL` en
+  `music-service`.
+- Antes de aplicar `supabase/migrations/20261128160000_unique_song_spotify_id.sql`,
+  revisar IDs Spotify duplicados en `CANCION`. La migración falla si existen;
+  backend debe conciliarlos preservando las referencias, sin borrar filas
+  automáticamente. Confirmar que la base permite lectura y escritura de
+  `CANCION` a `user-service` y `post-service`.
+  Consulta previa: `SELECT spotify_id, COUNT(*) FROM CANCION WHERE spotify_id
+  IS NOT NULL GROUP BY spotify_id HAVING COUNT(*) > 1;`
 - Confirmar en la base compartida que `PREFERENCIA_MUSICAL` tenga las columnas
   `nombre` y `artwork_url`, además de `spotify_id` y `fecha_creacion`.
 - Verificar que `DATABASE_URL` apunta a la base persistente compartida y que
@@ -112,14 +124,20 @@ Las respuestas exitosas usan el envelope Meloop:
   valor únicamente en el gestor de secretos.
 - Configurar `SPOTIFY_MARKET` como código ISO 3166-1 alpha-2 válido (por
   ejemplo, `CL`). El servicio lo exige al iniciar.
-- Asegurar que `meloop-secrets` contiene `DATABASE_URL` y se inyecta también
-  en `music-service`; sin conexión o migración no habrá caché de canciones.
+- Asegurar que `meloop-secrets` contiene `DATABASE_URL`; inyectarla en
+  `user-service`, `post-service` y `music-service` (este último la utiliza
+  para limpiar la caché antigua).
 - Asegurar que `meloop-config` define `USER_SERVICE_URL`,
   `MUSIC_SERVICE_URL`, `AUTH_SERVICE_URL` y `MEDIA_SERVICE_URL` con los nombres
   DNS/puertos correctos del namespace.
 - Configurar `REDIS_URL` para `music-service` con credenciales desde el gestor
   de secretos si Redis exige autenticación. Sin Redis no habrá caché de búsquedas
-  ni de detalles de artistas y álbumes.
+  ni de detalles musicales.
+- Configurar `MUSIC_SERVICE_URL` en `user-service` y `post-service`. Sin acceso
+  al catálogo no podrán añadirse canciones a preferencias ni publicaciones.
+- El proxy de `post-service` todavía no está configurado en Gateway y Flutter
+  mantiene deshabilitada la publicación con canciones. Coordinar y probar ese
+  despliegue y flujo antes de habilitarlo.
 
 ### 3. Publicar y desplegar
 

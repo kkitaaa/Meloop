@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/meloop/services/common/musictrack"
 	"github.com/meloop/user-service/models"
 )
 
@@ -20,7 +21,7 @@ var (
 
 type MusicPreferencesRepository interface {
 	GetMusicPreferences(ctx context.Context, userID string) (*models.MusicPreferencesResponse, error)
-	AddMusicPreference(ctx context.Context, userID string, request *models.AddMusicPreferenceRequest, limit int) (*models.MusicPreferencesResponse, error)
+	AddMusicPreference(ctx context.Context, userID string, request *models.AddMusicPreferenceRequest, track *musictrack.Track, limit int) (*models.MusicPreferencesResponse, error)
 	RemoveMusicPreference(ctx context.Context, userID, itemType, itemID string) (*models.MusicPreferencesResponse, error)
 }
 
@@ -46,6 +47,7 @@ func (r *postgresMusicPreferencesRepository) AddMusicPreference(
 	ctx context.Context,
 	userID string,
 	request *models.AddMusicPreferenceRequest,
+	track *musictrack.Track,
 	limit int,
 ) (*models.MusicPreferencesResponse, error) {
 	if r.pool == nil {
@@ -96,6 +98,18 @@ func (r *postgresMusicPreferencesRepository) AddMusicPreference(
 	}
 	if count >= limit {
 		return nil, ErrMusicPreferenceLimit
+	}
+
+	if request.Type == "track" {
+		if track == nil || track.SpotifyID != request.ItemID {
+			return nil, errors.New("missing validated song")
+		}
+		if err := musictrack.EnsureTrack(ctx, func(ctx context.Context, query string, args ...any) error {
+			_, err := tx.Exec(ctx, query, args...)
+			return err
+		}, *track); err != nil {
+			return nil, fmt.Errorf("guardar canción de preferencia: %w", err)
+		}
 	}
 
 	_, err = tx.Exec(ctx, `

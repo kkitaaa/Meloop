@@ -16,6 +16,7 @@ import (
 	"github.com/meloop/post-service/routes"
 	"github.com/meloop/post-service/services"
 	"github.com/meloop/services/common/logging"
+	"github.com/meloop/services/common/musictrack"
 )
 
 func main() {
@@ -74,7 +75,11 @@ func main() {
 	}
 
 	postRepo := repositories.NewPostRepository(sqlDB)
-	postService := services.NewPostService(postRepo)
+	musicServiceURL := os.Getenv("MUSIC_SERVICE_URL")
+	if musicServiceURL == "" {
+		musicServiceURL = "http://localhost:8091"
+	}
+	postService := services.NewPostService(postRepo, musictrack.NewClient(musicServiceURL))
 	postController := controllers.NewPostController(postService)
 
 	// 8. Inyectar dependencias del nuevo FEED PRINCIPAL

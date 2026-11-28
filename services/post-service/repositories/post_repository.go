@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/meloop/services/common/musictrack"
 )
 
 var (
@@ -234,9 +237,41 @@ func (r *SQLPostRepository) SearchPosts(ctx context.Context, searchTerm string, 
 }
 
 // CreatePost inserta una nueva publicación en la base de datos
-func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID string, content string, urlMultimedia *string) (*Post, error) {
-	// Generamos un ID simple basado en el timestamp actual (puedes cambiarlo a UUID si tu BD lo usa)
-	newID := fmt.Sprintf("post-%d", time.Now().UnixMilli())
+func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID string, content string, urlMultimedia *string, track *musictrack.Track) (*Post, error) {
+	newID := "post-" + uuid.NewString()
+
+	if track != nil {
+		tx, err := r.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, fmt.Errorf("iniciar transacción de publicación: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err := musictrack.EnsureTrack(ctx, func(ctx context.Context, query string, args ...any) error {
+			_, err := tx.ExecContext(ctx, query, args...)
+			return err
+		}, *track); err != nil {
+			return nil, fmt.Errorf("guardar canción de publicación: %w", err)
+		}
+		var songID string
+		if err := tx.QueryRowContext(ctx, `SELECT id_cancion FROM CANCION WHERE spotify_id = $1`, track.SpotifyID).Scan(&songID); err != nil {
+			return nil, fmt.Errorf("consultar canción de publicación: %w", err)
+		}
+		var post Post
+		err = tx.QueryRowContext(ctx, `
+			INSERT INTO publicacion (id_publicacion, id_usuario, texto, id_cancion, url_multimedia, fecha_creacion)
+			VALUES ($1, $2, $3, $4, $5, NOW())
+			RETURNING id_publicacion, id_usuario, texto, id_cancion, url_multimedia, fecha_creacion
+		`, newID, authorID, content, songID, urlMultimedia).Scan(
+			&post.ID, &post.AuthorID, &post.Content, &post.MusicID, &post.UrlMultimedia, &post.CreatedAt,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("error insertando publicación: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("confirmar publicación: %w", err)
+		}
+		return &post, nil
+	}
 
 	query := `
 		INSERT INTO publicacion (id_publicacion, id_usuario, texto, url_multimedia, fecha_creacion)

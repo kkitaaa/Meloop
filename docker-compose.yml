@@ -71,6 +71,7 @@ services:
     environment:
       MEDIA_SERVICE_URL: http://media-service:8085
       AUTH_SERVICE_URL: http://auth-service:8083
+      MUSIC_SERVICE_URL: http://music-service:8091
       DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@host.docker.internal:5432/postgres?sslmode=disable}
     extra_hosts:
       - "host.docker.internal:host-gateway"

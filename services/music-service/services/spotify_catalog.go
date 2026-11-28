@@ -55,7 +55,6 @@ type spotifyClient struct {
 type SpotifyCatalog struct {
 	client *spotifyClient
 	cache  SearchCache
-	songs  SongDetailStore
 }
 
 func NewSpotifyCatalog(cfg config.Config) (*SpotifyCatalog, error) {
