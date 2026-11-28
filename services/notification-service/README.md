@@ -33,7 +33,7 @@ Messages are JSON. IDs accept camelCase or snake_case. Use `eventId` (or AMQP `M
 - `user.level_up` / `reward.unlocked`: `user_id`; that user is notified.
 - Other events: provide `recipientId` or the relevant `receiverId` / `affectedUserId`. Actor fields are `userId`, `actorId`, `senderId`, or `moderatorId`.
 
-Processed messages are acknowledged after the database write or when the matching preference is disabled. Invalid events and permanent database constraint failures are dead-lettered to `notification.events.dead`; transient database failures are requeued.
+Processed messages are acknowledged after the database write or when the matching preference is disabled. Invalid events and permanent database constraint failures are dead-lettered to `notification.events.dead`. Transient failures are forwarded to durable TTL retry queues with delays of 1, 5, and 30 seconds; retries use publisher confirms, and messages that exceed three attempts are dead-lettered.
 
 ## Run and test
 

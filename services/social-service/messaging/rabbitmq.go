@@ -112,7 +112,7 @@ func (p *Publisher) PublishFriendAccepted(_ context.Context, request *models.Fri
 	if err != nil {
 		return fmt.Errorf("error serializando evento: %w", err)
 	}
-	if err := p.publish("friend.accepted", eventID, body, false); err != nil {
+	if err := p.publish("friend.accepted", eventID, body, true); err != nil {
 		return fmt.Errorf("error publicando evento: %w", err)
 	}
 	return nil
@@ -133,7 +133,7 @@ func (p *Publisher) PublishFriendRequested(_ context.Context, request *models.Fr
 	if err != nil {
 		return fmt.Errorf("error serializando evento: %w", err)
 	}
-	if err := p.publish("friend.requested", eventID, body, false); err != nil {
+	if err := p.publish("friend.requested", eventID, body, true); err != nil {
 		return fmt.Errorf("error publicando evento: %w", err)
 	}
 	return nil

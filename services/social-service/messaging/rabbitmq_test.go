@@ -216,7 +216,7 @@ func TestPublishFriendRequestCancelled_ValidPublication(t *testing.T) {
 	}
 }
 
-func TestPublishFriendAccepted_PreservesMandatoryFalse(t *testing.T) {
+func TestPublishFriendAccepted_RequiresRouting(t *testing.T) {
 	ch := &mockChannel{}
 	conn := &mockConnection{channel: ch}
 	pub := newPublisherWithDialer("amqp://dummy", func(string) (amqpConnection, error) {
@@ -234,14 +234,14 @@ func TestPublishFriendAccepted_PreservesMandatoryFalse(t *testing.T) {
 		t.Fatalf("no se esperaba error: %v", err)
 	}
 
-	if ch.publishedMand {
-		t.Error("se esperaba mandatory=false para friend.accepted")
+	if !ch.publishedMand {
+		t.Error("se esperaba mandatory=true para friend.accepted")
 	}
 	if ch.publishedKey != "friend.accepted" {
 		t.Errorf("published key = %q, se esperaba 'friend.accepted'", ch.publishedKey)
 	}
-	if ch.notifyRegistered {
-		t.Error("no se debe registrar NotifyReturn para friend.accepted")
+	if !ch.notifyRegistered {
+		t.Error("se debe registrar NotifyReturn para friend.accepted")
 	}
 }
 

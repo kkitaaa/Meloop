@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"time"
 
 	"github.com/meloop/notification-service/services"
 	"github.com/meloop/services/common/logging"
@@ -16,7 +18,12 @@ const (
 	deadLetterExchange = "meloop.notifications.dead"
 	deadLetterQueue    = "notification.events.dead"
 	deadLetterKey      = "notification.dead"
+	retryExchange      = "meloop.notifications.retry"
+	retryHeader        = "x-notification-retry"
+	maxRetryAttempts   = 3
 )
+
+var retryDelays = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second}
 
 var eventRoutingKeys = []string{
 	"post.liked",
@@ -54,8 +61,13 @@ func Run(ctx context.Context, rabbitURL string, processor *services.Processor) e
 	if err != nil {
 		return fmt.Errorf("start notification consumer: %w", err)
 	}
+	if err := channel.Confirm(false); err != nil {
+		return fmt.Errorf("enable publisher confirms: %w", err)
+	}
+	confirms := channel.NotifyPublish(make(chan amqp.Confirmation, 1))
+	returns := channel.NotifyReturn(make(chan amqp.Return, 1))
 	logger.Info("event_consumer_started", "queue", queue.Name, "bindings", len(eventRoutingKeys))
-	return consumeDeliveries(ctx, deliveries, processor, logger)
+	return consumeDeliveries(ctx, channel, deliveries, processor, logger, confirms, returns)
 }
 
 func declareTopology(channel *amqp.Channel) (amqp.Queue, error) {
@@ -64,6 +76,9 @@ func declareTopology(channel *amqp.Channel) (amqp.Queue, error) {
 	}
 	if err := channel.ExchangeDeclare(deadLetterExchange, "direct", true, false, false, false, nil); err != nil {
 		return amqp.Queue{}, fmt.Errorf("declare dead-letter exchange: %w", err)
+	}
+	if err := channel.ExchangeDeclare(retryExchange, "direct", true, false, false, false, nil); err != nil {
+		return amqp.Queue{}, fmt.Errorf("declare notification retry exchange: %w", err)
 	}
 	deadQueue, err := channel.QueueDeclare(deadLetterQueue, true, false, false, false, nil)
 	if err != nil {
@@ -83,6 +98,20 @@ func declareTopology(channel *amqp.Channel) (amqp.Queue, error) {
 		if err := channel.QueueBind(queue.Name, routingKey, exchange, false, nil); err != nil {
 			return amqp.Queue{}, fmt.Errorf("bind event %q: %w", routingKey, err)
 		}
+		for attempt, delay := range retryDelays {
+			retryQueueName := retryQueue(routingKey, attempt+1)
+			retryQueue, err := channel.QueueDeclare(retryQueueName, true, false, false, false, amqp.Table{
+				"x-message-ttl":             int32(delay.Milliseconds()),
+				"x-dead-letter-exchange":    exchange,
+				"x-dead-letter-routing-key": routingKey,
+			})
+			if err != nil {
+				return amqp.Queue{}, fmt.Errorf("declare retry queue %q: %w", retryQueueName, err)
+			}
+			if err := channel.QueueBind(retryQueue.Name, retryRoutingKey(routingKey, attempt+1), retryExchange, false, nil); err != nil {
+				return amqp.Queue{}, fmt.Errorf("bind retry queue %q: %w", retryQueueName, err)
+			}
+		}
 	}
 	if err := channel.Qos(1, 0, false); err != nil {
 		return amqp.Queue{}, fmt.Errorf("configure consumer prefetch: %w", err)
@@ -90,9 +119,9 @@ func declareTopology(channel *amqp.Channel) (amqp.Queue, error) {
 	return queue, nil
 }
 
-func consumeDeliveries(ctx context.Context, deliveries <-chan amqp.Delivery, processor *services.Processor, logger interface {
+func consumeDeliveries(ctx context.Context, channel *amqp.Channel, deliveries <-chan amqp.Delivery, processor *services.Processor, logger interface {
 	Error(string, ...any)
-}) error {
+}, confirms <-chan amqp.Confirmation, returns <-chan amqp.Return) error {
 	for {
 		select {
 		case <-ctx.Done():
@@ -101,16 +130,16 @@ func consumeDeliveries(ctx context.Context, deliveries <-chan amqp.Delivery, pro
 			if !ok {
 				return errors.New("RabbitMQ delivery channel closed")
 			}
-			if err := handleDelivery(ctx, delivery, processor, logger); err != nil {
+			if err := handleDelivery(ctx, channel, delivery, processor, logger, confirms, returns); err != nil {
 				return err
 			}
 		}
 	}
 }
 
-func handleDelivery(ctx context.Context, delivery amqp.Delivery, processor *services.Processor, logger interface {
+func handleDelivery(ctx context.Context, channel *amqp.Channel, delivery amqp.Delivery, processor *services.Processor, logger interface {
 	Error(string, ...any)
-}) error {
+}, confirms <-chan amqp.Confirmation, returns <-chan amqp.Return) error {
 	if err := processor.Process(ctx, delivery.RoutingKey, delivery.MessageId, delivery.Body); err != nil {
 		logger.Error("event_processing_failed", "event", delivery.RoutingKey, "error", err)
 		if services.IsPermanent(err) {
@@ -119,8 +148,24 @@ func handleDelivery(ctx context.Context, delivery amqp.Delivery, processor *serv
 			}
 			return nil
 		}
-		if nackErr := delivery.Nack(false, true); nackErr != nil {
-			return fmt.Errorf("requeue event after processing failure: %w", nackErr)
+		attempt := retryCount(delivery.Headers) + 1
+		if attempt > maxRetryAttempts {
+			if publishErr := publishRouted(channel, delivery, deadLetterExchange, deadLetterKey, nil, confirms, returns); publishErr != nil {
+				return fmt.Errorf("publish exhausted event to dead-letter queue: %w", publishErr)
+			}
+			if ackErr := delivery.Ack(false); ackErr != nil {
+				return fmt.Errorf("acknowledge dead-lettered event: %w", ackErr)
+			}
+			return nil
+		}
+		headers := amqp.Table{retryHeader: int32(attempt)}
+		if publishErr := publishRouted(channel, delivery, retryExchange, retryRoutingKey(delivery.RoutingKey, attempt), headers, confirms, returns); publishErr != nil {
+			// Leave the original unacknowledged; closing the consumer channel will
+			// return it to the main queue and the process-level reconnect backoff applies.
+			return fmt.Errorf("publish event to retry queue: %w", publishErr)
+		}
+		if ackErr := delivery.Ack(false); ackErr != nil {
+			return fmt.Errorf("acknowledge scheduled retry: %w", ackErr)
 		}
 		return nil
 	}
@@ -128,4 +173,73 @@ func handleDelivery(ctx context.Context, delivery amqp.Delivery, processor *serv
 		return fmt.Errorf("acknowledge processed event: %w", err)
 	}
 	return nil
+}
+
+func retryQueue(routingKey string, attempt int) string {
+	return fmt.Sprintf("notification.retry.%s.%d", routingKey, attempt)
+}
+
+func retryRoutingKey(routingKey string, attempt int) string {
+	return fmt.Sprintf("%s.%d", routingKey, attempt)
+}
+
+func retryCount(headers amqp.Table) int {
+	switch value := headers[retryHeader].(type) {
+	case int32:
+		return int(value)
+	case int64:
+		return int(value)
+	case int:
+		return value
+	case string:
+		count, _ := strconv.Atoi(value)
+		return count
+	default:
+		return 0
+	}
+}
+
+func publishRouted(channel *amqp.Channel, delivery amqp.Delivery, targetExchange, routingKey string, headers amqp.Table, confirms <-chan amqp.Confirmation, returns <-chan amqp.Return) error {
+	message := amqp.Publishing{
+		Headers:         delivery.Headers,
+		ContentType:     delivery.ContentType,
+		ContentEncoding: delivery.ContentEncoding,
+		DeliveryMode:    delivery.DeliveryMode,
+		Priority:        delivery.Priority,
+		CorrelationId:   delivery.CorrelationId,
+		ReplyTo:         delivery.ReplyTo,
+		Expiration:      delivery.Expiration,
+		MessageId:       delivery.MessageId,
+		Timestamp:       delivery.Timestamp,
+		Type:            delivery.Type,
+		UserId:          delivery.UserId,
+		AppId:           delivery.AppId,
+		Body:            delivery.Body,
+	}
+	if headers != nil {
+		message.Headers = make(amqp.Table, len(delivery.Headers)+len(headers))
+		for key, value := range delivery.Headers {
+			message.Headers[key] = value
+		}
+		for key, value := range headers {
+			message.Headers[key] = value
+		}
+	}
+	if err := channel.Publish(targetExchange, routingKey, true, false, message); err != nil {
+		return err
+	}
+	select {
+	case confirmation := <-confirms:
+		if !confirmation.Ack {
+			return errors.New("RabbitMQ negatively acknowledged forwarded event")
+		}
+	case <-time.After(5 * time.Second):
+		return errors.New("timed out waiting for RabbitMQ publisher confirm")
+	}
+	select {
+	case returned := <-returns:
+		return fmt.Errorf("RabbitMQ returned unrouted event for %q: %s", returned.RoutingKey, returned.ReplyText)
+	default:
+		return nil
+	}
 }
