@@ -30,7 +30,11 @@ func TestPostgresFeedQueriesMatchSupabaseMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get test PostgreSQL connection: %v", err)
 	}
-	defer sqlDB.Close()
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Errorf("close test PostgreSQL connection: %v", err)
+		}
+	})
 
 	repository := NewPostgresFeedRepository(db, 2*time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -62,7 +66,11 @@ func TestPostgresFeedReturnsOnlyVisibleActiveUnblockedPosts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get test PostgreSQL connection: %v", err)
 	}
-	defer sqlDB.Close()
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Errorf("close test PostgreSQL connection: %v", err)
+		}
+	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
