@@ -128,7 +128,16 @@ func main() {
 	authMiddleware := controllers.AuthRequired(services.NewHTTPFeedIdentityVerifier(authServiceURL, authTimeout))
 
 	// Rutas de módulos (Mezclado: con middleware de tu rama y likeController de la rama main)
-	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, minioClient)
+	routes.SetupRoutes(
+		router,
+		authMiddleware,
+		feedController,
+		likeController,
+		commentController,
+		postController,
+		controllers.NewInteractionController(),
+		minioClient,
+	)
 
 	// Nota: Tu puerto actual en este archivo es 8084
 	logger.Info("http_server_started", "port", "8084")

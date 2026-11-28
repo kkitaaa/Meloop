@@ -38,7 +38,7 @@ func AuthRequired(verifier services.FeedIdentityVerifier) gin.HandlerFunc {
 		}
 
 		userID = strings.TrimSpace(userID)
-		if userID == "" {
+		if !services.ValidateFeedUserID(userID) {
 			httpresponse.UnauthorizedGin(c, "Sesión inválida o expirada")
 			c.Abort()
 			return

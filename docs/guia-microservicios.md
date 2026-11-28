@@ -406,13 +406,15 @@ conexión y credenciales válidas.
   `80ms`; sus valores predeterminados son 480, 60, 50, 220, 100 y 50 ms,
   respectivamente. El servicio puede continuar aunque falle la publicación de
   un evento a RabbitMQ; registra una advertencia.
-- **Rutas:** `GET /health`, operaciones de publicaciones, likes y comentarios
-  bajo `/api/v1/posts`, y `GET /v1/feed?limit=20&cursor=`. El feed mezcla
+- **Rutas:** `GET /health`, operaciones de publicaciones, likes, comentarios y
+  guardados/compartidos bajo `/api/v1/posts`, `GET /api/v1/users/me/saved` y
+  `GET /v1/feed?limit=20&cursor=`. El feed mezcla
   publicaciones propias, públicas y de amigos aceptados de los últimos siete
   días; aplica privacidad y moderación, deduplica y conserva hasta 200 IDs
-  ordenados en Redis como `feed:{userID}` durante dos minutos. Cada solicitud
-  del feed verifica el token con `auth-service` y exige que el `X-User-ID`
-  reenviado por el Gateway coincida con la identidad verificada.
+  ordenados en Redis como `feed:{userID}` durante dos minutos. El middleware
+  valida el token Bearer con `auth-service` y establece la identidad autenticada
+  en el contexto; las rutas de producto consumen esa identidad y no confían en
+  IDs de usuario enviados por el cliente.
 
   Los bloqueos se consultan primero en `social-service` por
   `/internal/blocks/exclude`; si falla, el servicio consulta PostgreSQL con la

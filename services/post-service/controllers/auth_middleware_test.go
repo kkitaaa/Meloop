@@ -54,6 +54,7 @@ func TestAuthRequiredRejectsMissingOrInvalidToken(t *testing.T) {
 		{name: "missing token", verifier: sessionVerifierStub{userID: "user-1"}},
 		{name: "invalid token", authorization: "Bearer invalid", verifier: sessionVerifierStub{err: services.ErrInvalidFeedIdentity}},
 		{name: "empty verified identity", authorization: "Bearer valid", verifier: sessionVerifierStub{}},
+		{name: "invalid verified identity", authorization: "Bearer valid", verifier: sessionVerifierStub{userID: "invalid\nidentity"}},
 	}
 
 	for _, tt := range tests {

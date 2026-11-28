@@ -7,8 +7,13 @@ import (
 
 // SetupPostRoutes registra los endpoints de lectura en el router
 func SetupPostRoutes(routerGroup *gin.RouterGroup, postCtrl *controllers.PostController, authMiddleware gin.HandlerFunc) {
+	protected := routerGroup.Group("")
+	protected.Use(authMiddleware)
+	setupPostRoutes(protected, postCtrl)
+}
 
-	postRoutes := routerGroup.Group("/posts", authMiddleware)
+func setupPostRoutes(protected *gin.RouterGroup, postCtrl *controllers.PostController) {
+	postRoutes := protected.Group("/posts")
 	{
 		// RF-19: Búsqueda de publicaciones (ej: /posts/search?q=musica&limit=10)
 		postRoutes.GET("/search", postCtrl.Search)
