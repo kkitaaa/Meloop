@@ -56,6 +56,17 @@ type FriendshipRepository interface {
 	GetBlockedCandidateIDs(ctx context.Context, userID string, candidateIDs []string) ([]string, error)
 }
 
+// SuggestionV1Repository expone las operaciones locales usadas por el contrato
+// versionado sin ampliar FriendshipRepository, de modo que los fakes legacy
+// sigan compilando.
+type SuggestionV1Repository interface {
+	GetEligibleCandidates(ctx context.Context, userID string) ([]models.CandidateUser, error)
+	ExcludeBlocked(ctx context.Context, userID string, candidateIDs []string) ([]string, error)
+	GetMutualFriendsCount(ctx context.Context, userID string, candidateIDs []string) (map[string]int, error)
+	GetSuggestionCandidateMetadata(ctx context.Context, userIDs []string) (map[string]models.SuggestionCandidateMetadata, error)
+	ResolveMusicalLabels(ctx context.Context, values []string) (map[string]string, error)
+}
+
 type postgresFriendshipRepository struct {
 	pool  *pgxpool.Pool
 	cache *socialCountRedisCache
@@ -79,6 +90,10 @@ func NewFriendshipRepository(pool *pgxpool.Pool, redisURL ...string) FriendshipR
 		}
 	}
 	return &postgresFriendshipRepository{pool: pool, cache: cache}
+}
+
+func NewSuggestionV1Repository(pool *pgxpool.Pool, redisURL ...string) SuggestionV1Repository {
+	return NewFriendshipRepository(pool, redisURL...).(SuggestionV1Repository)
 }
 
 func (r *postgresFriendshipRepository) CreatePending(ctx context.Context, senderID, receiverID string) (*models.FriendRequest, error) {
@@ -1062,6 +1077,98 @@ func (r *postgresFriendshipRepository) GetEligibleCandidates(ctx context.Context
 		candidates = append(candidates, c)
 	}
 	return candidates, rows.Err()
+}
+
+// GetSuggestionCandidateMetadata obtiene el estado de suspensión y el avatar de los
+// candidatos. Solo se usa por el contrato versionado de sugerencias; el handler
+// legacy conserva su comportamiento anterior.
+func (r *postgresFriendshipRepository) GetSuggestionCandidateMetadata(ctx context.Context, userIDs []string) (map[string]models.SuggestionCandidateMetadata, error) {
+	if r.pool == nil {
+		return nil, errors.New("database connection pool is not initialized")
+	}
+
+	result := make(map[string]models.SuggestionCandidateMetadata, len(userIDs))
+	if len(userIDs) == 0 {
+		return result, nil
+	}
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT u.id_usuario::text,
+		       COALESCE(u.suspendido, FALSE),
+		       COALESCE(MAX(p.foto_perfil), '')
+		FROM usuario u
+		LEFT JOIN perfil p ON p.id_usuario::text = u.id_usuario::text
+		WHERE u.id_usuario::text = ANY($1::text[])
+		GROUP BY u.id_usuario::text, u.suspendido`,
+		userIDs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id, avatarURL string
+		var suspended bool
+		if err := rows.Scan(&id, &suspended, &avatarURL); err != nil {
+			return nil, err
+		}
+		result[id] = models.SuggestionCandidateMetadata{
+			ID:        id,
+			Suspended: suspended,
+			AvatarURL: avatarURL,
+		}
+	}
+	return result, rows.Err()
+}
+
+// ResolveMusicalLabels traduce valores musicales almacenados a etiquetas legibles
+// cuando existe una referencia local. Los identificadores opacos de Spotify que no
+// puedan resolverse se omiten en la capa de servicio.
+func (r *postgresFriendshipRepository) ResolveMusicalLabels(ctx context.Context, values []string) (map[string]string, error) {
+	if r.pool == nil {
+		return nil, errors.New("database connection pool is not initialized")
+	}
+
+	result := make(map[string]string, len(values))
+	if len(values) == 0 {
+		return result, nil
+	}
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT lookup_key, MAX(label)
+		FROM (
+			SELECT NULLIF(TRIM(spotify_id), '') AS lookup_key, NULLIF(TRIM(titulo), '') AS label
+			FROM cancion
+			WHERE spotify_id IS NOT NULL
+			UNION ALL
+			SELECT NULLIF(TRIM(titulo), '') AS lookup_key, NULLIF(TRIM(titulo), '') AS label
+			FROM cancion
+			WHERE titulo IS NOT NULL
+			UNION ALL
+			SELECT NULLIF(TRIM(artista_nombre), '') AS lookup_key, NULLIF(TRIM(artista_nombre), '') AS label
+			FROM cancion
+			WHERE artista_nombre IS NOT NULL
+		) resolved
+		WHERE lookup_key = ANY($1::text[])
+		GROUP BY lookup_key`,
+		values,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var key, label string
+		if err := rows.Scan(&key, &label); err != nil {
+			return nil, err
+		}
+		if key != "" && label != "" {
+			result[key] = label
+		}
+	}
+	return result, rows.Err()
 }
 
 func (r *postgresFriendshipRepository) GetMutualFriendsCount(ctx context.Context, userID string, candidateIDs []string) (map[string]int, error) {

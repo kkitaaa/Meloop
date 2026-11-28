@@ -5,7 +5,7 @@ import (
 	"github.com/meloop/social-service/controllers"
 )
 
-func SetupRoutes(router *gin.Engine, controller *controllers.FriendshipController, validator controllers.SessionValidator) {
+func SetupRoutes(router *gin.Engine, controller *controllers.FriendshipController, validator controllers.SessionValidator, suggestionV1Controller ...*controllers.SuggestionV1Controller) {
 	protected := router.Group("/friends")
 	protected.Use(controllers.AuthRequired(validator))
 	{
@@ -39,6 +39,14 @@ func SetupRoutes(router *gin.Engine, controller *controllers.FriendshipControlle
 	versionedSocial := router.Group("/v1/social/users")
 	versionedSocial.Use(controllers.AuthRequired(validator))
 	versionedSocial.GET("/:id/mutual-friends", controller.GetMutualFriends)
+
+	// Contrato versionado de sugerencias. Se registra de forma separada para no
+	// alterar las rutas legacy (/friends/suggestions, /friends/recommendations y /suggestions).
+	if len(suggestionV1Controller) > 0 && suggestionV1Controller[0] != nil {
+		versionedSuggestions := router.Group("/v1/social")
+		versionedSuggestions.Use(controllers.AuthRequired(validator))
+		versionedSuggestions.GET("/suggestions", suggestionV1Controller[0].GetSuggestions)
+	}
 
 	// Endpoint interno para comunicación entre microservicios (no requiere token de sesión de usuario final)
 	internal := router.Group("/internal")

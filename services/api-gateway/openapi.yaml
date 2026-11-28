@@ -1777,6 +1777,42 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/social/suggestions:
+    get:
+      tags: [Social]
+      operationId: getVersionedSocialSuggestions
+      summary: Obtener sugerencias de amistad (contrato v1)
+      description: |
+        Contrato versionado con origen local provisional (`meta.source=local`).
+        La identidad se obtiene únicamente de la sesión validada. No integra
+        Recommendation Service, ML Service ni el fallback de REI-06 en esta etapa.
+        Los estados vacíos se devuelven con HTTP 200 y `meta.empty_reason`.
+      security:
+        - bearerAuth: []
+      x-required-roles: user
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Número máximo de sugerencias; entero entre 1 y 100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+      responses:
+        '200':
+          description: Sugerencias disponibles o estado vacío controlado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SocialSuggestionsV1Response'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /friends/suggestions:
     get:
       tags: [Social]
@@ -2681,6 +2717,74 @@ components:
         size:
           type: integer
           format: int64
+    SocialSuggestionsV1Response:
+      type: object
+      required: [suggestions, meta]
+      additionalProperties: false
+      properties:
+        suggestions:
+          type: array
+          items:
+            $ref: '#/components/schemas/SocialSuggestionV1'
+        meta:
+          $ref: '#/components/schemas/SocialSuggestionsV1Meta'
+    SocialSuggestionV1:
+      type: object
+      required: [user, compatibility, reason]
+      additionalProperties: false
+      properties:
+        user:
+          $ref: '#/components/schemas/SocialSuggestionV1User'
+        compatibility:
+          type: integer
+          minimum: 0
+          maximum: 100
+        reason:
+          $ref: '#/components/schemas/SocialSuggestionV1Reason'
+    SocialSuggestionV1User:
+      type: object
+      required: [id, username, avatar_url]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        username:
+          type: string
+        avatar_url:
+          type: string
+          description: URL pública del avatar; cadena vacía cuando no existe.
+    SocialSuggestionV1Reason:
+      type: object
+      required: [type, text, items]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [shared_artists, shared_genres, shared_songs, mutual_friends]
+        text:
+          type: string
+        items:
+          type: array
+          description: Señales compartidas mostrables; vacío para mutual_friends.
+          items:
+            type: string
+    SocialSuggestionsV1Meta:
+      type: object
+      required: [source, generated_at, empty_reason]
+      additionalProperties: false
+      properties:
+        source:
+          type: string
+          enum: [local]
+          description: Origen local provisional; ML/fallback aún no integrados.
+        generated_at:
+          type: string
+          format: date-time
+        empty_reason:
+          type: string
+          nullable: true
+          enum: [NO_MUSIC_PREFERENCES, NOT_ENOUGH_CANDIDATES, null]
+          description: Código de estado vacío, o null cuando hay sugerencias.
   responses:
     BadRequest:
       description: Solicitud inválida

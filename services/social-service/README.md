@@ -28,6 +28,50 @@ Microservicio encargado de la gestión de relaciones sociales en Meloop:
 ### Amigos en común
 - `GET /v1/social/users/:id/mutual-friends?limit=20&cursor=`: Consultar amigos en común.
 
+### Sugerencias versionadas (`/v1/social`)
+- `GET /v1/social/suggestions?limit=10`: Contrato propio de sugerencias, protegido con
+  `AuthRequired`. La identidad se toma solo de la sesión validada; `limit` es un entero
+  entre 1 y 100 (predeterminado 10) y cualquier valor inválido responde HTTP 400.
+
+La respuesta no usa `SuccessResponse`:
+
+```json
+{
+  "suggestions": [
+    {
+      "user": {"id": "user-id", "username": "usuario", "avatar_url": "https://cdn.example/avatar.png"},
+      "compatibility": 73,
+      "reason": {
+        "type": "shared_artists",
+        "text": "Ambos escuchan a Radiohead",
+        "items": ["Radiohead"]
+      }
+    }
+  ],
+  "meta": {
+    "source": "local",
+    "generated_at": "2026-11-28T00:00:00Z",
+    "empty_reason": null
+  }
+}
+```
+
+`meta.source` es `local` de forma provisional: este endpoint calcula las señales con datos de
+PostgreSQL y todavía no integra Recommendation Service, ML Service ni el fallback de REI-06.
+Los tipos de motivo son `shared_artists`, `shared_genres`, `shared_songs` y `mutual_friends`;
+solo se emiten cuando existe una señal real mostrable (los identificadores opacos de Spotify
+no se presentan como nombres). Si no hay resultados, responde HTTP 200 con `suggestions: []` y
+`meta.empty_reason` igual a `NO_MUSIC_PREFERENCES` o `NOT_ENOUGH_CANDIDATES`.
+
+Antes de aplicar `limit` se excluyen el propio usuario, las amistades aceptadas, los bloqueos
+bidireccionales (S-01) y las cuentas con `usuario.suspendido`. Las rutas legacy
+`/friends/suggestions`, `/friends/recommendations` y `/suggestions` conservan su contrato y
+códigos de respuesta anteriores.
+
+La regla RN-05 de seis meses de inactividad sigue aplicándose únicamente a
+`GET /v1/social/users/:id/mutual-friends`. Su eventual uso en sugerencias queda pendiente de
+aclaración funcional y no se ha extendido a este endpoint.
+
 ### Endpoint Interno (`/internal`) - Comunicación entre Microservicios:
 - `POST /internal/blocks/exclude`:
   Recibe `user_id` y `candidate_ids` en JSON.
