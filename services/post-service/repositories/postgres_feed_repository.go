@@ -113,7 +113,7 @@ func (r *PostgresFeedRepository) ListCandidates(ctx context.Context, userID stri
 					AND NOT EXISTS (SELECT 1 FROM interaccion old_interaction WHERE old_interaction.id_usuario = p.id_usuario)
 				)
 			)
-		ORDER BY (%s) DESC, p.fecha_creacion DESC, p.id_publicacion
+		ORDER BY CASE WHEN (%s) THEN 1 ELSE 0 END DESC, p.fecha_creacion DESC, p.id_publicacion
 		LIMIT ?
 	`
 
