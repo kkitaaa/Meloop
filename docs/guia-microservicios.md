@@ -410,7 +410,8 @@ conexión y credenciales válidas.
   guardados/compartidos bajo `/api/v1/posts`, `GET /api/v1/users/me/saved` y
   `GET /v1/feed?limit=20&cursor=`. El feed mezcla
   publicaciones propias, públicas y de amigos aceptados de los últimos siete
-  días; aplica privacidad y moderación, deduplica y conserva hasta 200 IDs
+  días; aplica privacidad y moderación, limita la consulta PostgreSQL a 200
+  candidatos, deduplica y conserva hasta 200 IDs
   ordenados en Redis como `feed:{userID}:{snapshotID}` durante dos minutos. El middleware
   valida el token Bearer con `auth-service` y establece la identidad autenticada
   en el contexto; las rutas de producto consumen esa identidad y no confían en
@@ -435,6 +436,8 @@ conexión y credenciales válidas.
   Como P-08 no está definido en el repositorio, el ranking implementado es una
   aproximación: recencia + `log(1 + likes + 2 * comentarios)` +
   `recommendation_score`; desempata por fecha descendente y luego ID ascendente.
+  Cada publicación del feed incluye `author_name` (username) y
+  `comments_count`, además de los campos del detalle de publicación.
 
 ```powershell
 $env:DATABASE_URL = "postgresql://postgres:<contraseña-local>@127.0.0.1:15422/postgres?sslmode=disable"
@@ -452,7 +455,10 @@ go run .
 
 Para comprobar la forma de las consultas contra una base Supabase migrada,
 define opcionalmente `TEST_DATABASE_URL` al ejecutar `go test ./...`. Las pruebas
-de integración ejercitan las consultas del feed sin modificar registros.
+de integración ejercitan las consultas del feed sin modificar registros. Para
+comprobar la escritura y lectura de snapshots contra Redis, define
+`TEST_REDIS_URL` (por ejemplo, `redis://localhost:6379/0`); esa prueba borra su
+clave al terminar.
 
 En otra terminal, verifica `http://localhost:8084/health`. Para probar el feed,
 envía `X-User-ID` y solicita por ejemplo

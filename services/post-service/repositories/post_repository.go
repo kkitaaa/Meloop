@@ -22,12 +22,14 @@ var (
 type Post struct {
 	ID            string    `json:"id"`
 	AuthorID      string    `json:"author_id"`
+	AuthorName    string    `json:"author_name"`
 	Content       string    `json:"content"`
 	MusicID       *string   `json:"music_id,omitempty"`
 	UrlMultimedia *string   `json:"url_multimedia,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	LikesCount    int       `json:"likes_count"`
 	IsLiked       bool      `json:"is_liked"`
+	CommentsCount int       `json:"comments_count"`
 }
 
 // SQLPostRepository maneja la persistencia de las publicaciones
