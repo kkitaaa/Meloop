@@ -27,6 +27,13 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 		return ""
 	}
 
+	for key := range fields {
+		if normalizeField(key) == "reporterid" {
+			e.ContainsReporterID = true
+			break
+		}
+	}
+
 	e.Name = get("event", "eventType", "type")
 	e.ID = get("eventId", "id")
 	e.UserID = get("userId")
@@ -46,6 +53,12 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 	e.TargetAuthorID = get("targetAuthorId")
 	e.TargetType = strings.ToLower(get("targetType"))
 	e.TargetID = get("targetId")
+	e.ReportID = get("reportId")
+	e.Action = get("action")
+	e.Severity = get("severity")
+	e.Reason = get("reason")
+	e.ContentRef = get("contentRef")
+	e.EndsAt = get("endsAt")
 	return nil
 }
 

@@ -41,6 +41,12 @@ func (consumerTestRepository) ResolvePostOwner(context.Context, string) (string,
 func (consumerTestRepository) ResolveInteractionOwner(context.Context, string) (string, error) {
 	return "", errors.New("unexpected comment lookup")
 }
+func (consumerTestRepository) ResolveReportOwner(context.Context, string) (string, error) {
+	return "", errors.New("unexpected report lookup")
+}
+func (consumerTestRepository) ListAdminIDs(context.Context) ([]string, error) {
+	return nil, errors.New("unexpected admin lookup")
+}
 func (r consumerTestRepository) Create(context.Context, models.Notification) error {
 	return r.createErr
 }

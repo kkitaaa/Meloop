@@ -36,7 +36,10 @@ var eventRoutingKeys = []string{
 	"friend.accepted",
 	"message.sent",
 	"report.created",
+	"report.resolved",
+	"report.escalated",
 	"moderation.action",
+	"moderation.action.applied",
 	"user.level_up",
 	"reward.unlocked",
 }

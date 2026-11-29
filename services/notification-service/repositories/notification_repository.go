@@ -33,6 +33,50 @@ func (r *NotificationRepository) ResolveInteractionOwner(ctx context.Context, in
 	return userID, err
 }
 
+// ResolveReportOwner obtains the user who submitted a report. The event payload
+// only needs report_id; it must not be trusted to choose its own recipient.
+func (r *NotificationRepository) ResolveReportOwner(ctx context.Context, reportID string) (string, error) {
+	if r.pool == nil {
+		return "", errors.New("database pool is not initialized")
+	}
+	var userID string
+	err := r.pool.QueryRow(ctx,
+		`SELECT id_usuario FROM reporte WHERE id_reporte = $1`,
+		reportID,
+	).Scan(&userID)
+	return userID, err
+}
+
+// ListAdminIDs returns active users with the canonical admin role.
+func (r *NotificationRepository) ListAdminIDs(ctx context.Context) ([]string, error) {
+	if r.pool == nil {
+		return nil, errors.New("database pool is not initialized")
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT id_usuario
+		FROM usuario
+		WHERE rol = 'admin' AND suspendido = FALSE
+		ORDER BY id_usuario
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	adminIDs := make([]string, 0)
+	for rows.Next() {
+		var userID string
+		if err := rows.Scan(&userID); err != nil {
+			return nil, err
+		}
+		adminIDs = append(adminIDs, userID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return adminIDs, nil
+}
+
 func (r *NotificationRepository) Create(ctx context.Context, notification models.Notification) error {
 	if r.pool == nil {
 		return errors.New("database pool is not initialized")

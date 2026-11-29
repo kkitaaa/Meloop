@@ -17,6 +17,8 @@ import (
 type Repository interface {
 	ResolvePostOwner(context.Context, string) (string, error)
 	ResolveInteractionOwner(context.Context, string) (string, error)
+	ResolveReportOwner(context.Context, string) (string, error)
+	ListAdminIDs(context.Context) ([]string, error)
 	Create(context.Context, models.Notification) error
 }
 
@@ -25,19 +27,22 @@ type Processor struct {
 }
 
 const (
-	eventPostLiked        = "post.liked"
-	eventCommentLiked     = "comment.liked"
-	eventCommentCreated   = "comment.created"
-	eventCommentCommented = "comment.commented"
-	eventCommentReplied   = "comment.replied"
-	eventFriendRequested  = "friend.requested"
-	eventFriendAccepted   = "friend.accepted"
-	eventMessageSent      = "message.sent"
-	eventReportCreated    = "report.created"
-	eventModerationAction = "moderation.action"
-	eventUserLevelUp      = "user.level_up"
-	eventRewardUnlocked   = "reward.unlocked"
-	eventLikeCreated      = "like.created"
+	eventPostLiked               = "post.liked"
+	eventCommentLiked            = "comment.liked"
+	eventCommentCreated          = "comment.created"
+	eventCommentCommented        = "comment.commented"
+	eventCommentReplied          = "comment.replied"
+	eventFriendRequested         = "friend.requested"
+	eventFriendAccepted          = "friend.accepted"
+	eventMessageSent             = "message.sent"
+	eventReportCreated           = "report.created"
+	eventModerationAction        = "moderation.action"
+	eventModerationActionApplied = "moderation.action.applied"
+	eventReportResolved          = "report.resolved"
+	eventReportEscalated         = "report.escalated"
+	eventUserLevelUp             = "user.level_up"
+	eventRewardUnlocked          = "reward.unlocked"
+	eventLikeCreated             = "like.created"
 )
 
 type notificationFields struct {
@@ -91,25 +96,67 @@ func (p *Processor) Process(ctx context.Context, routingKey, messageID string, b
 		return permanentError{fmt.Errorf("unsupported notification event %q", typeName)}
 	}
 
-	fields, err := p.resolveFields(ctx, typeName, event)
-	if err != nil {
-		return err
+	// The affected user must never receive the reporter's identity. Since the
+	// original payload is stored as notification data, reject the whole event
+	// if that field is present instead of merely ignoring it during processing.
+	if typeName == eventModerationActionApplied && event.ContainsReporterID {
+		return permanentError{errors.New("moderation.action.applied must not contain reporter_id")}
 	}
-	if fields.actor == fields.recipient {
-		return nil
-	}
-	preference := preferenceType(typeName)
-	if preference == "" {
-		return permanentError{fmt.Errorf("notification event %q has no preference mapping", typeName)}
-	}
+
 	eventID := firstNonEmpty(messageID, event.EventID, event.ID)
 	if eventID == "" {
 		digest := sha256.Sum256(append([]byte(typeName+":"), body...))
 		eventID = hex.EncodeToString(digest[:])
 	}
 
-	notificationType := typeName
+	preference := preferenceType(typeName)
+	if preference == "" {
+		return permanentError{fmt.Errorf("notification event %q has no preference mapping", typeName)}
+	}
 
+	// Escalation is a fan-out event: one notification per active administrator.
+	// The recipient is part of the idempotency key so every admin gets one row.
+	if typeName == eventReportEscalated {
+		if event.ReportID == "" {
+			return permanentError{errors.New("report.escalated is missing report_id")}
+		}
+		adminIDs, err := p.repository.ListAdminIDs(ctx)
+		if err != nil {
+			return fmt.Errorf("resolve active administrators: %w", err)
+		}
+		if len(adminIDs) == 0 {
+			return fmt.Errorf("report.escalated has no active administrators; retry after administrator configuration is corrected")
+		}
+		for _, adminID := range adminIDs {
+			adminID = firstNonEmpty(adminID)
+			if adminID == "" {
+				continue
+			}
+			targetID := event.ReportID
+			notification := models.Notification{
+				EventID:        eventID + ":" + adminID,
+				Recipient:      adminID,
+				Type:           typeName,
+				PreferenceType: preference,
+				TargetID:       &targetID,
+				Data:           body,
+			}
+			if err := p.repository.Create(ctx, notification); err != nil {
+				return fmt.Errorf("create escalation notification for administrator %q: %w", adminID, err)
+			}
+		}
+		return nil
+	}
+
+	fields, err := p.resolveFields(ctx, typeName, event)
+	if err != nil {
+		return err
+	}
+	if fields.actor != "" && fields.actor == fields.recipient {
+		return nil
+	}
+
+	notificationType := typeName
 	if typeName == eventLikeCreated {
 		switch event.TargetType {
 		case "post":
@@ -149,7 +196,7 @@ func preferenceType(eventType string) string {
 		return "SOLICITUD_AMISTAD_ACEPTADA"
 	case eventMessageSent:
 		return "MENSAJE"
-	case eventReportCreated, eventModerationAction:
+	case eventReportCreated, eventModerationAction, eventModerationActionApplied, eventReportResolved, eventReportEscalated:
 		return "ACCION_MODERACION"
 	case eventUserLevelUp:
 		return "SUBIDA_NIVEL"
@@ -192,55 +239,30 @@ func (p *Processor) resolveFields(ctx context.Context, typeName string, event mo
 			"post",
 		)
 	case eventLikeCreated:
-		fields.actor = firstNonEmpty(
-			event.LikerID,
-			event.UserID,
-			event.ActorID,
-		)
-
-		fields.recipient = firstNonEmpty(
-			fields.recipient,
-			validTargetAuthor(event.TargetAuthorID),
-		)
-
+		fields.actor = firstNonEmpty(event.LikerID, event.UserID, event.ActorID)
+		fields.recipient = firstNonEmpty(fields.recipient, validTargetAuthor(event.TargetAuthorID))
 		fields.targetID = event.TargetID
 
 		if event.TargetType != "post" && event.TargetType != "comment" {
-			return notificationFields{}, permanentError{
-				fmt.Errorf(
-					"like.created has unsupported target type %q",
-					event.TargetType,
-				),
-			}
+			return notificationFields{}, permanentError{fmt.Errorf("like.created has unsupported target type %q", event.TargetType)}
 		}
-
 		if fields.actor == "" {
-			return notificationFields{}, permanentError{
-				errors.New("like.created is missing liker_id"),
-			}
+			return notificationFields{}, permanentError{errors.New("like.created is missing liker_id")}
 		}
-
 		if fields.recipient == "" {
-			return notificationFields{}, permanentError{
-				errors.New("like.created is missing target_author_id"),
-			}
+			return notificationFields{}, permanentError{errors.New("like.created is missing target_author_id")}
 		}
-
 		if fields.targetID == "" {
-			return notificationFields{}, permanentError{
-				errors.New("like.created is missing target_id"),
-			}
+			return notificationFields{}, permanentError{errors.New("like.created is missing target_id")}
 		}
 		return fields, nil
-
 	case eventCommentLiked:
 		fields.actor = firstNonEmpty(event.ActorID, event.UserID)
 		fields.recipient = firstNonEmpty(fields.recipient, validTargetAuthor(event.TargetAuthorID))
 		fields.targetID = event.CommentID
 		return p.resolveOwner(ctx, fields, event.CommentID, p.repository.ResolveInteractionOwner, "comment")
 	case eventCommentReplied:
-		fields.actor = firstNonEmpty(event.ActorID, event.UserID)
-		fields.actor = firstNonEmpty(fields.actor, event.CommentAuthorID)
+		fields.actor = firstNonEmpty(event.ActorID, event.UserID, event.CommentAuthorID)
 		fields.recipient = firstNonEmpty(fields.recipient, validTargetAuthor(event.TargetAuthorID))
 		fields.targetID = firstNonEmpty(event.TargetID, event.CommentID)
 		return p.resolveOwner(ctx, fields, firstNonEmpty(event.TargetID, event.CommentID), p.repository.ResolveInteractionOwner, "comment")
@@ -258,6 +280,22 @@ func (p *Processor) resolveFields(ctx context.Context, typeName string, event mo
 		fields.targetID = event.MessageID
 	case eventUserLevelUp, eventRewardUnlocked:
 		fields.recipient = firstNonEmpty(fields.recipient, event.UserID)
+	case eventReportResolved:
+		if event.ReportID == "" {
+			return notificationFields{}, permanentError{errors.New("report.resolved is missing report_id")}
+		}
+		reporterID, err := p.repository.ResolveReportOwner(ctx, event.ReportID)
+		if err != nil {
+			return notificationFields{}, fmt.Errorf("resolve report author: %w", err)
+		}
+		fields.recipient = reporterID
+		fields.targetID = event.ReportID
+	case eventModerationActionApplied:
+		// The event's contract identifies the affected user. Do not accept a
+		// generic recipient field that could redirect the private notice.
+		fields.actor = firstNonEmpty(event.ModeratorID, event.ActorID)
+		fields.recipient = event.AffectedUserID
+		fields.targetID = firstNonEmpty(event.ContentRef, event.ReportID)
 	case eventReportCreated, eventModerationAction:
 		fields.actor = firstNonEmpty(event.ModeratorID, fields.actor)
 	}
@@ -294,19 +332,22 @@ func (p *Processor) resolveOwner(
 }
 
 var supportedEvents = map[string]bool{
-	eventPostLiked:        true,
-	eventCommentLiked:     true,
-	eventCommentCreated:   true,
-	eventCommentCommented: true,
-	eventCommentReplied:   true,
-	eventFriendRequested:  true,
-	eventFriendAccepted:   true,
-	eventMessageSent:      true,
-	eventReportCreated:    true,
-	eventModerationAction: true,
-	eventUserLevelUp:      true,
-	eventRewardUnlocked:   true,
-	eventLikeCreated:      true,
+	eventPostLiked:               true,
+	eventCommentLiked:            true,
+	eventCommentCreated:          true,
+	eventCommentCommented:        true,
+	eventCommentReplied:          true,
+	eventFriendRequested:         true,
+	eventFriendAccepted:          true,
+	eventMessageSent:             true,
+	eventReportCreated:           true,
+	eventModerationAction:        true,
+	eventModerationActionApplied: true,
+	eventReportResolved:          true,
+	eventReportEscalated:         true,
+	eventUserLevelUp:             true,
+	eventRewardUnlocked:          true,
+	eventLikeCreated:             true,
 }
 
 func normalizeEventName(value string) string {
@@ -321,9 +362,7 @@ func normalizeEventName(value string) string {
 		return "friend.requested"
 	case "friendaccepted":
 		return "friend.accepted"
-	case "user.level.up":
-		return eventUserLevelUp
-	case "userlevelup":
+	case "user.level.up", "userlevelup":
 		return eventUserLevelUp
 	case "rewardunlocked":
 		return eventRewardUnlocked
