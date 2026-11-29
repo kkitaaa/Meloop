@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 
@@ -44,29 +45,27 @@ func main() {
 	}
 
 	// 4. Auto-migrar las tablas del módulo de likes, comentarios y publicaciones
-	err = db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.Post{})
+	err = db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.CommentLike{}, &models.Post{}, &models.OutboxEvent{})
 	if err != nil {
 		log.Fatalf("Error migrando la base de datos: %v", err)
 	}
 
-	// 5. Publicar un evento de prueba si RabbitMQ está disponible
-	if err := messaging.PublishPostLiked("user-123", "post-456"); err != nil {
-		logger.Error("event_publish_failed", "event", "post.liked", "error", err)
-		log.Printf("Advertencia: RabbitMQ falló, pero el servidor web seguirá iniciando: %v\n", err)
-	} else {
-		logger.Info("event_published", "event", "post.liked")
-	}
-
-	// 6. Inyectar dependencias de Likes y Comentarios
+	// 5. Inyectar dependencias de Likes y Comentarios
 	likeRepo := repositories.NewPostgresLikeRepository(db)
 	likeService := services.NewLikeService(likeRepo)
 	likeController := controllers.NewLikeController(likeService)
 
 	commentRepo := repositories.NewPostgresCommentRepository(db)
+	outboxContext, cancelOutbox := context.WithCancel(context.Background())
+	defer cancelOutbox()
+	go messaging.RunCommentOutbox(outboxContext, commentRepo)
 	commentService := services.NewCommentService(commentRepo)
 	commentController := controllers.NewCommentController(commentService)
+	commentLikeRepo := repositories.NewPostgresCommentLikeRepository(db)
+	commentLikeService := services.NewCommentLikeService(commentLikeRepo)
+	commentLikeController := controllers.NewCommentLikeController(commentLikeService)
 
-	// 7. Inyectar dependencias de Publicaciones (Post)
+	// 6. Inyectar dependencias de Publicaciones (Post)
 	// Extraemos la conexión base de SQL desde GORM para inyectarla en tu SQLPostRepository
 	sqlDB, err := db.DB()
 	if err != nil {
@@ -77,12 +76,12 @@ func main() {
 	postService := services.NewPostService(postRepo)
 	postController := controllers.NewPostController(postService)
 
-	// 8. Inyectar dependencias del nuevo FEED PRINCIPAL
+	// 7. Inyectar dependencias del nuevo FEED PRINCIPAL
 	feedRepo := repositories.NewPostgresFeedRepository(db)
 	feedService := services.NewFeedService(feedRepo)
 	feedController := controllers.NewFeedController(feedService)
 
-	// 9. Configurar Rutas
+	// 8. Configurar Rutas
 	router := gin.Default()
 
 	// --- MIDDLEWARE DE PRUEBAS ---
@@ -99,12 +98,15 @@ func main() {
 	// Rutas de módulos (Mezclado: con middleware de tu rama y likeController de la rama main)
 	routes.SetupRoutes(router, likeController, commentController, postController, minioClient)
 
+	router.POST("/comments/:id/likes", commentLikeController.AddLike)
+	router.DELETE("/comments/:id/likes/:userId", commentLikeController.RemoveLike)
+
 	// Nueva ruta del Feed (directo en el main para no modificar el archivo routes por ahora)
 	router.GET("/v1/feed", feedController.GetMainFeed)
 
 	// Nuevas rutas para el sistema de Likes (RF-20)
-	router.POST("/v1/posts/:id/like", postController.LikePost)
-	router.DELETE("/v1/posts/:id/like", postController.UnlikePost)
+	router.POST("/v1/posts/:id/like", likeController.AddLike)
+	router.DELETE("/v1/posts/:id/like", likeController.RemoveLike)
 
 	// Nota: Tu puerto actual en este archivo es 8084
 	logger.Info("http_server_started", "port", "8084")
