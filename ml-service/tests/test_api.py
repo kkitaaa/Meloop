@@ -55,7 +55,7 @@ def test_ready_reports_loaded_model_and_data_pipeline():
         "service": "ml-service",
         "model_loaded": True,
         "data_pipeline_loaded": True,
-        "model_version": "1.0.0",
+        "model_version": "1.1.0",
     }
 
 
@@ -137,6 +137,7 @@ def test_friend_recommendations_return_empty_for_new_user():
 
     assert response.status_code == 200
     assert response.json()["recommendations"] == []
+    assert response.json()["meta"]["weights_used"]["genres"] == 0.35
 
 
 def test_music_recommendations_rank_catalog_with_pipeline_and_model():
@@ -157,9 +158,18 @@ def test_music_recommendations_rank_catalog_with_pipeline_and_model():
     assert response.status_code == 200
     body = response.json()
     assert body["model"] == "music_content_similarity"
-    assert body["model_version"] == "1.0.0"
+    assert body["model_version"] == "1.1.0"
     assert [item["item_id"] for item in body["recommendations"]] == [101, 102]
     assert body["recommendations"][0]["score"] == 1.0
+    assert body["meta"] == {
+        "weights_used": {
+            "genres": 0.35,
+            "artists": 0.35,
+            "songs": 0.15,
+            "interactions": 0.15,
+        },
+        "model_version": "1.1.0",
+    }
 
 
 def test_music_recommendations_require_catalog():
