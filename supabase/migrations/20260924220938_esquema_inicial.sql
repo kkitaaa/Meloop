@@ -63,6 +63,17 @@ CREATE TABLE IF NOT EXISTS AMISTAD (
     CONSTRAINT fk_amistad_u2 FOREIGN KEY (id_usuario_2) REFERENCES USUARIO(id_usuario) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS MENSAJE_CHAT (
+    id_mensaje VARCHAR(64) PRIMARY KEY,
+    id_emisor VARCHAR(64) NOT NULL,
+    id_receptor VARCHAR(64) NOT NULL,
+    contenido TEXT,
+    fecha_envio TIMESTAMPTZ DEFAULT NOW(),
+    estado VARCHAR(50), -- Ej: 'ENVIADO', 'LEIDO'
+    CONSTRAINT fk_mensaje_emisor FOREIGN KEY (id_emisor) REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+    CONSTRAINT fk_mensaje_receptor FOREIGN KEY (id_receptor) REFERENCES USUARIO(id_usuario) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS BLOQUEO (
     id_bloqueo VARCHAR(64) PRIMARY KEY,
     id_usuario_bloqueador VARCHAR(64) NOT NULL,
@@ -96,6 +107,7 @@ CREATE TABLE IF NOT EXISTS CONFIGURACION_PRIVACIDAD (
     visibilidad_perfil VARCHAR(50) DEFAULT 'PUBLICO',
     visibilidad_publicaciones VARCHAR(50) DEFAULT 'PUBLICO',
     visibilidad_interacciones VARCHAR(50) DEFAULT 'PUBLICO',
+    permitir_mensajes VARCHAR(50) DEFAULT 'AMIGOS',
     permitir_solicitudes_amistad VARCHAR(50) DEFAULT 'TODOS',
     CONSTRAINT fk_privacidad_usuario FOREIGN KEY (id_usuario) REFERENCES USUARIO(id_usuario) ON DELETE CASCADE
 );

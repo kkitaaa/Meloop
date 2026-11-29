@@ -25,14 +25,12 @@ Además, el sistema cuenta con un servicio independiente de Machine Learning:
 * `ml-service`
 
 El módulo backend de Chat se retiró. RabbitMQ y Redis se mantienen porque
-continúan siendo infraestructura compartida por otros servicios. Las
-instalaciones nuevas ya no crean ni siembran las estructuras exclusivas de
-Chat. User Service ya no ofrece la preferencia `recepcion_mensajes` ni el tipo
-de notificación `MENSAJE`. Las bases existentes conservan `MENSAJE_CHAT`,
-`permitir_mensajes` y las preferencias/notificaciones históricas `MENSAJE` para
-preservar sus datos; no se agrega una migración destructiva y ningún servicio
-actual depende de esas estructuras. La aplicación Flutter no forma parte de
-este cambio y debe retirar sus controles de Chat y preferencias asociadas.
+continúan siendo infraestructura compartida por otros servicios. Las instalaciones
+nuevas crean el esquema base y aplican después la migración
+`20261129130000_eliminar_chat.sql`, que elimina `MENSAJE_CHAT` y
+`permitir_mensajes` también de las bases existentes. Las preferencias y
+notificaciones históricas `MENSAJE` se conservan. La aplicación Flutter no forma
+parte de este cambio y debe retirar sus controles de Chat y preferencias asociadas.
 
 ---
 

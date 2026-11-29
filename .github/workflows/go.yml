@@ -99,12 +99,6 @@ jobs:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/post_service_test?sslmode=disable
           REQUIRE_TEST_DATABASE_URL: "1"
         run: go test ./... -count=1
-      - name: Run chat-service PostgreSQL integration tests
-        working-directory: services/chat-service
-        env:
-          CHAT_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/post_service_test?sslmode=disable
-          REQUIRE_CHAT_TEST_DATABASE_URL: "1"
-        run: go test ./... -count=1
 
   go:
     name: Go tests (all modules)

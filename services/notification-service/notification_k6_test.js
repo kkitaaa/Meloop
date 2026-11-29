@@ -278,11 +278,6 @@ export default function () {
       recipient: actor,
     },
     {
-      route: 'message.sent',
-      id: `k6-message-${runID}`,
-      payload: { sender_id: actor.id, receiver_id: recipient.id, message_id: `k6-msg-${runID}` },
-    },
-    {
       route: 'report.created',
       id: `k6-report-${runID}`,
       payload: { actor_id: actor.id, recipient_id: recipient.id },

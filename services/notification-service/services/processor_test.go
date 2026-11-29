@@ -138,7 +138,6 @@ func TestPreferenceTypeMapsAllSupportedEvents(t *testing.T) {
 		eventCommentReplied:          "RESPUESTA",
 		eventFriendRequested:         "SOLICITUD_AMISTAD",
 		eventFriendAccepted:          "SOLICITUD_AMISTAD_ACEPTADA",
-		eventMessageSent:             "MENSAJE",
 		eventReportCreated:           "ACCION_MODERACION",
 		eventModerationAction:        "ACCION_MODERACION",
 		eventModerationActionApplied: "ACCION_MODERACION",

@@ -28,10 +28,9 @@ Notification preferences remain managed through `GET` and `PATCH /users/me/notif
 
 ## Supported events
 
-The consumer binds the following routing keys from the durable `meloop.events` topic exchange:
+The consumer binds the following routing keys from the durable `meloop.events` topic exchange. Legacy `message.sent` events are rejected because Chat has been removed.
 
-
-- Social and content: `post.liked`, `comment.liked`, `like.created`, `comment.created`, `comment.commented`, `comment.replied`, `friend.requested`, `friend.accepted`, and `message.sent`.
+- Social and content: `post.liked`, `comment.liked`, `like.created`, `comment.created`, `comment.commented`, `comment.replied`, `friend.requested` and `friend.accepted`.
 - Moderation: `report.created`, `moderation.action`, `moderation.action.applied`, `report.resolved`, and `report.escalated`.
 - System: `user.level_up` and `reward.unlocked`.
 
@@ -45,7 +44,6 @@ Messages must be JSON. Field names accept camelCase or snake_case. Use `event_id
 - `comment.replied`: `user_id`/`userId`, `reply_to_id`/`replyToId` (or `parent_comment_id`/`parentCommentId`); the service looks up the parent interaction owner.
 - `friend.requested`: `sender_id`, `receiver_id`; the receiver is notified.
 - `friend.accepted`: `sender_id`, `receiver_id`; the original sender is notified.
-- `message.sent`: `sender_id`, `receiver_id`, and optionally `message_id`; the receiver is notified.
 - `report.created`: `actor_id`, `recipient_id`; notifies the selected moderator.
 - `moderation.action`: legacy contract using `moderator_id`, `affected_user_id`; notifies the affected user.
 - `user.level_up` / `reward.unlocked`: `user_id`; that user is notified.
