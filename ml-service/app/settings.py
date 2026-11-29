@@ -38,9 +38,7 @@ class RecommendationSettings(BaseSettings):
 
     weights: SimilarityWeights
 
-    CONFIG_FILE: ClassVar[Path] = (
-        Path(__file__).resolve().parents[1] / "config" / "weights.yaml"
-    )
+    CONFIG_FILE: ClassVar[Path] = Path(__file__).resolve().parents[1] / "config" / "weights.yaml"
 
     @classmethod
     def settings_customise_sources(
