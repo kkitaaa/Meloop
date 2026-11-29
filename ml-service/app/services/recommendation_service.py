@@ -182,7 +182,7 @@ class RecommendationService:
         return RecommendationResponse(
             user_id=request.user_id,
             recommendations=ranked[: request.limit],
-            model=model_name or self.model_name,
+            model=self.model_name,
             model_version=self.model.version,
             interaction_count=len(request.interactions),
             meta=self._metadata(),
@@ -252,7 +252,7 @@ class RecommendationService:
         return RecommendationResponse(
             user_id=request.user_id,
             recommendations=[],
-            model=self.model_name,
+            model=model_name or self.model_name,
             model_version=self.model.version,
             interaction_count=len(request.interactions),
             meta=self._metadata(),
