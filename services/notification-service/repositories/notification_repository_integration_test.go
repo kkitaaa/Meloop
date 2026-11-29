@@ -33,7 +33,7 @@ func TestNotificationPersistenceAndReadState(t *testing.T) {
 		pool.Close()
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {pool.Close()})
+	t.Cleanup(func() { pool.Close() })
 
 	ctx := context.Background()
 	runID := fmt.Sprintf("%d", time.Now().UnixNano())

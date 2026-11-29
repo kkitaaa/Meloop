@@ -9,10 +9,10 @@ import (
 )
 
 type recentActivityRepositoryFake struct {
-	activities    []repositories.RecentActivity
-	err           error
+	activities     []repositories.RecentActivity
+	err            error
 	commentPostIDs map[string]string
-	resolveErr    error
+	resolveErr     error
 }
 
 func (repository *recentActivityRepositoryFake) RecordRecentActivity(_ context.Context, activity repositories.RecentActivity) error {
