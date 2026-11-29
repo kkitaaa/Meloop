@@ -1,5 +1,9 @@
 # Documentación de Meloop
 
+- [Guía operativa del ML Service](../ml-service/README.md)
+- [Contrato OpenAPI del ML Service](./ml-service-openapi.json)
+- [Arquitectura del ML Service](./ml-service-architecture.md)
+
 - [Contrato REST OpenAPI del Gateway](./api/openapi.yaml)
 - [Estado de la API WebSocket de Chat](./chat-ws.md)
 - [Extensión del MER para publicaciones guardadas](./diagrams/Diagrama_MER_guardados.md)

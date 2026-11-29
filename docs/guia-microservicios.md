@@ -400,19 +400,28 @@ conexión y credenciales válidas.
   del feed. `recommendation-service` es opcional. Configura `DATABASE_URL`
   (acepta `DB_URL` como alternativa), `REDIS_URL` (o `REDIS_PASSWORD`),
   `AUTH_SERVICE_URL`, `SOCIAL_SERVICE_URL`, `RECOMMENDATION_SERVICE_URL`,
-  `FEED_REQUEST_TIMEOUT`, `FEED_AUTH_TIMEOUT`, `FEED_RECOMMENDATION_TIMEOUT`,
-  `FEED_POSTGRES_TIMEOUT`, `FEED_SOCIAL_TIMEOUT`, `FEED_REDIS_TIMEOUT`,
+  `FEED_REQUEST_TIMEOUT`, `AUTH_SERVICE_TIMEOUT`, `FEED_RECOMMENDATION_TIMEOUT`,
+  `FEED_POSTGRES_TIMEOUT`, `SOCIAL_BLOCKS_TIMEOUT`, `FEED_REDIS_TIMEOUT`,
   `MINIO_*` y `RABBITMQ_URL`. Los timeout del feed aceptan duraciones Go como
   `80ms`; sus valores predeterminados son 480, 60, 50, 220, 100 y 50 ms,
   respectivamente. El servicio puede continuar aunque falle la publicación de
   un evento a RabbitMQ; registra una advertencia.
-- **Rutas:** `GET /health`, operaciones de publicaciones, likes y comentarios
-  bajo `/api/v1/posts`, y `GET /v1/feed?limit=20&cursor=`. El feed mezcla
+- **Rutas:** `GET /health`, operaciones de publicaciones, likes, comentarios y
+  guardados/compartidos bajo `/api/v1/posts`, `GET /api/v1/users/me/saved`, además
+  de los alias compatibles `POST|DELETE /v1/posts/:id/save` y `GET /v1/me/saved`, y
+  `GET /v1/feed?limit=20&cursor=`. El feed mezcla
   publicaciones propias, públicas y de amigos aceptados de los últimos siete
-  días; aplica privacidad y moderación, deduplica y conserva hasta 200 IDs
-  ordenados en Redis como `feed:{userID}` durante dos minutos. Cada solicitud
-  del feed verifica el token con `auth-service` y exige que el `X-User-ID`
-  reenviado por el Gateway coincida con la identidad verificada.
+  días; aplica privacidad y moderación, limita la consulta PostgreSQL a 200
+  candidatos, deduplica y conserva hasta 200 IDs
+  ordenados en Redis como `feed:{userID}:{snapshotID}` durante dos minutos. El middleware
+  valida el token Bearer con `auth-service` y establece la identidad autenticada
+  en el contexto; las rutas de producto consumen esa identidad y no confían en
+  IDs de usuario enviados por el cliente.
+
+  El manifiesto `k8s/universidad/post-service.yaml` referencia `meloop-social`
+  en `student-acofre`. Compartir publicaciones responde
+  `503 SHARING_UNAVAILABLE`: `chat-service` fue dado de baja y esta ruta se
+  conserva temporalmente por compatibilidad.
 
   Los bloqueos se consultan primero en `social-service` por
   `/internal/blocks/exclude`; si falla, el servicio consulta PostgreSQL con la
@@ -433,6 +442,8 @@ conexión y credenciales válidas.
   Como P-08 no está definido en el repositorio, el ranking implementado es una
   aproximación: recencia + `log(1 + likes + 2 * comentarios)` +
   `recommendation_score`; desempata por fecha descendente y luego ID ascendente.
+  Cada publicación del feed incluye `author_name` (username) y
+  `comments_count`, además de los campos del detalle de publicación.
 
 ```powershell
 $env:DATABASE_URL = "postgresql://postgres:<contraseña-local>@127.0.0.1:15422/postgres?sslmode=disable"
@@ -450,7 +461,10 @@ go run .
 
 Para comprobar la forma de las consultas contra una base Supabase migrada,
 define opcionalmente `TEST_DATABASE_URL` al ejecutar `go test ./...`. Las pruebas
-de integración ejercitan las consultas del feed sin modificar registros.
+de integración ejercitan las consultas del feed sin modificar registros. Para
+comprobar la escritura y lectura de snapshots contra Redis, define
+`TEST_REDIS_URL` (por ejemplo, `redis://localhost:6379/0`); esa prueba borra su
+clave al terminar.
 
 En otra terminal, verifica `http://localhost:8084/health`. Para probar el feed,
 envía `X-User-ID` y solicita por ejemplo

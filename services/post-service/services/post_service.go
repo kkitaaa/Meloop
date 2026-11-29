@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path"
@@ -49,6 +50,8 @@ type PostRepository interface {
 	GetPostByIDExcluding(context.Context, string, string, []string) (*repositories.Post, error)
 	GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error)
 	SearchPostsExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error)
+	ListSearchPostAuthorIDs(context.Context, string) ([]string, error)
+	ListSavedPostAuthorIDs(context.Context, string) ([]string, error)
 	AddLike(context.Context, string, string) error
 	GetPostAuthorID(context.Context, string) (string, error)
 	SavePost(context.Context, string, string) error
@@ -114,7 +117,14 @@ func (s *PostService) DeletePost(ctx context.Context, postID string, authorID st
 }
 
 func (s *PostService) GetPost(ctx context.Context, postID string, requesterID string) (*repositories.Post, error) {
-	blocked, err := s.blockedWith(ctx, requesterID)
+	authorID, err := s.repo.GetPostAuthorID(ctx, postID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, repositories.ErrPostNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	blocked, err := s.blockedWith(ctx, requesterID, []string{authorID})
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +153,7 @@ func (s *PostService) GetAuthorPosts(ctx context.Context, authorID string, reque
 	if offset < 0 {
 		offset = 0
 	}
-	blocked, err := s.blockedWith(ctx, requesterID)
+	blocked, err := s.blockedWith(ctx, requesterID, []string{authorID})
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +167,11 @@ func (s *PostService) SearchPosts(ctx context.Context, query string, requesterID
 	if offset < 0 {
 		offset = 0
 	}
-	blocked, err := s.blockedWith(ctx, requesterID)
+	candidateAuthors, err := s.repo.ListSearchPostAuthorIDs(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	blocked, err := s.blockedWith(ctx, requesterID, candidateAuthors)
 	if err != nil {
 		return nil, err
 	}
@@ -189,11 +203,21 @@ func (s *PostService) EnsureCanInteract(ctx context.Context, userID, postID stri
 	if err != nil {
 		return err
 	}
-	return s.EnsureCanInteractWithUser(ctx, userID, authorID)
+	if err := s.EnsureCanInteractWithUser(ctx, userID, authorID); err != nil {
+		return err
+	}
+	post, err := s.repo.GetPostByIDExcluding(ctx, postID, userID, nil)
+	if err != nil {
+		return err
+	}
+	if post == nil {
+		return repositories.ErrPostNotFound
+	}
+	return nil
 }
 
 func (s *PostService) EnsureCanInteractWithUser(ctx context.Context, userID, targetUserID string) error {
-	blocked, err := s.blockedWithFresh(ctx, userID)
+	blocked, err := s.blockedWith(ctx, userID, []string{targetUserID})
 	if err != nil {
 		return err
 	}
@@ -213,6 +237,9 @@ func (s *PostService) SavePost(ctx context.Context, userID, postID string) error
 }
 
 func (s *PostService) UnsavePost(ctx context.Context, userID, postID string) error {
+	if _, err := s.repo.GetPostAuthorID(ctx, postID); err != nil {
+		return err
+	}
 	return s.repo.UnsavePost(ctx, userID, postID)
 }
 
@@ -223,7 +250,11 @@ func (s *PostService) GetSavedPosts(ctx context.Context, userID string, limit, o
 	if offset < 0 {
 		offset = 0
 	}
-	blocked, err := s.blockedWith(ctx, userID)
+	candidateAuthors, err := s.repo.ListSavedPostAuthorIDs(ctx, userID)
+	if err != nil {
+		return nil, false, err
+	}
+	blocked, err := s.blockedWith(ctx, userID, candidateAuthors)
 	if err != nil {
 		return nil, false, err
 	}
@@ -263,21 +294,11 @@ func (s *PostService) SharePost(ctx context.Context, userID, postID, friendID, a
 	return messageID, nil
 }
 
-func (s *PostService) blockedWith(ctx context.Context, userID string) ([]string, error) {
+func (s *PostService) blockedWith(ctx context.Context, userID string, candidateIDs []string) ([]string, error) {
 	if s.blockedUsers == nil {
 		return nil, errors.New("blocked users provider is not configured")
 	}
-	return s.blockedUsers.BlockedWith(ctx, userID)
-}
-
-func (s *PostService) blockedWithFresh(ctx context.Context, userID string) ([]string, error) {
-	if s.blockedUsers == nil {
-		return nil, errors.New("blocked users provider is not configured")
-	}
-	if provider, ok := s.blockedUsers.(FreshBlockedUsersProvider); ok {
-		return provider.BlockedWithFresh(ctx, userID)
-	}
-	return s.blockedUsers.BlockedWith(ctx, userID)
+	return s.blockedUsers.BlockedWith(ctx, userID, candidateIDs)
 }
 
 // RF-20: Quitar Me gusta

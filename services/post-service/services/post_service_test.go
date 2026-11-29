@@ -60,7 +60,13 @@ func (repo *postRepositoryFake) DeletePost(_ context.Context, postID, authorID s
 
 func (repo *postRepositoryFake) GetPostByIDExcluding(_ context.Context, postID, requesterID string, excluded []string) (*repositories.Post, error) {
 	repo.getPostArgs = []any{postID, requesterID, excluded}
-	return repo.post, repo.getPostErr
+	if repo.getPostErr != nil {
+		return nil, repo.getPostErr
+	}
+	if repo.post != nil {
+		return repo.post, nil
+	}
+	return &repositories.Post{ID: postID, AuthorID: repo.authorID}, nil
 }
 
 func (repo *postRepositoryFake) GetPostsByAuthorExcluding(_ context.Context, authorID, requesterID string, limit, offset int, excluded []string) ([]repositories.Post, error) {
@@ -71,6 +77,14 @@ func (repo *postRepositoryFake) GetPostsByAuthorExcluding(_ context.Context, aut
 func (repo *postRepositoryFake) SearchPostsExcluding(_ context.Context, query, requesterID string, limit, offset int, excluded []string) ([]repositories.Post, error) {
 	repo.searchArgs = []any{query, requesterID, limit, offset, excluded}
 	return repo.posts, nil
+}
+
+func (*postRepositoryFake) ListSearchPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
+func (*postRepositoryFake) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
 }
 
 func (repo *postRepositoryFake) AddLike(_ context.Context, postID, userID string) error {
@@ -117,7 +131,7 @@ type blockedUsersFake struct {
 	err error
 }
 
-func (provider blockedUsersFake) BlockedWith(context.Context, string) ([]string, error) {
+func (provider blockedUsersFake) BlockedWith(context.Context, string, []string) ([]string, error) {
 	return provider.ids, provider.err
 }
 
@@ -148,15 +162,10 @@ func (sender *postShareSenderFake) SendPostShare(_ context.Context, senderID, fr
 	return sender.messageID, sender.err
 }
 
-func (provider *freshBlockedUsersFake) BlockedWith(context.Context, string) ([]string, error) {
-	return provider.cachedIDs, nil
-}
-
-func (provider *freshBlockedUsersFake) BlockedWithFresh(context.Context, string) ([]string, error) {
+func (provider *freshBlockedUsersFake) BlockedWith(context.Context, string, []string) ([]string, error) {
 	provider.calls++
 	return provider.freshIDs, nil
 }
-
 func TestCreatePostPersistsContentAndMediaURL(t *testing.T) {
 	mediaURL := "https://cdn.example/post.png"
 	wantPost := &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", UrlMultimedia: &mediaURL}
@@ -199,7 +208,7 @@ func TestEditPostValidatesAndUpdatesContent(t *testing.T) {
 }
 
 func TestLikeSaveAndShareRespectBlockedIdentity(t *testing.T) {
-	repo := &postRepositoryFake{authorID: "author-1"}
+	repo := &postRepositoryFake{authorID: "author-1", post: &repositories.Post{ID: "post-1", AuthorID: "author-1"}}
 	service := NewPostService(repo, blockedUsersFake{ids: []string{"author-1"}})
 	ctx := context.Background()
 
@@ -225,7 +234,7 @@ func TestLikeSaveAndShareRespectBlockedIdentity(t *testing.T) {
 }
 
 func TestInteractionsUseFreshBlockStatusInsteadOfCachedStatus(t *testing.T) {
-	repo := &postRepositoryFake{authorID: "author-1"}
+	repo := &postRepositoryFake{authorID: "author-1", post: &repositories.Post{ID: "post-1", AuthorID: "author-1"}}
 	provider := &freshBlockedUsersFake{cachedIDs: []string{}, freshIDs: []string{"author-1"}}
 	service := NewPostService(repo, provider)
 
@@ -236,6 +245,30 @@ func TestInteractionsUseFreshBlockStatusInsteadOfCachedStatus(t *testing.T) {
 	assert.Equal(t, 3, provider.calls)
 	assert.Nil(t, repo.likeArgs)
 	assert.Nil(t, repo.saveArgs)
+}
+
+func TestSaveAndShareRequirePostVisibility(t *testing.T) {
+	repo := &postRepositoryFake{
+		authorID:   "author-1",
+		getPostErr: repositories.ErrPostNotFound,
+	}
+	validator := &friendshipValidatorFake{}
+	sender := &postShareSenderFake{}
+	service := NewPostServiceWithSharing(repo, blockedUsersFake{}, validator, sender)
+	ctx := context.Background()
+
+	assert.ErrorIs(t, service.SavePost(ctx, "reader-1", "private-post"), repositories.ErrPostNotFound)
+	_, err := service.SharePost(ctx, "reader-1", "private-post", "friend-1", "Bearer token")
+	assert.ErrorIs(t, err, repositories.ErrPostNotFound)
+	assert.Nil(t, repo.saveArgs)
+	assert.Nil(t, validator.args)
+	assert.Nil(t, sender.args)
+}
+
+func TestEnsureCanInteractWithUserRejectsTargetWhoBlockedRequester(t *testing.T) {
+	service := NewPostService(&postRepositoryFake{}, blockedUsersFake{ids: []string{"target-1"}})
+
+	assert.ErrorIs(t, service.EnsureCanInteractWithUser(context.Background(), "requester-1", "target-1"), ErrBlocked)
 }
 
 func TestGetSavedPostsAddsLookaheadAndNormalizesPagination(t *testing.T) {

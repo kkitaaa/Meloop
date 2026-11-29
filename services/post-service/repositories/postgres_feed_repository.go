@@ -48,7 +48,7 @@ func (r *PostgresFeedRepository) ListCandidates(ctx context.Context, userID stri
 	}
 
 	query := `
-		SELECT p.id_publicacion AS id, p.id_usuario AS author_id, p.texto AS content,
+		SELECT p.id_publicacion AS id, p.id_usuario AS author_id, u.username AS author_name, p.texto AS content,
 			p.id_cancion AS music_id, p.url_multimedia AS url_multimedia, p.fecha_creacion AS created_at,
 			COALESCE(l.likes_count, 0) AS likes_count,
 			EXISTS (
@@ -113,7 +113,7 @@ func (r *PostgresFeedRepository) ListCandidates(ctx context.Context, userID stri
 					AND NOT EXISTS (SELECT 1 FROM interaccion old_interaction WHERE old_interaction.id_usuario = p.id_usuario)
 				)
 			)
-		ORDER BY (%s) DESC, p.fecha_creacion DESC, p.id_publicacion
+		ORDER BY CASE WHEN (%s) THEN 1 ELSE 0 END DESC, p.fecha_creacion DESC, p.id_publicacion
 		LIMIT ?
 	`
 
@@ -180,9 +180,10 @@ func (r *PostgresFeedRepository) GetPostsByIDs(ctx context.Context, userID strin
 
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(postIDs)), ",")
 	query := fmt.Sprintf(`
-		SELECT p.id_publicacion AS id, p.id_usuario AS author_id, p.texto AS content,
+		SELECT p.id_publicacion AS id, p.id_usuario AS author_id, u.username AS author_name, p.texto AS content,
 			p.id_cancion AS music_id, p.url_multimedia AS url_multimedia, p.fecha_creacion AS created_at,
 			COALESCE(l.likes_count, 0) AS likes_count,
+			COALESCE(c.comments_count, 0) AS comments_count,
 			EXISTS (
 				SELECT 1 FROM interaccion i
 				WHERE i.id_publicacion = p.id_publicacion
@@ -196,6 +197,10 @@ func (r *PostgresFeedRepository) GetPostsByIDs(ctx context.Context, userID strin
 			SELECT id_publicacion, COUNT(*) AS likes_count
 			FROM interaccion WHERE LOWER(tipo) = 'like' GROUP BY id_publicacion
 		) l ON l.id_publicacion = p.id_publicacion
+		LEFT JOIN (
+			SELECT id_publicacion, COUNT(*) AS comments_count
+			FROM interaccion WHERE LOWER(tipo) = 'comentario' GROUP BY id_publicacion
+		) c ON c.id_publicacion = p.id_publicacion
 		WHERE p.id_publicacion IN (%s)
 			AND (
 				p.id_usuario = ?

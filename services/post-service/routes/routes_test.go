@@ -14,11 +14,28 @@ func TestRegisteredRoutesRequireAuthenticationExceptHealth(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	authMiddleware := controllers.AuthRequired(nil)
-	SetupRoutes(router, authMiddleware, nil, nil, nil, nil, nil)
+	SetupRoutes(router, authMiddleware, nil, nil, nil, nil, nil, nil)
 
 	routes := router.Routes()
 	if len(routes) < 2 {
 		t.Fatalf("registered routes = %d, expected service routes", len(routes))
+	}
+
+	registered := make(map[string]bool, len(routes))
+	for _, route := range routes {
+		registered[route.Method+" "+route.Path] = true
+	}
+	for _, expected := range []string{
+		"POST /api/v1/posts/:id/save",
+		"DELETE /api/v1/posts/:id/save",
+		"GET /api/v1/users/me/saved",
+		"GET /api/v1/posts/search",
+		"GET /api/v1/posts/:id",
+		"GET /api/v1/posts/author/:authorId",
+	} {
+		if !registered[expected] {
+			t.Errorf("missing registered route %s", expected)
+		}
 	}
 
 	for _, route := range routes {
@@ -63,11 +80,26 @@ func TestAdditionalRouteRegistrarsRequireAuthentication(t *testing.T) {
 		router := gin.New()
 		SetupInteractionRoutes(router, nil, authMiddleware)
 		assertAllRoutesRequireAuthentication(t, router)
+		assertHasRoute(t, router, http.MethodGet, "/v1/me/saved")
+		assertHasRoute(t, router, http.MethodPost, "/v1/me/saved")
+		assertHasRoute(t, router, http.MethodDelete, "/v1/me/saved/:id")
 		assertHasRoute(t, router, http.MethodPost, "/v1/posts/:id/save")
 		assertHasRoute(t, router, http.MethodDelete, "/v1/posts/:id/save")
 		assertHasRoute(t, router, http.MethodPost, "/v1/posts/:id/share")
-		assertHasRoute(t, router, http.MethodGet, "/v1/me/saved")
+		assertHasRoute(t, router, http.MethodPost, "/api/v1/posts/:id/save")
+		assertHasRoute(t, router, http.MethodDelete, "/api/v1/posts/:id/save")
+		assertHasRoute(t, router, http.MethodPost, "/api/v1/posts/:id/share")
+		assertHasRoute(t, router, http.MethodGet, "/api/v1/users/me/saved")
 	})
+}
+
+func assertHasNoRoute(t *testing.T, router *gin.Engine, method, path string) {
+	t.Helper()
+	for _, route := range router.Routes() {
+		if route.Method == method && route.Path == path {
+			t.Fatalf("unexpected duplicate route %s %s", method, path)
+		}
+	}
 }
 
 func assertHasRoute(t *testing.T, router *gin.Engine, method, path string) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 	"time"
@@ -46,27 +47,25 @@ func main() {
 	}
 
 	// 4. Auto-migrar las tablas del módulo de likes, comentarios y publicaciones
-	err = db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.Post{})
+	err = db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.CommentLike{}, &models.Post{}, &models.OutboxEvent{})
 	if err != nil {
 		log.Fatalf("Error migrando la base de datos: %v", err)
 	}
 
-	// 5. Publicar un evento de prueba si RabbitMQ está disponible
-	if err := messaging.PublishPostLiked("user-123", "post-456"); err != nil {
-		logger.Error("event_publish_failed", "event", "post.liked", "error", err)
-		log.Printf("Advertencia: RabbitMQ falló, pero el servidor web seguirá iniciando: %v\n", err)
-	} else {
-		logger.Info("event_published", "event", "post.liked")
-	}
-
-	// 6. Inyectar dependencias de Likes y Comentarios
+	// 5. Inyectar dependencias de Likes y Comentarios
 	likeRepo := repositories.NewPostgresLikeRepository(db)
 	likeService := services.NewLikeService(likeRepo)
 
 	commentRepo := repositories.NewPostgresCommentRepository(db)
+	outboxContext, cancelOutbox := context.WithCancel(context.Background())
+	defer cancelOutbox()
+	go messaging.RunCommentOutbox(outboxContext, commentRepo)
 	commentService := services.NewCommentService(commentRepo)
+	commentLikeRepo := repositories.NewPostgresCommentLikeRepository(db)
+	commentLikeService := services.NewCommentLikeService(commentLikeRepo)
+	commentLikeController := controllers.NewCommentLikeController(commentLikeService)
 
-	// 7. Inyectar dependencias de Publicaciones (Post)
+	// 6. Inyectar dependencias de Publicaciones (Post)
 	// Extraemos la conexión base de SQL desde GORM para inyectarla en tu SQLPostRepository
 	sqlDB, err := db.DB()
 	if err != nil {
@@ -109,21 +108,13 @@ func main() {
 	}
 	postgresTimeout := feedTimeout("FEED_POSTGRES_TIMEOUT", 220*time.Millisecond)
 	socialTimeout := feedTimeout("SOCIAL_BLOCKS_TIMEOUT", 400*time.Millisecond)
-	sharingTimeout := feedTimeout("POST_SHARING_TIMEOUT", 3*time.Second)
 	recommendationTimeout := feedTimeout("FEED_RECOMMENDATION_TIMEOUT", 50*time.Millisecond)
 	authTimeout := feedTimeout("AUTH_SERVICE_TIMEOUT", 5*time.Second)
 	socialClient := services.NewSocialFeedClient(socialServiceURL, socialTimeout)
-	blockedUsers := services.NewRedisBlockedUsers(redisClient, postRepo, socialClient)
-	chatServiceURL := os.Getenv("CHAT_SERVICE_URL")
-	if chatServiceURL == "" {
-		chatServiceURL = "http://localhost:8091"
-	}
-	postService := services.NewPostServiceWithSharing(
-		postRepo,
-		blockedUsers,
-		services.NewHTTPFriendshipValidator(socialServiceURL, sharingTimeout),
-		services.NewHTTPPostShareSender(chatServiceURL, os.Getenv("CHAT_SERVICE_INTERNAL_TOKEN"), sharingTimeout),
-	)
+	blockedUsers := services.NewSocialBlockedUsers(socialClient)
+	// Chat fue dado de baja; el endpoint de compartir responde como no disponible
+	// hasta que exista un servicio de reemplazo.
+	postService := services.NewPostService(postRepo, blockedUsers)
 	likeController := controllers.NewLikeController(likeService, postService)
 	commentController := controllers.NewCommentController(commentService, postService, blockedUsers)
 	postController := controllers.NewPostController(postService)
@@ -135,13 +126,26 @@ func main() {
 	)
 	feedController := controllers.NewFeedController(feedService, feedTimeout("FEED_REQUEST_TIMEOUT", 480*time.Millisecond))
 
-	// 9. Configurar Rutas
+	// 8. Configurar Rutas
 	router := gin.Default()
 	authMiddleware := controllers.AuthRequired(services.NewHTTPFeedIdentityVerifier(authServiceURL, authTimeout))
 
 	// Rutas de módulos (Mezclado: con middleware de tu rama y likeController de la rama main)
-	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, minioClient)
-	routes.SetupInteractionRoutes(router, controllers.NewInteractionController(postService), authMiddleware)
+	routes.SetupRoutes(
+		router,
+		authMiddleware,
+		feedController,
+		likeController,
+		commentController,
+		postController,
+		controllers.NewInteractionController(),
+		minioClient,
+	)
+
+	commentLikeRoutes := router.Group("")
+	commentLikeRoutes.Use(authMiddleware)
+	commentLikeRoutes.POST("/comments/:id/likes", commentLikeController.AddLike)
+	commentLikeRoutes.DELETE("/comments/:id/likes", commentLikeController.RemoveLike)
 
 	// Nota: Tu puerto actual en este archivo es 8084
 	logger.Info("http_server_started", "port", "8084")

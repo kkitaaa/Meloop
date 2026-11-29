@@ -4,13 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
-	"github.com/meloop/post-service/messaging"
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/services"
@@ -70,25 +67,6 @@ func (controller *CommentController) CreateComment(c *gin.Context) {
 		return
 	}
 
-	// PUBLICAR EVENTO ASÍNCRONAMENTE (RNF-05, RF-21)
-	go func() {
-		targetAuthorID := "placeholder_post_author_id"
-
-		event := messaging.CommentCreatedEvent{
-			EventID:         uuid.New().String(),
-			CommentID:       created.ID,
-			CommentAuthorID: request.AuthorID,
-			TargetAuthorID:  targetAuthorID,
-			TargetType:      "post",
-			TargetID:        postID,
-			CreatedAt:       time.Now().Format(time.RFC3339),
-		}
-
-		if err := messaging.PublishCommentCreated(event); err != nil {
-			log.Printf("[Alerta] El comentario %s fue creado, pero falló RabbitMQ: %v", created.ID, err)
-		}
-	}()
-
 	c.JSON(http.StatusCreated, created)
 }
 
@@ -136,25 +114,6 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 		return
 	}
 
-	// PUBLICAR EVENTO ASÍNCRONAMENTE (RNF-05, RF-22)
-	go func() {
-		targetAuthorID := "placeholder_comment_author_id"
-
-		event := messaging.CommentCreatedEvent{
-			EventID:         uuid.New().String(),
-			CommentID:       created.ID,
-			CommentAuthorID: request.AuthorID,
-			TargetAuthorID:  targetAuthorID,
-			TargetType:      "comment",
-			TargetID:        commentID,
-			CreatedAt:       time.Now().Format(time.RFC3339),
-		}
-
-		if err := messaging.PublishCommentCreated(event); err != nil {
-			log.Printf("[Alerta] La respuesta %s fue creada, pero falló RabbitMQ: %v", created.ID, err)
-		}
-	}()
-
 	c.JSON(http.StatusCreated, created)
 }
 
@@ -181,8 +140,13 @@ func (controller *CommentController) GetComments(c *gin.Context) {
 		}
 	}
 
-	// 2. Obtener lista de usuarios excluidos (bloqueados o inactivos)
-	excludedUserIDs, err := controller.blockedUsers.BlockedWith(c.Request.Context(), requestingUserID)
+	// 2. Consultar solo autores que aparecen en los comentarios de esta publicación.
+	candidateAuthorIDs, err := controller.service.ListCommentAuthorIDs(postID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudieron cargar los autores de comentarios"})
+		return
+	}
+	excludedUserIDs, err := controller.blockedUsers.BlockedWith(c.Request.Context(), requestingUserID, candidateAuthorIDs)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudieron cargar los bloqueos"})
 		return

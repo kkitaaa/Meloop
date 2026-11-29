@@ -55,6 +55,14 @@ func (ctrl *InteractionController) UnsavePost(c *gin.Context) {
 		return
 	}
 	if err := ctrl.service.UnsavePost(c.Request.Context(), userID, c.Param("id")); err != nil {
+		if errors.Is(err, repositories.ErrPostNotFound) || errors.Is(err, sql.ErrNoRows) {
+			httpresponse.NotFoundGin(c, "Publicación no encontrada")
+			return
+		}
+		if errors.Is(err, repositories.ErrSavedPostNotFound) {
+			httpresponse.NotFoundGin(c, "La publicación no está guardada")
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo quitar la publicación de guardados"})
 		return
 	}
@@ -111,15 +119,24 @@ func (ctrl *InteractionController) SharePost(c *gin.Context) {
 		return
 	}
 	var req struct {
-		FriendID string `json:"friend_id" binding:"required"`
+		FriendID    string `json:"friend_id"`
+		RecipientID string `json:"recipient_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "friend_id es obligatorio"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "recipient_id es obligatorio"})
 		return
 	}
 	req.FriendID = strings.TrimSpace(req.FriendID)
+	req.RecipientID = strings.TrimSpace(req.RecipientID)
+	if req.FriendID != "" && req.RecipientID != "" && req.FriendID != req.RecipientID {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Los identificadores del destinatario no coinciden"})
+		return
+	}
 	if req.FriendID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "friend_id es obligatorio"})
+		req.FriendID = req.RecipientID
+	}
+	if req.FriendID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "recipient_id es obligatorio"})
 		return
 	}
 	messageID, err := ctrl.service.SharePost(

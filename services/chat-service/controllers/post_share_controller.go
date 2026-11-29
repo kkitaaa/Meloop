@@ -2,15 +2,19 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/meloop/chat-service/repositories"
 	"github.com/meloop/services/common/httpresponse"
 )
 
 type PostShareRepository interface {
+	PostExists(context.Context, string) (bool, error)
 	CreatePostShare(context.Context, string, string, string) (string, error)
 }
 
@@ -35,9 +39,29 @@ func (controller *PostShareController) Create(c *gin.Context) {
 	request.SenderID = strings.TrimSpace(request.SenderID)
 	request.RecipientID = strings.TrimSpace(request.RecipientID)
 	request.PostID = strings.TrimSpace(request.PostID)
-	if request.SenderID == "" || request.RecipientID == "" || request.PostID == "" ||
-		request.SenderID == request.RecipientID {
+	parsedSenderID, senderErr := uuid.Parse(request.SenderID)
+	parsedRecipientID, recipientErr := uuid.Parse(request.RecipientID)
+	parsedPostID, postErr := uuid.Parse(request.PostID)
+	if senderErr != nil || recipientErr != nil || postErr != nil {
+		httpresponse.BadRequestGin(c, "Los identificadores deben ser UUID válidos")
+		return
+	}
+	request.SenderID = parsedSenderID.String()
+	request.RecipientID = parsedRecipientID.String()
+	request.PostID = parsedPostID.String()
+	if request.SenderID == request.RecipientID {
 		httpresponse.BadRequestGin(c, "Los datos del mensaje compartido no son válidos")
+		return
+	}
+
+	exists, err := controller.repository.PostExists(c.Request.Context(), request.PostID)
+	if err != nil {
+		log.Printf("chat post-share validation failed: %v", err)
+		httpresponse.InternalErrorGin(c)
+		return
+	}
+	if !exists {
+		httpresponse.NotFoundGin(c, "Publicación no encontrada")
 		return
 	}
 
@@ -48,6 +72,10 @@ func (controller *PostShareController) Create(c *gin.Context) {
 		request.PostID,
 	)
 	if err != nil {
+		if errors.Is(err, repositories.ErrPostNotFound) {
+			httpresponse.NotFoundGin(c, "Publicación no encontrada")
+			return
+		}
 		log.Printf("chat post-share persistence failed: %v", err)
 		httpresponse.InternalErrorGin(c)
 		return

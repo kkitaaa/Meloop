@@ -16,16 +16,20 @@ import (
 )
 
 type controllerPostRepositoryFake struct {
-	post       *repositories.Post
-	createErr  error
-	updateErr  error
-	saveErr    error
-	authorID   string
-	createArgs []any
-	updateArgs []any
-	saveArgs   []any
-	savedArgs  []any
-	savedCalls int
+	post          *repositories.Post
+	createErr     error
+	updateErr     error
+	saveErr       error
+	unsaveErr     error
+	authorErr     error
+	authorID      string
+	createArgs    []any
+	updateArgs    []any
+	saveArgs      []any
+	unsaveArgs    []any
+	postAccessErr error
+	savedArgs     []any
+	savedCalls    int
 }
 
 func (repo *controllerPostRepositoryFake) CreatePost(_ context.Context, authorID, content string, mediaURL *string) (*repositories.Post, error) {
@@ -39,8 +43,15 @@ func (repo *controllerPostRepositoryFake) UpdatePost(_ context.Context, postID, 
 }
 
 func (*controllerPostRepositoryFake) DeletePost(context.Context, string, string) error { return nil }
-func (*controllerPostRepositoryFake) GetPostByIDExcluding(context.Context, string, string, []string) (*repositories.Post, error) {
-	return nil, repositories.ErrPostNotFound
+func (repo *controllerPostRepositoryFake) GetPostByIDExcluding(_ context.Context, postID, _ string, _ []string) (*repositories.Post, error) {
+	if repo.postAccessErr != nil {
+		return nil, repo.postAccessErr
+	}
+	authorID := repo.authorID
+	if authorID == "" {
+		authorID = "author-1"
+	}
+	return &repositories.Post{ID: postID, AuthorID: authorID}, nil
 }
 func (*controllerPostRepositoryFake) GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) {
 	return nil, nil
@@ -48,19 +59,26 @@ func (*controllerPostRepositoryFake) GetPostsByAuthorExcluding(context.Context, 
 func (*controllerPostRepositoryFake) SearchPostsExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) {
 	return nil, nil
 }
+func (*controllerPostRepositoryFake) ListSearchPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+func (*controllerPostRepositoryFake) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
 func (*controllerPostRepositoryFake) AddLike(context.Context, string, string) error { return nil }
 func (repo *controllerPostRepositoryFake) GetPostAuthorID(context.Context, string) (string, error) {
 	if repo.authorID == "" {
-		return "author-1", nil
+		return "author-1", repo.authorErr
 	}
-	return repo.authorID, nil
+	return repo.authorID, repo.authorErr
 }
 func (repo *controllerPostRepositoryFake) SavePost(_ context.Context, userID, postID string) error {
 	repo.saveArgs = []any{userID, postID}
 	return repo.saveErr
 }
-func (*controllerPostRepositoryFake) UnsavePost(context.Context, string, string) error {
-	return nil
+func (repo *controllerPostRepositoryFake) UnsavePost(_ context.Context, userID, postID string) error {
+	repo.unsaveArgs = []any{userID, postID}
+	return repo.unsaveErr
 }
 func (repo *controllerPostRepositoryFake) GetSavedPosts(_ context.Context, userID string, excluded []string, limit, offset int) ([]repositories.Post, error) {
 	repo.savedCalls++
@@ -98,15 +116,13 @@ func newPostControllerRequest(method, path, body, userID string, repo *controlle
 
 type testBlockedUsers struct{}
 
-func (testBlockedUsers) BlockedWith(context.Context, string) ([]string, error) { return nil, nil }
+func (testBlockedUsers) BlockedWith(context.Context, string, []string) ([]string, error) {
+	return nil, nil
+}
 
 type testBlockedUsersList []string
 
-func (users testBlockedUsersList) BlockedWith(context.Context, string) ([]string, error) {
-	return users, nil
-}
-
-func (users testBlockedUsersList) BlockedWithFresh(context.Context, string) ([]string, error) {
+func (users testBlockedUsersList) BlockedWith(context.Context, string, []string) ([]string, error) {
 	return users, nil
 }
 
@@ -203,7 +219,7 @@ func TestInteractionControllerSavesAndSharesPost(t *testing.T) {
 	assert.Equal(t, []any{"reader-1", "post-1"}, repo.saveArgs)
 
 	shareResponse := httptest.NewRecorder()
-	shareRequest := httptest.NewRequest(http.MethodPost, "/posts/post-1/share", strings.NewReader(`{"friend_id":"friend-1"}`))
+	shareRequest := httptest.NewRequest(http.MethodPost, "/posts/post-1/share", strings.NewReader(`{"recipient_id":"friend-1"}`))
 	shareRequest.Header.Set("Authorization", "Bearer session-token")
 	router.ServeHTTP(shareResponse, shareRequest)
 	require.Equal(t, http.StatusOK, shareResponse.Code, shareResponse.Body.String())

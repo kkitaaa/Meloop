@@ -30,7 +30,7 @@ func (c *FeedController) GetMainFeed(ctx *gin.Context) {
 	defer cancel()
 
 	userID := strings.TrimSpace(ctx.GetString("userID"))
-	if !services.ValidateFeedUserID(userID) {
+	if userID == "" {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": services.ErrInvalidFeedIdentity.Error()})
 		return
 	}
@@ -57,6 +57,8 @@ func (c *FeedController) GetMainFeed(ctx *gin.Context) {
 			ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		case errors.Is(err, services.ErrFeedSnapshotExpired):
 			ctx.JSON(http.StatusGone, gin.H{"error": err.Error()})
+		case errors.Is(err, services.ErrFeedSnapshotUnavailable):
+			ctx.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
 		default:
 			ctx.JSON(http.StatusInternalServerError, gin.H{
 				"error":   "no se pudo cargar el feed",

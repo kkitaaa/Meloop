@@ -15,6 +15,7 @@ func SetupRoutes(
 	likeController *controllers.LikeController,
 	commentController *controllers.CommentController,
 	postController *controllers.PostController,
+	interactionController *controllers.InteractionController,
 	minioClient *minio.Client,
 ) {
 	// /health es la única ruta pública; todas las rutas de producto requieren JWT.
@@ -36,22 +37,20 @@ func SetupRoutes(
 		api.POST("", postController.CreatePost)
 		api.POST("/media", controllers.UploadFile(minioClient))
 
-		// 2. Búsquedas y filtros (deben ir antes de /:id para no confundirse)
-		api.GET("/search", postController.Search)
-		api.GET("/author/:authorId", postController.GetPostsByAuthor)
-
-		// 3. Operaciones sobre una publicación específica (CRUD)
-		api.GET("/:id", postController.GetPostByID)
+		// 2. Operaciones sobre una publicación específica (CRUD)
 		api.PUT("/:id", postController.UpdatePost)
 		api.DELETE("/:id", postController.DeletePost)
 
-		// 4. Comentarios y respuestas (Usamos :id en vez de :postId para evitar colisión)
+		// 3. Comentarios y respuestas (Usamos :id en vez de :postId para evitar colisión)
 		api.POST("/:id/comments", commentController.CreateComment)
 		api.GET("/:id/comments", commentController.GetComments)
 		api.POST("/:id/comments/:commentId/replies", commentController.CreateReply)
 	}
 
 	protected.GET("/v1/feed", feedController.GetMainFeed)
-	protected.POST("/v1/posts/:id/like", postController.LikePost)
-	protected.DELETE("/v1/posts/:id/like", postController.UnlikePost)
+	protected.POST("/v1/posts/:id/like", likeController.AddLike)
+	protected.DELETE("/v1/posts/:id/like", likeController.RemoveLike)
+
+	setupPostRoutes(protected.Group("/api/v1"), postController)
+	setupInteractionRoutes(protected, interactionController)
 }
