@@ -76,3 +76,21 @@ func ProxyToService(targetEnvVar string, defaultTarget string, stripPrefix strin
 		proxy.ServeHTTP(c.Writer, c.Request)
 	}
 }
+
+// ProxyVersionedUsers keeps the existing /v1/users subtree on user-service
+// while routing authenticated music preference requests to music-service.
+func ProxyVersionedUsers() gin.HandlerFunc {
+	userProxy := ProxyToService("USER_SERVICE_URL", "http://localhost:8082", "")
+	musicProxy := ProxyToService("MUSIC_SERVICE_URL", "http://localhost:8090", "")
+	return func(c *gin.Context) {
+		path := c.Request.URL.Path
+		if path == "/v1/users/me/music-preferences" || strings.HasPrefix(path, "/v1/users/me/music-preferences/") {
+			if !authenticateSession(c) {
+				return
+			}
+			musicProxy(c)
+			return
+		}
+		userProxy(c)
+	}
+}

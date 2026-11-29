@@ -10,24 +10,32 @@ import (
 
 func SetupRoutes(
 	router *gin.Engine,
+	authMiddleware gin.HandlerFunc,
+	feedController *controllers.FeedController,
 	likeController *controllers.LikeController,
 	commentController *controllers.CommentController,
 	postController *controllers.PostController,
 	minioClient *minio.Client,
 ) {
+	// /health es la única ruta pública; todas las rutas de producto requieren JWT.
 	router.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"service": "post-service", "status": "ok"})
 	})
 
-	// Estas se quedan igual porque están en la ruta base /posts, no en /api/v1/posts
-	router.POST("/posts/:postId/likes", likeController.AddLike)
-	router.DELETE("/posts/:postId/likes/:userId", likeController.RemoveLike)
+	protected := router.Group("")
+	protected.Use(authMiddleware)
 
-	api := router.Group("/api/v1/posts")
+	// Estas se quedan igual porque están en la ruta base /posts, no en /api/v1/posts
+	protected.POST("/posts/:postId/likes", likeController.AddLike)
+	protected.DELETE("/posts/:postId/likes", likeController.RemoveLike)
+
+	api := protected.Group("/api/v1/posts")
 	{
 		// 1. Creación de publicaciones
 		api.POST("", postController.CreatePost)
-		api.POST("/media", controllers.UploadFile(minioClient))
+		api.POST("/media", func(c *gin.Context) {
+			c.JSON(http.StatusGone, gin.H{"code": "ATOMIC_MEDIA_REQUIRED", "message": "Envía el archivo junto con la publicación"})
+		})
 
 		// 2. Búsquedas y filtros (deben ir antes de /:id para no confundirse)
 		api.GET("/search", postController.Search)
@@ -43,4 +51,10 @@ func SetupRoutes(
 		api.GET("/:id/comments", commentController.GetComments)
 		api.POST("/:id/comments/:commentId/replies", commentController.CreateReply)
 	}
+	// Ruta canónica requerida por los clientes internos; mantiene /api/v1/posts por compatibilidad.
+	protected.POST("/v1/posts", postController.CreatePost)
+
+	protected.GET("/v1/feed", feedController.GetMainFeed)
+	protected.POST("/v1/posts/:id/like", postController.LikePost)
+	protected.DELETE("/v1/posts/:id/like", postController.UnlikePost)
 }

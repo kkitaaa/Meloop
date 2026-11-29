@@ -10,6 +10,7 @@ type Config struct {
 	SocialServiceURL           string
 	SocialServiceInternalToken string
 	AuthServiceURL             string
+	ModerationInternalToken    string
 }
 
 // Load carga las variables de entorno o utiliza valores por defecto locales
@@ -46,5 +47,6 @@ func Load() *Config {
 		SocialServiceURL:           socialServiceURL,
 		SocialServiceInternalToken: os.Getenv("SOCIAL_SERVICE_INTERNAL_TOKEN"),
 		AuthServiceURL:             authServiceURL,
+		ModerationInternalToken:    os.Getenv("MODERATION_INTERNAL_TOKEN"),
 	}
 }

@@ -26,6 +26,8 @@ spec:
           env:
             - name: GIN_MODE
               value: "release"
+            - name: MUSIC_SERVICE_URL
+              value: "http://music-service:8090"
             - name: MINIO_ENDPOINT
               value: "minio.student-amanda-garcia-4679dc667f08.svc.cluster.local:9000"
             - name: MINIO_PUBLIC_ENDPOINT
@@ -42,6 +44,12 @@ spec:
                 secretKeyRef:
                   name: post-service-secrets
                   key: RABBITMQ_URL
+            - name: POST_SERVICE_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: post-service-secrets
+                  key: POST_SERVICE_INTERNAL_TOKEN
+                  optional: true
             - name: MINIO_ACCESS_KEY
               valueFrom:
                 secretKeyRef:

@@ -41,7 +41,7 @@ func SetupRoutes(router *gin.Engine) {
 
 	// Enrutar peticiones versionadas v1
 	router.Any("/v1/users", controllers.ProxyToService("USER_SERVICE_URL", "http://localhost:8082", ""))
-	router.Any("/v1/users/*any", controllers.ProxyToService("USER_SERVICE_URL", "http://localhost:8082", ""))
+	router.Any("/v1/users/*any", controllers.ProxyVersionedUsers())
 	router.Any("/v1/social/*any", controllers.ProxyToService("SOCIAL_SERVICE_URL", "http://localhost:8086", ""))
 	router.Any("/v1/social", controllers.ProxyToService("SOCIAL_SERVICE_URL", "http://localhost:8086", "/v1/social"))
 	router.Any("/v1/media", controllers.ProxyToService("MEDIA_SERVICE_URL", "http://localhost:8085", ""))
@@ -53,6 +53,7 @@ func SetupRoutes(router *gin.Engine) {
 		"/api/v1/posts",
 		"/v1/posts",
 		"/v1/feed",
+		"/v1/me",
 		"/posts",
 	} {
 		router.Any(prefix,

@@ -815,20 +815,28 @@ class ApiClient implements PostPublisher {
     required CancelToken cancelToken,
     required void Function(int sent, int total) onSendProgress,
   }) async {
-    if (images.isNotEmpty ||
-        audioBytes != null ||
-        audioName != null ||
-        song != null) {
+    if (images.isNotEmpty || audioBytes != null || audioName != null) {
       throw const ApiException(
-        message: 'Por ahora solo se pueden publicar textos, sin imágenes, audio ni canciones.',
+        message: 'La publicación de imágenes y audio aún no está disponible.',
       );
     }
 
     try {
+      final data = song == null
+          ? <String, dynamic>{
+              'content': content,
+              'media_urls': <String>[],
+              'music_id': '',
+            }
+          : FormData.fromMap({'content': content, 'music_id': song.id});
       final response = await _dio.post<Object?>(
         '/api/v1/posts',
-        data: {'content': content, 'media_urls': <String>[], 'music_id': ''},
-        options: Options(contentType: Headers.jsonContentType),
+        data: data,
+        options: Options(
+          contentType: song == null
+              ? Headers.jsonContentType
+              : Headers.multipartFormDataContentType,
+        ),
         cancelToken: cancelToken,
         onSendProgress: onSendProgress,
       );
