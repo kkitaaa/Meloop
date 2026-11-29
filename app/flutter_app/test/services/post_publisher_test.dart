@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_app/services/api_client.dart';
+import 'package:flutter_app/models/music_track.dart';
 import 'package:flutter_app/services/post_publisher.dart';
 
 void main() {
@@ -46,7 +47,7 @@ void main() {
   );
 
   test(
-    'rechaza adjuntos mientras solo está habilitada la publicación de texto',
+    'rechaza imágenes mientras el backend solo admite texto y canciones',
     () async {
       final adapter = _ResponseAdapter(statusCode: 201, responseBody: {});
       final apiClient = ApiClient(dio: Dio()..httpClientAdapter = adapter);
@@ -64,13 +65,39 @@ void main() {
           isA<ApiException>().having(
             (error) => error.message,
             'message',
-            contains('solo se pueden publicar textos'),
+            contains('imágenes y audio'),
           ),
         ),
       );
       expect(adapter.requestOptions, isNull);
     },
   );
+
+  test('envía la canción seleccionada en la misma solicitud de publicación', () async {
+    final adapter = _ResponseAdapter(
+      statusCode: 201,
+      responseBody: {
+        'id': 'post-song',
+        'content': 'Texto con música',
+        'music_id': 'spotify-track-1',
+      },
+    );
+    final apiClient = ApiClient(dio: Dio()..httpClientAdapter = adapter);
+
+    final result = await apiClient.publishPost(
+      content: 'Texto con música',
+      images: const [],
+      song: const MusicTrack(id: 'spotify-track-1', title: 'Canción', artist: 'Artista'),
+      cancelToken: CancelToken(),
+      onSendProgress: (_, _) {},
+    );
+
+    expect(adapter.requestOptions?.path, '/api/v1/posts');
+    expect(adapter.requestOptions?.contentType, startsWith(Headers.multipartFormDataContentType));
+    expect(adapter.requestBody, contains('name="music_id"'));
+    expect(adapter.requestBody, contains('spotify-track-1'));
+    expect(result.post['music_id'], 'spotify-track-1');
+  });
 
   test('expone status y error del servidor en HTTP 400', () async {
     final dio = Dio()

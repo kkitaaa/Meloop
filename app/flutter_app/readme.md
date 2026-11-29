@@ -36,18 +36,19 @@ El cliente HTTP y la URL base están centralizados en `lib/services/api_client.d
 y `lib/config/api_config.dart`. Las respuestas siguen el envelope
 `{ "success": true, "data": ..., "error": null }`.
 
-Los elementos del feed son datos de demostración servidos por el API Gateway.
-El post-service todavía no implementa una API HTTP ni persistencia para
-publicaciones, por lo que estos datos no representan publicaciones reales.
+Los elementos del feed de demostración servidos por el API Gateway no
+representan publicaciones reales. `post-service` ya expone API de creación y
+persistencia de publicaciones.
 
 ### Crear publicaciones
 
-Por ahora, el editor permite publicar solo texto de hasta 2000 caracteres.
-Envía `POST /api/v1/posts` como `application/json`, con `content`,
-`media_urls: []` y `music_id: ""`. Imágenes, audio y canciones permanecen
-deshabilitados hasta integrar el flujo de subida multimedia; las imágenes se
-deberán subir primero mediante `POST /api/v1/posts/media` y luego enviar sus URL
-en `media_urls`.
+El editor publica texto y permite asociar una canción de Spotify mediante
+`POST /api/v1/posts`. El cliente envía texto sin música como JSON y elige
+multipart cuando hay una canción. La API backend acepta un archivo `file`
+opcional en la misma solicitud, valida `music_id` y/o varios `music_ids` antes
+de subirlo y rechaza `media_urls` y la antigua ruta `/api/v1/posts/media` para
+evitar cargas desacopladas de la validación. El cliente Flutter todavía no
+envía imágenes ni audio.
 
 `features/music/presentation/music_search_screen.dart` contiene
 `MusicSearchScreen(mode)`, reutilizable en los modos `pickForPost`,

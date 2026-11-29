@@ -400,14 +400,21 @@ conexión y credenciales válidas.
   del feed. `recommendation-service` es opcional. Configura `DATABASE_URL`
   (acepta `DB_URL` como alternativa), `REDIS_URL` (o `REDIS_PASSWORD`),
   `AUTH_SERVICE_URL`, `SOCIAL_SERVICE_URL`, `RECOMMENDATION_SERVICE_URL`,
+  `MUSIC_SERVICE_URL`,
   `FEED_REQUEST_TIMEOUT`, `FEED_AUTH_TIMEOUT`, `FEED_RECOMMENDATION_TIMEOUT`,
   `FEED_POSTGRES_TIMEOUT`, `FEED_SOCIAL_TIMEOUT`, `FEED_REDIS_TIMEOUT`,
   `MINIO_*` y `RABBITMQ_URL`. Los timeout del feed aceptan duraciones Go como
   `80ms`; sus valores predeterminados son 480, 60, 50, 220, 100 y 50 ms,
   respectivamente. El servicio puede continuar aunque falle la publicación de
   un evento a RabbitMQ; registra una advertencia.
-- **Rutas:** `GET /health`, operaciones de publicaciones, likes y comentarios
-  bajo `/api/v1/posts`, y `GET /v1/feed?limit=20&cursor=`. El feed mezcla
+- **Rutas:** `GET /health`, `POST /v1/posts` (también `/api/v1/posts`),
+  operaciones de publicaciones, likes y comentarios bajo `/api/v1/posts`, y
+  `GET /v1/feed?limit=20&cursor=`. Las publicaciones con archivos usan
+  `multipart/form-data` (`content`, `file`, `music_id` y/o `music_ids`): se
+  validan todas las canciones con `music-service` antes de subir a MinIO. Los
+  códigos de validación son `422 MUSIC_NOT_FOUND` y `503 MUSIC_UNAVAILABLE`;
+  `POST /api/v1/posts/media` está retirado (410) y `media_urls` ya no se acepta
+  en la creación para evitar cargas separadas de la validación. El feed mezcla
   publicaciones propias, públicas y de amigos aceptados de los últimos siete
   días; aplica privacidad y moderación, deduplica y conserva hasta 200 IDs
   ordenados en Redis como `feed:{userID}` durante dos minutos. Cada solicitud
@@ -440,6 +447,7 @@ $env:REDIS_URL = "redis://:<contraseña-local-de-redis>@127.0.0.1:6379"
 $env:AUTH_SERVICE_URL = "http://localhost:8083"
 $env:SOCIAL_SERVICE_URL = "http://localhost:8086"
 $env:RECOMMENDATION_SERVICE_URL = "http://localhost:8087"
+$env:MUSIC_SERVICE_URL = "http://localhost:8090"
 $env:RABBITMQ_URL = "amqp://<usuario>:<contraseña>@localhost:5672/"
 $env:MINIO_ENDPOINT = "localhost:9000"
 Set-Location services\post-service

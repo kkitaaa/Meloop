@@ -3,42 +3,10 @@ package services
 import (
 	"context"
 	"errors"
-	"fmt"
-	"regexp"
+	"strings"
 
-	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 )
-
-// spotifyIDRegex valida que el ID sea alfanumérico y de exactamente 22 caracteres
-var spotifyIDRegex = regexp.MustCompile(`^[a-zA-Z0-9]{22}$`)
-
-// ValidateMusicReferences encapsula la lógica de negocio para validar los metadatos musicales
-func ValidateMusicReferences(refs []models.MusicReference) error {
-	for _, ref := range refs {
-		if ref.ReferenceType != models.TrackReference &&
-			ref.ReferenceType != models.ArtistReference &&
-			ref.ReferenceType != models.AlbumReference {
-			return fmt.Errorf("tipo de referencia inválido: %s", ref.ReferenceType)
-		}
-
-		if ref.Provider != "spotify" && ref.Provider != "youtube" {
-			return fmt.Errorf("proveedor no soportado: %s", ref.Provider)
-		}
-
-		if ref.ReferenceID == "" {
-			return errors.New("el reference_id no puede estar vacío")
-		}
-
-		// Validación estricta del formato del ID según el proveedor
-		if ref.Provider == "spotify" {
-			if !spotifyIDRegex.MatchString(ref.ReferenceID) {
-				return fmt.Errorf("formato de spotify_id inválido: %s", ref.ReferenceID)
-			}
-		}
-	}
-	return nil
-}
 
 type PostRepository interface {
 	CreatePost(context.Context, string, string, *string, *string) (*repositories.Post, error)
@@ -56,8 +24,9 @@ type PostRepository interface {
 }
 
 type PostService struct {
-	repo         PostRepository
-	blockedUsers BlockedUsersProvider
+	repo           PostRepository
+	blockedUsers   BlockedUsersProvider
+	musicValidator MusicValidator
 }
 
 func NewPostService(repo PostRepository, blockedUsers ...BlockedUsersProvider) *PostService {
@@ -68,8 +37,48 @@ func NewPostService(repo PostRepository, blockedUsers ...BlockedUsersProvider) *
 	return service
 }
 
+func (s *PostService) SetMusicValidator(validator MusicValidator) { s.musicValidator = validator }
+
+func (s *PostService) ValidateMusicTracks(ctx context.Context, ids []string) error {
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return ErrMusicNotFound
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		if s.musicValidator == nil {
+			return ErrMusicUnavailable
+		}
+		if err := s.musicValidator.ValidateTrack(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // CreatePost valida y envía la nueva publicación al repositorio
-func (s *PostService) CreatePost(ctx context.Context, authorID, content, musicID string, mediaURLs []string) (*repositories.Post, error) {
+func (s *PostService) CreatePost(ctx context.Context, authorID, content, musicID string, mediaURLs []string, musicReferences ...[]string) (*repositories.Post, error) {
+	if content == "" {
+		return nil, errors.New("el contenido de la publicación no puede estar vacío")
+	}
+	ids := []string{}
+	if musicID != "" {
+		ids = append(ids, musicID)
+	}
+	if len(musicReferences) > 0 {
+		ids = append(ids, musicReferences[0]...)
+	}
+	if err := s.ValidateMusicTracks(ctx, ids); err != nil {
+		return nil, err
+	}
+	return s.CreatePostWithValidatedMusic(ctx, authorID, content, musicID, mediaURLs, musicReferences...)
+}
+
+func (s *PostService) CreatePostWithValidatedMusic(ctx context.Context, authorID, content, musicID string, mediaURLs []string, musicReferences ...[]string) (*repositories.Post, error) {
 	if content == "" {
 		return nil, errors.New("el contenido de la publicación no puede estar vacío")
 	}
@@ -81,6 +90,13 @@ func (s *PostService) CreatePost(ctx context.Context, authorID, content, musicID
 	var musicReferenceID *string
 	if musicID != "" {
 		musicReferenceID = &musicID
+	} else if len(musicReferences) > 0 {
+		for _, id := range musicReferences[0] {
+			if id = strings.TrimSpace(id); id != "" {
+				musicReferenceID = &id
+				break
+			}
+		}
 	}
 
 	return s.repo.CreatePost(ctx, authorID, content, musicReferenceID, url)

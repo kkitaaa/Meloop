@@ -1,8 +1,10 @@
 package controllers
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,6 +33,16 @@ type controllerPostRepositoryFake struct {
 	unsaveArgs []any
 	savedArgs  []any
 	savedCalls int
+}
+
+type musicValidatorFake struct {
+	err error
+	ids []string
+}
+
+func (f *musicValidatorFake) ValidateTrack(_ context.Context, id string) error {
+	f.ids = append(f.ids, id)
+	return f.err
 }
 
 func (repo *controllerPostRepositoryFake) CreatePost(_ context.Context, authorID, content string, musicID, mediaURL *string) (*repositories.Post, error) {
@@ -88,7 +100,9 @@ func (*controllerPostRepositoryFake) RemoveLike(context.Context, string, string)
 func newPostControllerRequest(method, path, body, userID string, repo *controllerPostRepositoryFake) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	controller := NewPostController(services.NewPostService(repo, testBlockedUsers{}))
+	service := services.NewPostService(repo, testBlockedUsers{})
+	service.SetMusicValidator(&musicValidatorFake{})
+	controller := NewPostController(service)
 	route := path
 	if method == http.MethodPut || method == http.MethodDelete {
 		route = "/posts/:id"
@@ -121,12 +135,88 @@ func TestCreatePostReturnsPersistedPost(t *testing.T) {
 		post: &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", UrlMultimedia: &mediaURL},
 	}
 
-	response := newPostControllerRequest(http.MethodPost, "/posts", `{"content":"hello","user_id":"attacker","music_id":"song-1","media_urls":["https://cdn.example/post.png"]}`, "author-1", repo)
+	response := newPostControllerRequest(http.MethodPost, "/posts", `{"content":"hello","user_id":"attacker"}`, "author-1", repo)
 
 	assert.Equal(t, http.StatusCreated, response.Code, response.Body.String())
 	assert.Contains(t, response.Body.String(), `"id":"post-1"`)
-	musicID := "song-1"
-	assert.Equal(t, []any{"author-1", "hello", &musicID, &mediaURL}, repo.createArgs)
+	assert.Equal(t, []any{"author-1", "hello", (*string)(nil), (*string)(nil)}, repo.createArgs)
+}
+
+func TestCreatePostValidatesEveryMusicReferenceBeforePersistence(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name          string
+		validationErr error
+		wantStatus    int
+		wantCreates   bool
+	}{
+		{name: "valid", wantStatus: http.StatusCreated, wantCreates: true},
+		{name: "missing", validationErr: services.ErrMusicNotFound, wantStatus: http.StatusUnprocessableEntity},
+		{name: "unavailable", validationErr: services.ErrMusicUnavailable, wantStatus: http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &controllerPostRepositoryFake{post: &repositories.Post{ID: "post-1"}}
+			validator := &musicValidatorFake{err: tc.validationErr}
+			service := services.NewPostService(repo, testBlockedUsers{})
+			service.SetMusicValidator(validator)
+			controller := NewPostController(service)
+			router := gin.New()
+			router.POST("/v1/posts", func(c *gin.Context) { c.Set("userID", "author-1"); controller.CreatePost(c) })
+			body := `{"content":"hello","music_id":"track-1","music_references":[{"provider":"spotify","reference_type":"track","reference_id":"track-2"}]}`
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/posts", strings.NewReader(body)))
+			assert.Equal(t, tc.wantStatus, response.Code, response.Body.String())
+			wantIDs := []string{"track-1", "track-2"}
+			if tc.validationErr != nil {
+				wantIDs = []string{"track-1"}
+			}
+			assert.Equal(t, wantIDs, validator.ids)
+			assert.Equal(t, tc.wantCreates, repo.createArgs != nil, "post should only be persisted after all music validates")
+			if tc.validationErr == services.ErrMusicNotFound {
+				assert.Contains(t, response.Body.String(), "MUSIC_NOT_FOUND")
+			}
+			if tc.validationErr == services.ErrMusicUnavailable {
+				assert.Contains(t, response.Body.String(), "MUSIC_UNAVAILABLE")
+			}
+		})
+	}
+}
+
+func TestMultipartCreateValidatesMusicBeforeAttemptingMinIOUpload(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		validationErr error
+		wantStatus    int
+		wantIDs       []string
+	}{
+		{name: "missing track", validationErr: services.ErrMusicNotFound, wantStatus: http.StatusUnprocessableEntity, wantIDs: []string{"track-1"}},
+		{name: "Spotify unavailable", validationErr: services.ErrMusicUnavailable, wantStatus: http.StatusServiceUnavailable, wantIDs: []string{"track-1"}},
+		{name: "both tracks validated before storage", wantStatus: http.StatusBadGateway, wantIDs: []string{"track-1", "track-2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			validator := &musicValidatorFake{err: tc.validationErr}
+			service := services.NewPostService(&controllerPostRepositoryFake{}, testBlockedUsers{})
+			service.SetMusicValidator(validator)
+			controller := NewPostController(service) // nil MinIO makes any premature upload visible as 502
+			router := gin.New()
+			router.POST("/v1/posts", func(c *gin.Context) { c.Set("userID", "author-1"); controller.CreatePost(c) })
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			_ = writer.WriteField("content", "hello")
+			_ = writer.WriteField("music_id", "track-1")
+			_ = writer.WriteField("music_ids", "track-2")
+			part, err := writer.CreateFormFile("file", "cover.png")
+			require.NoError(t, err)
+			_, _ = part.Write([]byte("image"))
+			require.NoError(t, writer.Close())
+			request := httptest.NewRequest(http.MethodPost, "/v1/posts", &body)
+			request.Header.Set("Content-Type", writer.FormDataContentType())
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			assert.Equal(t, tc.wantStatus, response.Code, response.Body.String())
+			assert.Equal(t, tc.wantIDs, validator.ids)
+		})
+	}
 }
 
 func TestCreatePostReturnsHTTPValidationAndPersistenceErrors(t *testing.T) {

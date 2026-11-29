@@ -35,12 +35,14 @@ func main() {
 	publisher := messaging.NewPublisher(cfg.RabbitMQURL)
 	service := services.NewPreferenceService(repositories.NewPreferenceRepository(pool), spotify, publisher, cfg.PreferenceLimit)
 	handler := controllers.NewPreferenceController(service)
+	validateHandler := controllers.NewMusicValidationController(spotify, repositories.NewTrackRepository(pool))
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"status": "ok", "service": "music-service"})
 	})
 	mux.Handle("/v1/users/me/music-preferences", handler)
 	mux.Handle("/v1/users/me/music-preferences/", handler)
+	mux.Handle("/internal/v1/music/validate", validateHandler)
 	address := ":" + strings.TrimPrefix(cfg.Port, ":")
 	server := &http.Server{Addr: address, Handler: identityMiddleware(mux), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
@@ -58,7 +60,7 @@ func main() {
 
 func identityMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" {
+		if r.URL.Path == "/health" || r.URL.Path == "/internal/v1/music/validate" {
 			next.ServeHTTP(w, r)
 			return
 		}

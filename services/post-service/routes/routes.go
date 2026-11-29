@@ -33,7 +33,9 @@ func SetupRoutes(
 	{
 		// 1. Creación de publicaciones
 		api.POST("", postController.CreatePost)
-		api.POST("/media", controllers.UploadFile(minioClient))
+		api.POST("/media", func(c *gin.Context) {
+			c.JSON(http.StatusGone, gin.H{"code": "ATOMIC_MEDIA_REQUIRED", "message": "Envía el archivo junto con la publicación"})
+		})
 
 		// 2. Búsquedas y filtros (deben ir antes de /:id para no confundirse)
 		api.GET("/search", postController.Search)
@@ -49,6 +51,8 @@ func SetupRoutes(
 		api.GET("/:id/comments", commentController.GetComments)
 		api.POST("/:id/comments/:commentId/replies", commentController.CreateReply)
 	}
+	// Ruta canónica requerida por los clientes internos; mantiene /api/v1/posts por compatibilidad.
+	protected.POST("/v1/posts", postController.CreatePost)
 
 	protected.GET("/v1/feed", feedController.GetMainFeed)
 	protected.POST("/v1/posts/:id/like", postController.LikePost)

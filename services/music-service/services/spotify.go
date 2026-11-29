@@ -69,6 +69,8 @@ func (s *SpotifyClient) Exists(ctx context.Context, kind, id string) (bool, erro
 		endpoint = "artists"
 	case "cancion":
 		endpoint = "tracks"
+	case "track":
+		endpoint = "tracks"
 	default:
 		return false, fmt.Errorf("unsupported Spotify item type %q", kind)
 	}

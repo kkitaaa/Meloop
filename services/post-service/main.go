@@ -114,9 +114,16 @@ func main() {
 	socialClient := services.NewSocialFeedClient(socialServiceURL, socialTimeout)
 	blockedUsers := services.NewRedisBlockedUsers(redisClient, postRepo, socialClient)
 	postService := services.NewPostService(postRepo, blockedUsers)
+	musicServiceURL := os.Getenv("MUSIC_SERVICE_URL")
+	if musicServiceURL == "" {
+		musicServiceURL = "http://localhost:8090"
+	}
+	musicValidator := services.NewHTTPMusicValidator(musicServiceURL)
+	postService.SetMusicValidator(musicValidator)
 	likeController := controllers.NewLikeController(likeService, postService)
 	commentController := controllers.NewCommentController(commentService, postService, blockedUsers)
 	postController := controllers.NewPostController(postService)
+	postController.SetMinIOClient(minioClient)
 	moderationContentController := controllers.NewModerationContentController(
 		services.NewModerationContentService(
 			repositories.NewPostgresModerationContentRepository(sqlDB),

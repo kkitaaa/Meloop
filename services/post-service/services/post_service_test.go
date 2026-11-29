@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,6 +36,10 @@ type postRepositoryFake struct {
 	savedArgs    []any
 	deletedArgs  []any
 }
+
+type allowMusicValidator struct{}
+
+func (allowMusicValidator) ValidateTrack(context.Context, string) error { return nil }
 
 func (repo *postRepositoryFake) CreatePost(_ context.Context, authorID, content string, musicID, mediaURL *string) (*repositories.Post, error) {
 	repo.createArgs = []any{authorID, content, musicID, mediaURL}
@@ -135,6 +138,7 @@ func TestCreatePostPersistsContentAndMediaURL(t *testing.T) {
 	wantPost := &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", MusicID: &musicID, UrlMultimedia: &mediaURL}
 	repo := &postRepositoryFake{post: wantPost}
 	service := NewPostService(repo)
+	service.SetMusicValidator(allowMusicValidator{})
 
 	post, err := service.CreatePost(context.Background(), "author-1", "hello", musicID, []string{mediaURL})
 
@@ -273,21 +277,4 @@ func TestDeleteUnsaveAndRemoveLikeDelegateToRepository(t *testing.T) {
 
 	repo.deleteErr = errors.New("delete failed")
 	assert.EqualError(t, service.DeletePost(ctx, "post-1", "author-1"), "delete failed")
-}
-
-func TestValidateMusicReferences(t *testing.T) {
-	valid := []models.MusicReference{
-		{Provider: "spotify", ReferenceID: "1234567890123456789012", ReferenceType: models.TrackReference},
-		{Provider: "youtube", ReferenceID: "video-id", ReferenceType: models.AlbumReference},
-	}
-	require.NoError(t, ValidateMusicReferences(valid))
-
-	for _, ref := range []models.MusicReference{
-		{Provider: "spotify", ReferenceID: "123", ReferenceType: models.TrackReference},
-		{Provider: "unknown", ReferenceID: "id", ReferenceType: models.TrackReference},
-		{Provider: "youtube", ReferenceType: models.TrackReference},
-		{Provider: "youtube", ReferenceID: "id", ReferenceType: "playlist"},
-	} {
-		assert.Error(t, ValidateMusicReferences([]models.MusicReference{ref}), "reference %+v should be rejected", ref)
-	}
 }
