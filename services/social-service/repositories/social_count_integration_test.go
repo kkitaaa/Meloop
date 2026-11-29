@@ -239,8 +239,19 @@ func TestSocialCountCacheAsideInvalidationFallbackAndConcurrency(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, blockedCount)
 
+	for _, id := range []string{user1, user2} {
+		_, err = repo.GetAcceptedFriendsCount(context.Background(), id)
+		require.NoError(t, err)
+		_, err = repo.GetBlockedUsersCount(context.Background(), id)
+		require.NoError(t, err)
+		require.True(t, socialCacheHasKey(t, cache, socialFriendsCountKey(id)))
+		require.True(t, socialCacheHasKey(t, cache, socialBlockedCountKey(id)))
+	}
 	require.NoError(t, repo.UnblockUser(context.Background(), user1, user2))
-	require.False(t, socialCacheHasKey(t, cache, socialBlockedCountKey(user1)))
+	for _, id := range []string{user1, user2} {
+		require.False(t, socialCacheHasKey(t, cache, socialFriendsCountKey(id)))
+		require.False(t, socialCacheHasKey(t, cache, socialBlockedCountKey(id)))
+	}
 	blockedCount, err = repo.GetBlockedUsersCount(context.Background(), user1)
 	require.NoError(t, err)
 	require.Zero(t, blockedCount)
