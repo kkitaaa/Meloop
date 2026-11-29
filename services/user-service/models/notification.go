@@ -7,26 +7,24 @@ const (
 	TipoNotifLike                     = "LIKE"
 	TipoNotifComentario               = "COMENTARIO"
 	TipoNotifRespuesta                = "RESPUESTA"
-	TipoNotifMensaje                  = "MENSAJE"
 	TipoNotifSubidaNivel              = "SUBIDA_NIVEL"
 	TipoNotifRecompensaDesbloqueada   = "RECOMPENSA_DESBLOQUEADA"
 	TipoNotifAccionModeracion         = "ACCION_MODERACION"
 )
 
-// AllNotificationTypes contiene el conjunto ordenado de los 9 tipos de notificación soportados
+// AllNotificationTypes contiene el conjunto ordenado de los 8 tipos de notificación soportados
 var AllNotificationTypes = []string{
 	TipoNotifSolicitudAmistad,
 	TipoNotifSolicitudAmistadAceptada,
 	TipoNotifLike,
 	TipoNotifComentario,
 	TipoNotifRespuesta,
-	TipoNotifMensaje,
 	TipoNotifSubidaNivel,
 	TipoNotifRecompensaDesbloqueada,
 	TipoNotifAccionModeracion,
 }
 
-// IsValidNotificationType comprueba si un tipo de notificación pertenece al enum de 9 tipos válidos
+// IsValidNotificationType comprueba si un tipo de notificación pertenece al enum de 8 tipos válidos
 func IsValidNotificationType(tipo string) bool {
 	for _, t := range AllNotificationTypes {
 		if t == tipo {

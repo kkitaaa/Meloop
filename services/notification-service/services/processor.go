@@ -29,7 +29,6 @@ const (
 	eventCommentReplied   = "comment.replied"
 	eventFriendRequested  = "friend.requested"
 	eventFriendAccepted   = "friend.accepted"
-	eventMessageSent      = "message.sent"
 	eventReportCreated    = "report.created"
 	eventModerationAction = "moderation.action"
 	eventUserLevelUp      = "user.level_up"
@@ -115,8 +114,6 @@ func preferenceType(eventType string) string {
 		return "SOLICITUD_AMISTAD"
 	case eventFriendAccepted:
 		return "SOLICITUD_AMISTAD_ACEPTADA"
-	case eventMessageSent:
-		return "MENSAJE"
 	case eventReportCreated, eventModerationAction:
 		return "ACCION_MODERACION"
 	case eventUserLevelUp:
@@ -150,10 +147,6 @@ func (p *Processor) resolveFields(ctx context.Context, typeName string, event mo
 		fields.actor = firstNonEmpty(event.ReceiverID, fields.actor)
 		fields.recipient = firstNonEmpty(fields.recipient, event.SenderID)
 		fields.targetID = event.SenderID
-	case eventMessageSent:
-		fields.actor = firstNonEmpty(event.SenderID, fields.actor)
-		fields.recipient = firstNonEmpty(fields.recipient, event.ReceiverID)
-		fields.targetID = event.MessageID
 	case eventUserLevelUp, eventRewardUnlocked:
 		fields.recipient = firstNonEmpty(fields.recipient, event.UserID)
 	case eventReportCreated, eventModerationAction:
@@ -198,7 +191,6 @@ var supportedEvents = map[string]bool{
 	eventCommentReplied:   true,
 	eventFriendRequested:  true,
 	eventFriendAccepted:   true,
-	eventMessageSent:      true,
 	eventReportCreated:    true,
 	eventModerationAction: true,
 	eventUserLevelUp:      true,

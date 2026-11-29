@@ -545,22 +545,22 @@ válido (por ejemplo `user.level_up`) y confirma la fila resultante en Supabase
 Studio. El README del servicio describe el payload y los criterios de
 idempotencia.
 
-### Chat, Moderation y Music
+### Moderation y Music
 
-Los directorios `services/chat-service`, `services/moderation-service` y
-`services/music-service` contienen actualmente un `main.go` mínimo que registra
-que el proceso inició y termina. No levantan servidor HTTP ni tienen pruebas de
-servicio configuradas; por tanto, no hay puerto ni endpoint que probar todavía.
-Puedes comprobar que cada módulo compila con:
+Los directorios `services/moderation-service` y `services/music-service`
+contienen actualmente un `main.go` mínimo que registra que el proceso inició y
+termina. No levantan servidor HTTP ni tienen pruebas de servicio configuradas;
+por tanto, no hay puerto ni endpoint que probar todavía. Puedes comprobar que
+ambos módulos compilan con:
 
 ```powershell
-Set-Location services\chat-service
+Set-Location services\moderation-service
 go mod download
 go test ./...
 go run .
 ```
 
-Repite cambiando `chat-service` por `moderation-service` y `music-service`.
+Repite cambiando `moderation-service` por `music-service`.
 `go run .` finalizará enseguida; esto es el comportamiento actual del código,
 no un servicio que quede escuchando.
 
@@ -807,7 +807,7 @@ infraestructura, también detiene Redis, RabbitMQ y MinIO.
 | Social | `8086` | No | API Go; DB y RabbitMQ |
 | Recommendation | `8087` | No | API Go; Redis y ML |
 | Gamification | No verificado | No | Actualmente no compila; ver el bloqueo en su sección |
-| Chat, Moderation, Music | — | No | Esqueletos; no escuchan HTTP |
+| Moderation, Music | — | No | Esqueletos; no escuchan HTTP |
 | Notification | — | No | Worker; no escucha HTTP |
 | ML | `8001` | Sí | FastAPI |
 | Backend NestJS | `3000` | No | API Node.js |
