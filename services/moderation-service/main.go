@@ -59,6 +59,7 @@ func run(logger interface {
 	}()
 	reportService := services.NewReportActionService(reportRepository, reportRepository, client.NewActionEffects(cfg.PostServiceURL, cfg.UserServiceURL, cfg.InternalServiceToken))
 	controller := controllers.NewReportController(reportService)
+	reportSubmission := controllers.NewReportSubmissionController(services.NewReportCreationService(reportRepository))
 	sanctionRepository := repositories.NewSanctionRepository(db)
 	sanctionService := services.NewSanctionService(sanctionRepository, cfg.TempRestrictionDuration)
 	sanctionController := controllers.NewSanctionController(sanctionService, cfg.UserServiceURL)
@@ -81,7 +82,7 @@ func run(logger interface {
 	router := gin.New()
 	router.Use(logging.GinMiddleware(logging.New("moderation-service")))
 	router.Use(httpresponse.GinRecoveryWithLogger(logging.New("moderation-service")))
-	routes.SetupRoutes(router, controller, client.NewAuthClient(cfg.AuthServiceURL), sanctionController)
+	routes.SetupRoutes(router, controller, client.NewAuthClient(cfg.AuthServiceURL), reportSubmission, sanctionController)
 
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,

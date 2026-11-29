@@ -8,10 +8,13 @@ import (
 	"github.com/meloop/services/common/httpresponse"
 )
 
-func SetupRoutes(router *gin.Engine, controller *controllers.ReportController, validator controllers.SessionValidator, sanctions ...*controllers.SanctionController) {
+func SetupRoutes(router *gin.Engine, controller *controllers.ReportController, validator controllers.SessionValidator, submission *controllers.ReportSubmissionController, sanctions ...*controllers.SanctionController) {
 	router.GET("/health", func(c *gin.Context) {
 		httpresponse.SuccessGin(c, http.StatusOK, gin.H{"status": "ok"})
 	})
+	if submission != nil {
+		router.POST("/v1/reports", controllers.AuthenticatedRequired(validator), submission.Create)
+	}
 
 	reports := router.Group("/v1/moderation/reports")
 	reports.Use(controllers.ModerationRequired(validator))

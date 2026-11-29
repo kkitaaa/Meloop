@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -19,11 +20,23 @@ func (r *escalationRepoStub) EscalateOverdue(_ context.Context, cutoff, now time
 	return []models.EscalatedReport{{ID: "old-report"}}, nil
 }
 
+type failingEscalationRepo struct{ err error }
+
+func (r failingEscalationRepo) EscalateOverdue(context.Context, time.Time, time.Time) ([]models.EscalatedReport, error) {
+	return nil, r.err
+}
+
 type escalationPublisherStub struct{ reports []models.EscalatedReport }
 
 func (p *escalationPublisherStub) PublishReportEscalated(_ context.Context, report models.EscalatedReport) error {
 	p.reports = append(p.reports, report)
 	return nil
+}
+
+type failingPublisher struct{ err error }
+
+func (p failingPublisher) PublishReportEscalated(context.Context, models.EscalatedReport) error {
+	return p.err
 }
 
 func TestRunCycleUsesInjectedClockAnd48HourCutoff(t *testing.T) {
@@ -53,5 +66,19 @@ func TestRunCycleUsesInjectedClockAnd48HourCutoff(t *testing.T) {
 	fortyNineHoursOld := now.Add(-49 * time.Hour)
 	if !fortyNineHoursOld.Before(repository.cutoff) {
 		t.Errorf("49 h report timestamp %v should be older than cutoff %v", fortyNineHoursOld, repository.cutoff)
+	}
+}
+
+func TestRunCycleReturnsRepositoryAndPublisherErrors(t *testing.T) {
+	want := errors.New("failed")
+	service := NewReportEscalationService(failingEscalationRepo{err: want}, nil, fixedClock{now: time.Now()})
+	if err := service.RunCycle(context.Background()); !errors.Is(err, want) {
+		t.Fatalf("RunCycle repository error = %v", err)
+	}
+
+	repository := &escalationRepoStub{}
+	service = NewReportEscalationService(repository, failingPublisher{err: want}, nil)
+	if err := service.RunCycle(context.Background()); !errors.Is(err, want) {
+		t.Fatalf("RunCycle publisher error = %v", err)
 	}
 }

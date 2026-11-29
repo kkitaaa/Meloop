@@ -54,7 +54,7 @@ func testRouter(repository *testReportRepository, validator controllers.SessionV
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	service := services.NewReportService(repository)
-	routes.SetupRoutes(router, controllers.NewReportController(service), validator)
+	routes.SetupRoutes(router, controllers.NewReportController(service), validator, nil)
 	return router
 }
 

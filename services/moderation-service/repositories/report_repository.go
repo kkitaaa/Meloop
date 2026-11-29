@@ -21,6 +21,8 @@ var ErrNotAssignedModerator = errors.New("report is not assigned to moderator")
 var ErrConflictOfInterest = errors.New("moderator owns reported content")
 var ErrResolutionRequired = errors.New("resolution and note are required")
 var ErrInvalidResolution = errors.New("invalid report resolution")
+var ErrDuplicateReport = errors.New("an active report already exists for this target")
+var ErrReportTargetNotFound = errors.New("reported target not found")
 
 type ReportFilter struct {
 	Status     string
@@ -37,6 +39,49 @@ type ReportRepository struct {
 
 func NewReportRepository(pool *pgxpool.Pool) *ReportRepository {
 	return &ReportRepository{pool: pool}
+}
+
+// Create serializes report submissions for the same target so simultaneous
+// requests cannot both pass the active-report check.
+func (r *ReportRepository) Create(ctx context.Context, reporterID, targetType, targetID, reason, detail string) (models.ReportStatusResult, error) {
+	if r.pool == nil {
+		return models.ReportStatusResult{}, errors.New("database pool is not initialized")
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return models.ReportStatusResult{}, fmt.Errorf("begin report creation: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, targetType, targetID); err != nil {
+		return models.ReportStatusResult{}, fmt.Errorf("lock report target: %w", err)
+	}
+	var duplicate bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM reporte WHERE LOWER(tipo_objetivo)=LOWER($1) AND id_objetivo=$2 AND LOWER(estado) IN ('pendiente','en_revision','escalado'))`, targetType, targetID).Scan(&duplicate); err != nil {
+		return models.ReportStatusResult{}, fmt.Errorf("check duplicate report: %w", err)
+	}
+	if duplicate {
+		return models.ReportStatusResult{}, ErrDuplicateReport
+	}
+	var targetText string
+	query := `SELECT texto FROM publicacion WHERE id_publicacion::text=$1`
+	if targetType == "comment" {
+		query = `SELECT texto FROM comentario WHERE id_comentario::text=$1`
+	}
+	if err = tx.QueryRow(ctx, query, targetID).Scan(&targetText); errors.Is(err, pgx.ErrNoRows) {
+		return models.ReportStatusResult{}, ErrReportTargetNotFound
+	} else if err != nil {
+		return models.ReportStatusResult{}, fmt.Errorf("load report target: %w", err)
+	}
+	var id string
+	err = tx.QueryRow(ctx, `INSERT INTO reporte(id_reporte,id_usuario,id_objetivo,motivo,tipo_objetivo,detalle,snapshot,estado,fecha_creacion,fecha_limite)
+		VALUES(gen_random_uuid()::text,$1,$2,$3,$4,$5,jsonb_build_object('text',$6),'PENDIENTE',NOW(),NOW()+INTERVAL '24 hours') RETURNING id_reporte`, reporterID, targetID, reason, targetType, detail, targetText).Scan(&id)
+	if err != nil {
+		return models.ReportStatusResult{}, fmt.Errorf("insert report: %w", err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return models.ReportStatusResult{}, fmt.Errorf("commit report creation: %w", err)
+	}
+	return models.ReportStatusResult{ID: id, Status: "pendiente"}, nil
 }
 
 // EscalateOverdue atomically updates reports and records system history. SKIP LOCKED

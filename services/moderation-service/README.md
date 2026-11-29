@@ -5,6 +5,7 @@ Servicio HTTP y consumidor asíncrono de moderación. Requiere aplicar las migra
 Los endpoints requieren una sesión válida con rol `moderador` o `admin`, verificada contra `auth-service`.
 
 - `GET /v1/moderation/reports`: filtros `status`, `target_type` y `reason`; paginación con `limit` y `cursor`.
+- `POST /v1/reports`: recibe `target_type` (`post` o `comment`), `target_id`, `reason` y `detail`; requiere sesión y responde `409 DUPLICATE_REPORT` si ya hay un reporte abierto para el contenido.
 - `GET /v1/moderation/reports/{id}`: snapshot, datos del reportante, cantidad de reportes del mismo contenido e historiales.
 - `PATCH /v1/moderation/reports/{id}/status`: actualiza estado de acuerdo al flujo `pendiente -> en_revision -> pendiente|resuelto`; `pendiente|en_revision -> escalado`.
 

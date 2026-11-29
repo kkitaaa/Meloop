@@ -22,6 +22,16 @@ type SessionValidator interface {
 }
 
 func ModerationRequired(validator SessionValidator) gin.HandlerFunc {
+	return sessionRequired(validator, true)
+}
+
+// AuthenticatedRequired validates the session without requiring a moderator
+// role; users need this middleware to submit content reports.
+func AuthenticatedRequired(validator SessionValidator) gin.HandlerFunc {
+	return sessionRequired(validator, false)
+}
+
+func sessionRequired(validator SessionValidator, moderatorOnly bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		header := strings.TrimSpace(c.GetHeader("Authorization"))
 		if !strings.HasPrefix(strings.ToLower(header), "bearer ") {
@@ -57,7 +67,7 @@ func ModerationRequired(validator SessionValidator) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		if role != authz.RoleModerador && role != authz.RoleAdmin {
+		if moderatorOnly && role != authz.RoleModerador && role != authz.RoleAdmin {
 			httpresponse.ForbiddenGin(c, "Se requiere rol de moderador o administrador")
 			c.Abort()
 			return
