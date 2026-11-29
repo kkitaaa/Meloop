@@ -16,10 +16,33 @@ from data_processing import UserPreferencesPipeline
 class CompatibilityReason:
     @staticmethod
     def from_features(features: tuple[str, ...]) -> str:
-        if not features:
-            return "No se encontraron preferencias musicales en común"
-        labels = ", ".join(feature.partition(":")[2].title() for feature in features)
-        return f"Coincide con tus preferencias: {labels}"
+        music_features = [
+            feature.partition(":")[2].title()
+            for feature in features
+            if not feature.startswith("interaction:")
+        ]
+        interaction_types = sorted(
+            {
+                feature.split(":", 2)[1]
+                for feature in features
+                if feature.startswith("interaction:") and len(feature.split(":", 2)) == 3
+            }
+        )
+
+        explanations = []
+        if music_features:
+            labels = ", ".join(music_features)
+            explanations.append(f"Coincide con tus preferencias: {labels}")
+        if interaction_types:
+            labels = ", ".join(interaction_types)
+            if music_features:
+                explanations.append(f"También comparten interacciones: {labels}")
+            else:
+                explanations.append(f"Coincide con tus interacciones: {labels}")
+
+        return ". ".join(explanations) or (
+            "No se encontraron preferencias musicales o interacciones en común"
+        )
 
 
 class RecommendationService:
