@@ -401,10 +401,10 @@ func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID, content st
 
 	query := `
 		INSERT INTO publicacion (id_publicacion, id_usuario, texto, id_cancion, url_multimedia, fecha_creacion)
-		SELECT $1, $2, $3, $4, $5, NOW()
+		SELECT $1, $2::VARCHAR(64), $3, $4, $5, NOW()
 	WHERE NOT EXISTS (
 		SELECT 1 FROM usuario
-		WHERE id_usuario = $2 AND posting_restricted_until > NOW()
+		WHERE id_usuario = $2::VARCHAR(64) AND posting_restricted_until > NOW()
 	)
 		RETURNING id_publicacion, id_usuario, texto, id_cancion, url_multimedia, fecha_creacion
 	`
