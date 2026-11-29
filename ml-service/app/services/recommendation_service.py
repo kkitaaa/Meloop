@@ -67,7 +67,10 @@ class RecommendationService:
             for processed, item in zip(processed_catalog, request.catalog, strict=True)
         ]
         feature_names = tuple(
-            sorted(user_features | {feature for features in catalog_features for feature in features})
+            sorted(
+                user_features
+                | {feature for features in catalog_features for feature in features}
+            )
         )
         user_vector = self._build_vector(user_features, feature_names)
         catalog_vectors = vstack(
@@ -203,7 +206,9 @@ class RecommendationService:
         return {"genres": genres, "artists": artists, "songs": songs}
 
     @staticmethod
-    def _build_vector(features: set[str], feature_names: list[str] | tuple[str, ...]) -> csr_matrix:
+    def _build_vector(
+        features: set[str], feature_names: list[str] | tuple[str, ...]
+    ) -> csr_matrix:
         positions = {name: index for index, name in enumerate(feature_names)}
         indices = [positions[name] for name in features]
         return csr_matrix(
