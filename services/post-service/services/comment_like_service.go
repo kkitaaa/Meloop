@@ -32,14 +32,8 @@ func (s *CommentLikeService) AddLike(commentID, userID string) (*models.CommentL
 }
 
 func (s *CommentLikeService) RemoveLike(commentID, userID string) (int, error) {
-	if !s.repository.HasLiked(commentID, userID) {
-		return 0, repositories.ErrLikeNotFound
-	}
-
 	if err := s.repository.RemoveLike(commentID, userID); err != nil {
 		return 0, err
 	}
-
-	count := s.repository.CountLikes(commentID)
-	return count, nil
+	return s.repository.CountLikes(commentID), nil
 }

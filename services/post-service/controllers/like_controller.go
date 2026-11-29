@@ -15,71 +15,73 @@ type LikeController struct {
 }
 
 func NewLikeController(service *services.LikeService) *LikeController {
-	return &LikeController{
-		service: service,
-	}
-}
-
-type likeRequest struct {
-	UserID string `json:"user_id" binding:"required"`
+	return &LikeController{service: service}
 }
 
 func (c *LikeController) AddLike(ctx *gin.Context) {
 	postID := ctx.Param("postId")
-
-	var request likeRequest
-	if err := ctx.ShouldBindJSON(&request); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{
-			"error": "user_id es obligatorio",
-		})
+	if postID == "" {
+		postID = ctx.Param("id")
+	}
+	userID := ctx.GetString("userID")
+	if userID == "" {
+		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
+		return
+	}
+	if postID == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "publicación requerida"})
 		return
 	}
 
-	like, count, err := c.service.AddLike(postID, request.UserID)
+	like, count, err := c.service.AddLike(postID, userID)
 	if err != nil {
 		if errors.Is(err, repositories.ErrLikeAlreadyExists) {
-			ctx.JSON(http.StatusConflict, gin.H{
-				"error": "el usuario ya dio like a esta publicación",
+			ctx.JSON(http.StatusOK, gin.H{
+				"already_liked": true,
+				"like_count":    c.service.CountLikes(postID),
 			})
 			return
 		}
 
-		logger := logging.New("post-service")
-		logger.Error(
+		logging.New("post-service").Error(
 			"like_creation_failed",
 			"post_id", postID,
-			"user_id", request.UserID,
+			"user_id", userID,
 			"error", err,
 		)
-
-		ctx.JSON(http.StatusInternalServerError, gin.H{
-			"error": "no se pudo registrar el like",
-		})
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo registrar el like"})
 		return
 	}
 
 	ctx.JSON(http.StatusCreated, gin.H{
-		"like":       like,
-		"like_count": count,
+		"like":          like,
+		"like_count":    count,
+		"already_liked": false,
 	})
 }
 
 func (c *LikeController) RemoveLike(ctx *gin.Context) {
 	postID := ctx.Param("postId")
-	userID := ctx.Param("userId")
+	if postID == "" {
+		postID = ctx.Param("id")
+	}
+	userID := ctx.GetString("userID")
+	if userID == "" {
+		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
+		return
+	}
+	if postID == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "publicación requerida"})
+		return
+	}
 
 	count, err := c.service.RemoveLike(postID, userID)
 	if err != nil {
 		if errors.Is(err, repositories.ErrLikeNotFound) {
-			ctx.JSON(http.StatusNotFound, gin.H{
-				"error": "like no encontrado",
-			})
+			ctx.JSON(http.StatusNotFound, gin.H{"error": "like no encontrado"})
 			return
 		}
-
-		ctx.JSON(http.StatusInternalServerError, gin.H{
-			"error": "no se pudo eliminar el like",
-		})
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo eliminar el like"})
 		return
 	}
 

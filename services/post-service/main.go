@@ -105,8 +105,8 @@ func main() {
 	router.GET("/v1/feed", feedController.GetMainFeed)
 
 	// Nuevas rutas para el sistema de Likes (RF-20)
-	router.POST("/v1/posts/:id/like", postController.LikePost)
-	router.DELETE("/v1/posts/:id/like", postController.UnlikePost)
+	router.POST("/v1/posts/:id/like", likeController.AddLike)
+	router.DELETE("/v1/posts/:id/like", likeController.RemoveLike)
 
 	// Nota: Tu puerto actual en este archivo es 8084
 	logger.Info("http_server_started", "port", "8084")

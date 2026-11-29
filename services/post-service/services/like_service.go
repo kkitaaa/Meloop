@@ -35,20 +35,10 @@ func (s *LikeService) AddLike(postID, userID string) (*models.Like, int, error) 
 }
 
 func (s *LikeService) RemoveLike(postID, userID string) (int, error) {
-	// Guardamos la información necesaria para poder restaurar
-	// el like si RabbitMQ falla.
-	if !s.repository.HasLiked(postID, userID) {
-		return 0, repositories.ErrLikeNotFound
-	}
-
-	err := s.repository.RemoveLike(postID, userID)
-	if err != nil {
+	if err := s.repository.RemoveLike(postID, userID); err != nil {
 		return 0, err
 	}
-
-	count := s.repository.CountLikes(postID)
-
-	return count, nil
+	return s.repository.CountLikes(postID), nil
 }
 
 func (s *LikeService) HasLiked(postID, userID string) bool {
