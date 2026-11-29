@@ -32,7 +32,8 @@ class CompatibilityResult:
             {
                 feature.split(":", 2)[1]
                 for feature in self.matching_features
-                if feature.startswith("interaction:") and len(feature.split(":", 2)) == 3
+                if feature.startswith("interaction:")
+                and len(feature.split(":", 2)) == 3
             }
         )
 
@@ -91,7 +92,9 @@ class RecommendationModel:
         percentage = round(float(np.clip(similarity, 0.0, 1.0)) * 100, 2)
         first_values = first.toarray().ravel() if issparse(first) else first[0]
         second_values = second.toarray().ravel() if issparse(second) else second[0]
-        matching_features = self._matching_features(first_values, second_values, feature_names)
+        matching_features = self._matching_features(
+            first_values, second_values, feature_names
+        )
 
         return CompatibilityResult(
             percentage=percentage,
@@ -132,7 +135,9 @@ class RecommendationModel:
                 self.collaborative_scorer(user_vector, item_ids), dtype=float
             )
             if collaborative_scores.shape != (len(item_ids),):
-                raise ValueError("El filtro colaborativo debe devolver un puntaje por elemento")
+                raise ValueError(
+                    "El filtro colaborativo debe devolver un puntaje por elemento"
+                )
             collaborative_scores = np.clip(collaborative_scores, 0.0, 1.0)
 
         scores = []
@@ -142,7 +147,9 @@ class RecommendationModel:
 
             if feature_names:
                 interaction_score = (
-                    None if collaborative_scores is None else collaborative_scores[index]
+                    None
+                    if collaborative_scores is None
+                    else collaborative_scores[index]
                 )
                 score = self._weighted_similarity(
                     user,
@@ -159,7 +166,9 @@ class RecommendationModel:
             scores.append(float(np.clip(score, 0.0, 1.0)))
 
         user_values = user.toarray().ravel() if issparse(user) else user[0]
-        ranked_indices = sorted(range(len(item_ids)), key=lambda index: (-scores[index], index))
+        ranked_indices = sorted(
+            range(len(item_ids)), key=lambda index: (-scores[index], index)
+        )
         return tuple(
             CatalogRecommendation(
                 item_id=item_ids[index],
@@ -200,7 +209,9 @@ class RecommendationModel:
             indices = [
                 index
                 for index, name in enumerate(feature_names)
-                if name.startswith(f"{category[:-1] if category.endswith('s') else category}:")
+                if name.startswith(
+                    f"{category[:-1] if category.endswith('s') else category}:"
+                )
             ]
             if not indices:
                 continue
@@ -234,7 +245,11 @@ class RecommendationModel:
     def _as_row_vector(
         vector: Sequence[float] | np.ndarray | spmatrix,
     ) -> np.ndarray | spmatrix:
-        values = vector.astype(float) if issparse(vector) else np.asarray(vector, dtype=float)
+        values = (
+            vector.astype(float)
+            if issparse(vector)
+            else np.asarray(vector, dtype=float)
+        )
         if values.ndim == 1:
             values = values.reshape(1, -1)
         if values.ndim != 2 or values.shape[0] != 1:
@@ -245,7 +260,11 @@ class RecommendationModel:
     def _as_catalog_matrix(
         vectors: Sequence[Sequence[float]] | np.ndarray | spmatrix,
     ) -> np.ndarray | spmatrix:
-        values = vectors.astype(float) if issparse(vectors) else np.asarray(vectors, dtype=float)
+        values = (
+            vectors.astype(float)
+            if issparse(vectors)
+            else np.asarray(vectors, dtype=float)
+        )
         if values.ndim != 2:
             raise ValueError("El catálogo debe ser una matriz bidimensional")
         return values
@@ -264,7 +283,9 @@ class RecommendationModel:
     ) -> tuple[str, ...]:
         if len(feature_names) != len(first):
             if feature_names:
-                raise ValueError("Debe existir un nombre por cada componente del vector")
+                raise ValueError(
+                    "Debe existir un nombre por cada componente del vector"
+                )
             return ()
 
         category_weights = {
@@ -281,6 +302,9 @@ class RecommendationModel:
             if (
                 first_value > 0
                 and second_value > 0
-                and self.weights.get(category_weights.get(name.partition(":")[0], ""), 0) > 0
+                and self.weights.get(
+                    category_weights.get(name.partition(":")[0], ""), 0
+                )
+                > 0
             )
         )
