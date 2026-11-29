@@ -82,7 +82,7 @@ jobs:
             **/go.mod
             **/go.sum
       - name: Enforce post-service coverage threshold (60%)
-        run: make test-post
+        run: COVERAGE_THRESHOLD=60 make test-post
       - name: Check formatting and run tests for every module
         shell: bash
         run: |

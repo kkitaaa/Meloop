@@ -400,6 +400,7 @@ conexión y credenciales válidas.
   del feed. `recommendation-service` es opcional. Configura `DATABASE_URL`
   (acepta `DB_URL` como alternativa), `REDIS_URL` (o `REDIS_PASSWORD`),
   `AUTH_SERVICE_URL`, `SOCIAL_SERVICE_URL`, `RECOMMENDATION_SERVICE_URL`,
+  `CHAT_SERVICE_URL`, `CHAT_SERVICE_INTERNAL_TOKEN`, `POST_SHARING_TIMEOUT`,
   `FEED_REQUEST_TIMEOUT`, `AUTH_SERVICE_TIMEOUT`, `FEED_RECOMMENDATION_TIMEOUT`,
   `FEED_POSTGRES_TIMEOUT`, `SOCIAL_BLOCKS_TIMEOUT`, `FEED_REDIS_TIMEOUT`,
   `MINIO_*` y `RABBITMQ_URL`. Los timeout del feed aceptan duraciones Go como
@@ -407,7 +408,8 @@ conexión y credenciales válidas.
   respectivamente. El servicio puede continuar aunque falle la publicación de
   un evento a RabbitMQ; registra una advertencia.
 - **Rutas:** `GET /health`, operaciones de publicaciones, likes, comentarios y
-  guardados/compartidos bajo `/api/v1/posts`, `GET /api/v1/users/me/saved` y
+  guardados/compartidos bajo `/api/v1/posts`, `GET /api/v1/users/me/saved`, además
+  de los alias compatibles `POST|DELETE /v1/posts/:id/save` y `GET /v1/me/saved`, y
   `GET /v1/feed?limit=20&cursor=`. El feed mezcla
   publicaciones propias, públicas y de amigos aceptados de los últimos siete
   días; aplica privacidad y moderación, limita la consulta PostgreSQL a 200
@@ -416,6 +418,14 @@ conexión y credenciales válidas.
   valida el token Bearer con `auth-service` y establece la identidad autenticada
   en el contexto; las rutas de producto consumen esa identidad y no confían en
   IDs de usuario enviados por el cliente.
+
+  En Kubernetes, `CHAT_SERVICE_URL` debe apuntar al Service interno de Chat y
+  `CHAT_SERVICE_INTERNAL_TOKEN` debe existir como clave del Secret
+  `post-service-secrets`; sin ese token, compartir devuelve
+  `SHARING_UNAVAILABLE`. El manifiesto de `k8s/universidad/post-service.yaml`
+  define estos valores y referencia `meloop-social` en `student-acofre`, pero el
+  clúster también debe tener desplegado el Service `chat-service` en el namespace
+  `student-mcrisosto` y crear la clave secreta antes de aplicar el Deployment.
 
   Los bloqueos se consultan primero en `social-service` por
   `/internal/blocks/exclude`; si falla, el servicio consulta PostgreSQL con la

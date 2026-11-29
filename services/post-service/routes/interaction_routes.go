@@ -29,5 +29,7 @@ func SetupInteractionRoutes(router *gin.Engine, ctrl *controllers.InteractionCon
 	}
 
 	versionedPosts := protected.Group("/v1/posts")
+	versionedPosts.POST("/:id/save", ctrl.SavePost)
+	versionedPosts.DELETE("/:id/save", ctrl.UnsavePost)
 	versionedPosts.POST("/:id/share", ctrl.SharePost)
 }
