@@ -44,6 +44,15 @@ void main() {
           'name': 'Artista guardado',
           'genres': ['Rock'],
         },
+        '/v1/users/me/profile' => {
+          'id_usuario': 'me-1',
+          'username': 'MiUsuario',
+          'biografia': 'Mi bio',
+          'nivel': 3,
+          'experiencia': 70,
+          'estadisticas': {'amigos': 0, 'publicaciones': 0},
+        },
+        '/v1/social/friends' => <Object>[],
         _ => throw StateError('Unexpected request: ${options.path}'),
       };
       return ResponseBody.fromString(
@@ -79,6 +88,33 @@ void main() {
     var fail = true;
     final dio = Dio();
     dio.httpClientAdapter = _ProfilePostsAdapter((options) {
+      if (options.path == '/v1/users/me/profile') {
+        return ResponseBody.fromString(
+          jsonEncode({
+            'success': true,
+            'data': {
+              'id_usuario': 'me-1',
+              'username': 'MiUsuario',
+              'biografia': '',
+              'nivel': 3,
+              'experiencia': 70,
+            },
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      }
+      if (options.path == '/v1/social/friends') {
+        return ResponseBody.fromString(
+          jsonEncode({'success': true, 'data': <Object>[]}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      }
       expect(options.path, '/v1/music/preferences');
       return ResponseBody.fromString(
         jsonEncode(
@@ -121,6 +157,29 @@ void main() {
   ) async {
     final dio = Dio();
     dio.httpClientAdapter = _ProfilePostsAdapter((options) {
+      if (options.uri.path == '/v1/users/author-1/profile') {
+        return ResponseBody.fromString(
+          jsonEncode({
+            'success': true,
+            'data': {
+              'id_usuario': 'author-1',
+              'username': 'AutorReal',
+              'biografia': 'Bio real',
+              'nivel': 2,
+              'experiencia': 40,
+              'es_amigo': false,
+              'perfil_privado': false,
+              'estado_amistad': 'none',
+              'puede_enviar_solicitud': true,
+              'estadisticas': {'amigos': 1, 'publicaciones': 1},
+            },
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+      }
       expect(options.method, 'GET');
       expect(options.uri.path, '/api/v1/posts/author/author-1');
       return ResponseBody.fromString(

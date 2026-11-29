@@ -23,6 +23,7 @@ var (
 type ProfileService interface {
 	GetOwnProfile(ctx context.Context, userID string) (*models.UserProfileResponse, error)
 	GetThirdPartyProfile(ctx context.Context, requestingUserID, targetUserID string) (*models.ThirdPartyProfileResponse, error)
+	SearchUsers(ctx context.Context, viewerID, query string, limit int) (*models.UserSearchResponse, error)
 	GetProfile(ctx context.Context, userID string) (*models.ProfileResponse, error)
 	UpdateProfile(ctx context.Context, userID string, req *models.UpdateProfileRequest) (*models.ProfileResponse, error)
 }
@@ -173,11 +174,32 @@ func (s *profileService) GetThirdPartyProfile(ctx context.Context, requestingUse
 		}
 	}
 
-	// 4. Comprobar relación de amistad aceptada
+	// 4. Comprobar relación de amistad aceptada y estado de solicitud
 	isFriend, err := s.profileRepo.IsFriend(ctx, requestingUserID, targetUserID)
 	if err != nil {
 		return nil, err
 	}
+
+	relation, err := s.profileRepo.GetFriendshipRelation(ctx, requestingUserID, targetUserID)
+	if err != nil {
+		return nil, err
+	}
+	estadoAmistad := "none"
+	idAmistad := ""
+	if relation != nil && strings.TrimSpace(relation.Status) != "" {
+		estadoAmistad = strings.TrimSpace(relation.Status)
+		idAmistad = strings.TrimSpace(relation.IDAmistad)
+	}
+	if isFriend && estadoAmistad != "friends" {
+		estadoAmistad = "friends"
+	} else if estadoAmistad == "friends" {
+		isFriend = true
+	}
+
+	reception := strings.ToUpper(strings.TrimSpace(privacy.RecepcionSolicitudesAmistad))
+	canSendRequest := estadoAmistad == "none" &&
+		reception != models.RecepcionNadie &&
+		reception != models.RecepcionAmigos
 
 	// 5. Aplicar reglas de privacidad del perfil (RF-55)
 	visPerfil := strings.ToUpper(strings.TrimSpace(privacy.VisibilidadPerfil))
@@ -189,13 +211,16 @@ func (s *profileService) GetThirdPartyProfile(ctx context.Context, requestingUse
 	if visPerfil == models.VisibilidadPrivado || (visPerfil == models.VisibilidadAmigos && !isFriend) {
 		// Retornar exclusivamente la información básica de identificación permitida
 		return &models.ThirdPartyProfileResponse{
-			IDUsuario:     data.IDUsuario,
-			Username:      data.Username,
-			FotoPerfil:    data.FotoPerfil,
-			Nivel:         &data.NivelNumero,
-			Experiencia:   data.Experiencia,
-			EsAmigo:       isFriend,
-			PerfilPrivado: true,
+			IDUsuario:            data.IDUsuario,
+			Username:             data.Username,
+			FotoPerfil:           data.FotoPerfil,
+			Nivel:                &data.NivelNumero,
+			Experiencia:          data.Experiencia,
+			EsAmigo:              isFriend,
+			PerfilPrivado:        true,
+			EstadoAmistad:        estadoAmistad,
+			IDAmistad:            idAmistad,
+			PuedeEnviarSolicitud: &canSendRequest,
 		}, nil
 	}
 
@@ -232,22 +257,49 @@ func (s *profileService) GetThirdPartyProfile(ctx context.Context, requestingUse
 	}
 
 	return &models.ThirdPartyProfileResponse{
-		IDUsuario:          data.IDUsuario,
-		Username:           data.Username,
-		FotoPerfil:         data.FotoPerfil,
-		Banner:             data.Banner,
-		Biografia:          data.Biografia,
-		Nivel:              &data.NivelNumero,
-		Experiencia:        data.Experiencia,
-		Tema:               data.Tema,
-		Colores:            data.Colores,
-		Insignias:          insignias,
-		ElementosEquipados: equipados,
-		InformacionMusical: music,
-		Estadisticas:       stats,
-		EsAmigo:            isFriend,
-		PerfilPrivado:      false,
+		IDUsuario:            data.IDUsuario,
+		Username:             data.Username,
+		FotoPerfil:           data.FotoPerfil,
+		Banner:               data.Banner,
+		Biografia:            data.Biografia,
+		Nivel:                &data.NivelNumero,
+		Experiencia:          data.Experiencia,
+		Tema:                 data.Tema,
+		Colores:              data.Colores,
+		Insignias:            insignias,
+		ElementosEquipados:   equipados,
+		InformacionMusical:   music,
+		Estadisticas:         stats,
+		EsAmigo:              isFriend,
+		PerfilPrivado:        false,
+		EstadoAmistad:        estadoAmistad,
+		IDAmistad:            idAmistad,
+		PuedeEnviarSolicitud: &canSendRequest,
 	}, nil
+}
+
+// SearchUsers busca usuarios reales visibles para el usuario autenticado.
+func (s *profileService) SearchUsers(ctx context.Context, viewerID, query string, limit int) (*models.UserSearchResponse, error) {
+	viewerID = strings.TrimSpace(viewerID)
+	if viewerID == "" {
+		return nil, ErrUserNotFound
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+
+	items, err := s.profileRepo.SearchUsers(ctx, viewerID, strings.TrimSpace(query), limit)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = make([]models.UserSearchItem, 0)
+	}
+
+	return &models.UserSearchResponse{Items: items}, nil
 }
 
 // GetProfile recupera el perfil del usuario autenticado

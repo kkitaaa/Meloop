@@ -72,8 +72,8 @@ class _ResponsiveNavigationShellState extends State<ResponsiveNavigationShell>
 
   late final List<Widget> _screens = [
     FeedScreen(key: _feedKey, apiClient: _apiClient, userRole: widget.userRole),
-    FriendsScreen(key: _friendsKey),
-    ArtistsAndSongsScreen(key: _artistsKey),
+    FriendsScreen(key: _friendsKey, apiClient: _apiClient),
+    ArtistsAndSongsScreen(key: _artistsKey, apiClient: _apiClient),
     ProfileScreen(apiClient: _apiClient),
   ];
 

@@ -58,9 +58,34 @@ type ThirdPartyProfileResponse struct {
 	Insignias          []InsigniaDTO          `json:"insignias,omitempty"`
 	ElementosEquipados []EquippedItemDTO      `json:"elementos_equipados,omitempty"`
 	InformacionMusical *MusicalPreferences    `json:"informacion_musical,omitempty"`
-	Estadisticas       *ProfileStatsDTO       `json:"estadisticas,omitempty"`
-	EsAmigo            bool                   `json:"es_amigo,omitempty"`
-	PerfilPrivado      bool                   `json:"perfil_privado,omitempty"`
+	Estadisticas         *ProfileStatsDTO       `json:"estadisticas,omitempty"`
+	EsAmigo              bool                   `json:"es_amigo,omitempty"`
+	PerfilPrivado        bool                   `json:"perfil_privado,omitempty"`
+	EstadoAmistad        string                 `json:"estado_amistad,omitempty"`
+	IDAmistad            string                 `json:"id_amistad,omitempty"`
+	PuedeEnviarSolicitud *bool                  `json:"puede_enviar_solicitud,omitempty"`
+}
+
+// FriendshipRelation describe el estado de amistad entre dos usuarios.
+type FriendshipRelation struct {
+	Status    string
+	IDAmistad string
+}
+
+// UserSearchItem representa un usuario encontrado en la búsqueda real de personas.
+type UserSearchItem struct {
+	IDUsuario    string `json:"id_usuario"`
+	Username     string `json:"username"`
+	FotoPerfil   string `json:"foto_perfil,omitempty"`
+	AvatarURL    string `json:"avatar_url,omitempty"`
+	Nivel        *int   `json:"nivel,omitempty"`
+	FriendStatus string `json:"friend_status"`
+	IDAmistad    string `json:"id_amistad,omitempty"`
+}
+
+// UserSearchResponse agrupa los resultados de búsqueda de usuarios.
+type UserSearchResponse struct {
+	Items []UserSearchItem `json:"items"`
 }
 
 // UserProfileData es la estructura interna de persistencia para consolidar los datos de perfil antes de construir los DTOs

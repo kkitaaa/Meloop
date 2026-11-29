@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -9,6 +11,9 @@ import '../core/navigation/responsive_navigation_shell.dart';
 import '../features/gamification/presentation/gamification_demo_controller.dart';
 import '../features/profile/presentation/profile_screen.dart';
 import '../features/search/presentation/global_search_route.dart';
+import '../models/global_search.dart';
+import '../models/social_profile.dart';
+import '../services/api_client.dart';
 import '../theme/meloop_theme_controller.dart';
 import '../theme/meloop_typography.dart';
 import '../widgets/desktop_app_header.dart';
@@ -17,12 +22,13 @@ import '../widgets/meloop_toast_pill.dart';
 import '../widgets/mobile_app_header.dart';
 import '../widgets/paper/stacked_paper_card.dart';
 
-enum _FriendsTab { friends, requests, suggestions }
+enum _FriendsTab { friends, requests, discover }
 
 class FriendsScreen extends StatefulWidget {
-  const FriendsScreen({super.key, this.initialQuery});
+  const FriendsScreen({super.key, this.initialQuery, this.apiClient});
 
   final String? initialQuery;
+  final ApiClient? apiClient;
 
   @override
   State<FriendsScreen> createState() => FriendsScreenState();
@@ -32,156 +38,218 @@ class FriendsScreenState extends State<FriendsScreen> {
   Color get _tealAccent => MeloopThemeController.instance.primaryColor;
   Color get _pillTrackColor => MeloopThemeController.instance.pillTrackColor;
 
-  final TextEditingController _searchController = TextEditingController();
+  late final ApiClient _apiClient;
+  late final bool _ownsApiClient;
+
+  final TextEditingController _friendsFilterController = TextEditingController();
+  final TextEditingController _peopleSearchController = TextEditingController();
+
   _FriendsTab _activeTab = _FriendsTab.friends;
-  bool _onlyOnline = false;
-  String _searchQuery = '';
+  String _friendsFilterQuery = '';
+  String _peopleSearchQuery = '';
 
-  // TODO(backend): Reemplazar estos datos locales con las respuestas reales del
-  // social-service vía API Gateway (amigos, solicitudes entrantes y perfiles
-  // sugeridos por afinidad musical en Spotify).
-  final List<_FriendItem> _friends = [
-    const _FriendItem(
-      id: '1',
-      username: 'Vicente',
-      status: 'Escuchando a Skrillex',
-      joinedLabel: 'Se unió hace 20 minutos.',
-      friendsCount: 14,
-      blogsCount: 6,
-      isOnline: true,
-    ),
-    const _FriendItem(
-      id: '2',
-      username: 'Andrea',
-      status: 'Conectada hace 2 min',
-      joinedLabel: 'Se unió hace 3 días.',
-      friendsCount: 22,
-      blogsCount: 11,
-      isOnline: true,
-    ),
-    const _FriendItem(
-      id: '3',
-      username: 'Felipe',
-      status: 'Escuchando electrónica',
-      joinedLabel: 'Se unió hace 1 semana.',
-      friendsCount: 9,
-      blogsCount: 3,
-      isOnline: true,
-    ),
-    const _FriendItem(
-      id: '4',
-      username: 'Valentina',
-      status: 'Ausente',
-      joinedLabel: 'Se unió hace 2 semanas.',
-      friendsCount: 18,
-      blogsCount: 8,
-      isOnline: false,
-    ),
-  ];
+  List<SocialFriend> _friends = const [];
+  List<SocialFriendRequest> _receivedRequests = const [];
+  List<SocialFriendRequest> _sentRequests = const [];
+  List<SearchUser> _discoveredUsers = const [];
 
-  final List<_FriendRequestItem> _requests = [
-    const _FriendRequestItem(
-      id: '101',
-      username: 'NuevoUsuario_01',
-      description: 'Te ha enviado una solicitud de amistad',
-      mutualLabel: '3 amigos en común · Escucha Indie Pop',
-    ),
-    const _FriendRequestItem(
-      id: '102',
-      username: 'DJ_Productor',
-      description: 'Te ha enviado una solicitud de amistad',
-      mutualLabel: '5 amigos en común · Escucha Electrónica',
-    ),
-  ];
+  bool _isLoadingSocial = true;
+  String? _socialError;
 
-  final List<_SuggestedProfileItem> _suggestions = [
-    const _SuggestedProfileItem(
-      id: '201',
-      username: 'Martín',
-      description: 'Ambos escuchan a DJ Gouz y Skrillex',
-      joinedLabel: '12 amigos · 5 blogs',
-      compatibility: 95,
-    ),
-    const _SuggestedProfileItem(
-      id: '202',
-      username: 'Camila',
-      description: 'Tienen 12 artistas en común',
-      joinedLabel: '19 amigos · 8 blogs',
-      compatibility: 82,
-    ),
-    const _SuggestedProfileItem(
-      id: '203',
-      username: 'Pedro',
-      description: 'Ambos escuchan electrónica y breakbeat',
-      joinedLabel: '7 amigos · 2 blogs',
-      compatibility: 74,
-    ),
-    const _SuggestedProfileItem(
-      id: '204',
-      username: 'Sofía',
-      description: 'Le gusta Kanye West y Daft Punk',
-      joinedLabel: '15 amigos · 9 blogs',
-      compatibility: 68,
-    ),
-  ];
+  bool _isSearchingPeople = false;
+  String? _peopleError;
+  CancelToken? _peopleSearchToken;
+  Timer? _searchDebounce;
+
+  final Set<String> _busyActions = <String>{};
+
+  int get _pendingRequestsCount =>
+      _receivedRequests.length + _sentRequests.length;
 
   @override
   void initState() {
     super.initState();
+    _ownsApiClient = widget.apiClient == null;
+    _apiClient = widget.apiClient ?? ApiClient();
+
     final initial = widget.initialQuery?.trim();
     if (initial != null && initial.isNotEmpty) {
-      _searchController.text = initial;
-      _searchQuery = initial;
+      _friendsFilterController.text = initial;
+      _friendsFilterQuery = initial;
+      _peopleSearchController.text = initial;
+      _peopleSearchQuery = initial;
     }
+
+    _loadSocialData();
+    _searchPeople(_peopleSearchQuery);
   }
 
   void applySearchQuery(String query) {
     final trimmed = query.trim();
     setState(() {
-      _activeTab = _FriendsTab.friends;
-      _onlyOnline = false;
-      _searchController.text = trimmed;
-      _searchQuery = trimmed;
+      _friendsFilterController.text = trimmed;
+      _friendsFilterQuery = trimmed;
+      _peopleSearchController.text = trimmed;
+      _peopleSearchQuery = trimmed;
     });
+    _searchPeople(trimmed);
+  }
+
+  Future<void> refreshData() async {
+    await Future.wait([
+      _loadSocialData(),
+      _searchPeople(_peopleSearchQuery),
+    ]);
   }
 
   @override
   void dispose() {
-    _searchController.dispose();
+    _searchDebounce?.cancel();
+    _peopleSearchToken?.cancel('Pantalla cerrada');
+    _friendsFilterController.dispose();
+    _peopleSearchController.dispose();
+    if (_ownsApiClient) _apiClient.close();
     super.dispose();
   }
 
-  List<_FriendItem> get _filteredFriends {
-    final query = _searchQuery.trim().toLowerCase();
-    return _friends.where((friend) {
-      if (_onlyOnline && !friend.isOnline) return false;
-      if (query.isEmpty) return true;
-      return friend.username.toLowerCase().contains(query) ||
-          friend.status.toLowerCase().contains(query);
-    }).toList();
+  Future<void> _loadSocialData() async {
+    if (!mounted) return;
+    setState(() {
+      _isLoadingSocial = true;
+      _socialError = null;
+    });
+
+    try {
+      final results = await Future.wait<Object>([
+        _apiClient.getSocialFriends(),
+        _apiClient.getReceivedFriendRequests(),
+        _apiClient.getSentFriendRequests(),
+      ]);
+      if (!mounted) return;
+
+      final friendsResp = results[0] as dynamic;
+      final receivedResp = results[1] as dynamic;
+      final sentResp = results[2] as dynamic;
+
+      setState(() {
+        _friends =
+            (friendsResp.data as List<SocialFriend>?) ?? const <SocialFriend>[];
+        _receivedRequests =
+            (receivedResp.data as List<SocialFriendRequest>?) ??
+            const <SocialFriendRequest>[];
+        _sentRequests =
+            (sentResp.data as List<SocialFriendRequest>?) ??
+            const <SocialFriendRequest>[];
+        _isLoadingSocial = false;
+        _socialError = null;
+      });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isLoadingSocial = false;
+        _socialError = error.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isLoadingSocial = false;
+        _socialError = 'No se pudo cargar tu red de amigos.';
+      });
+    }
   }
 
-  int get _onlineFriendsCount => _friends.where((f) => f.isOnline).length;
+  void _onPeopleQueryChanged(String value) {
+    setState(() => _peopleSearchQuery = value);
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 280), () {
+      if (mounted) _searchPeople(value);
+    });
+  }
 
-  void _openUserProfile(String username, String userId) {
+  Future<void> _searchPeople(String rawQuery) async {
+    _peopleSearchToken?.cancel('Nueva búsqueda');
+    final token = CancelToken();
+    _peopleSearchToken = token;
+
+    if (!mounted) return;
+    setState(() {
+      _isSearchingPeople = true;
+      _peopleError = null;
+    });
+
+    try {
+      final response = await _apiClient.searchUsers(
+        rawQuery.trim(),
+        limit: 20,
+        cancelToken: token,
+      );
+      if (!mounted || token.isCancelled) return;
+      final selfId = _apiClient.currentUserId;
+      final items = (response.data?.items ?? const <SearchUser>[])
+          .where((u) => selfId == null || u.id != selfId)
+          .toList();
+      setState(() {
+        _discoveredUsers = items;
+        _isSearchingPeople = false;
+        _peopleError = null;
+      });
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error) || !mounted) return;
+      setState(() {
+        _isSearchingPeople = false;
+        _peopleError = 'No se pudo buscar personas. Inténtalo de nuevo.';
+      });
+    } on ApiException catch (error) {
+      if (!mounted || token.isCancelled) return;
+      setState(() {
+        _isSearchingPeople = false;
+        _peopleError = error.message;
+      });
+    } catch (_) {
+      if (!mounted || token.isCancelled) return;
+      setState(() {
+        _isSearchingPeople = false;
+        _peopleError = 'No se pudo buscar personas. Inténtalo de nuevo.';
+      });
+    }
+  }
+
+  List<SocialFriend> get _filteredFriends {
+    final query = _friendsFilterQuery.trim().toLowerCase();
+    if (query.isEmpty) return _friends;
+    return _friends
+        .where((friend) => friend.username.toLowerCase().contains(query))
+        .toList();
+  }
+
+  Future<void> _openUserProfile(String username, String userId) async {
     final shell = DesktopShellScope.maybeOf(context);
     if (shell != null) {
       shell.openProfile(username: username, userId: userId);
       return;
     }
-    Navigator.push(
+    await Navigator.push<void>(
       context,
       MaterialPageRoute<void>(
-        builder: (_) => ProfileScreen(username: username, userId: userId),
+        builder: (_) => ProfileScreen(
+          username: username,
+          userId: userId,
+          apiClient: _apiClient,
+        ),
       ),
     );
+    if (mounted) {
+      await refreshData();
+    }
   }
 
-  Future<void> _confirmRemoveFriend(_FriendItem friend) async {
+  Future<void> _confirmRemoveFriend(SocialFriend friend) async {
+    final themeCtrl = MeloopThemeController.instance;
+    final isDark = themeCtrl.isDarkCardStyle;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        backgroundColor: Colors.white,
+        backgroundColor: isDark ? const Color(0xFF1A2230) : Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: Row(
           children: [
@@ -189,7 +257,9 @@ class FriendsScreenState extends State<FriendsScreen> {
               width: 38,
               height: 38,
               decoration: BoxDecoration(
-                color: const Color(0xFFFFEAEA),
+                color: isDark
+                    ? const Color(0xFFE04848).withValues(alpha: 0.22)
+                    : const Color(0xFFFFEAEA),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: const Icon(
@@ -205,7 +275,7 @@ class FriendsScreenState extends State<FriendsScreen> {
                 style: MeloopTypography.lexend(
                   fontSize: 17,
                   fontWeight: FontWeight.w700,
-                  color: const Color(0xFF182222),
+                  color: themeCtrl.cardTitleColor,
                 ),
               ),
             ),
@@ -215,7 +285,7 @@ class FriendsScreenState extends State<FriendsScreen> {
           '¿Seguro que quieres eliminar a ${friend.username} de tu red de amigos? Tendrás que enviar una nueva solicitud si quieres volver a conectarte.',
           style: MeloopTypography.lexend(
             fontSize: 13.5,
-            color: const Color(0xFF556363),
+            color: themeCtrl.cardMutedColor,
             height: 1.45,
           ),
         ),
@@ -228,7 +298,7 @@ class FriendsScreenState extends State<FriendsScreen> {
               style: MeloopTypography.lexend(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
-                color: const Color(0xFF607070),
+                color: themeCtrl.cardMutedColor,
               ),
             ),
           ),
@@ -257,52 +327,246 @@ class FriendsScreenState extends State<FriendsScreen> {
     );
 
     if (confirmed != true || !mounted) return;
-    setState(() {
-      _friends.removeWhere((item) => item.id == friend.id);
-    });
-    showMeloopToastPill(
-      context,
-      message: '${friend.username} eliminado de amigos',
-      icon: Icons.person_remove_outlined,
-    );
+    final busyKey = 'remove:${friend.friendshipId}';
+    if (_busyActions.contains(busyKey)) return;
+
+    setState(() => _busyActions.add(busyKey));
+    try {
+      await _apiClient.removeFriend(friend.friendshipId);
+      if (!mounted) return;
+      setState(() {
+        _busyActions.remove(busyKey);
+        _friends = _friends
+            .where((item) => item.friendshipId != friend.friendshipId)
+            .toList();
+        _discoveredUsers = _discoveredUsers
+            .map(
+              (u) => u.id == friend.userId
+                  ? u.copyWith(friendStatus: 'none', clearFriendshipId: true)
+                  : u,
+            )
+            .toList();
+      });
+      showMeloopToastPill(
+        context,
+        message: '${friend.username} eliminado de amigos',
+        icon: Icons.person_remove_outlined,
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _busyActions.remove(busyKey));
+      showMeloopToastPill(
+        context,
+        message: error.message,
+        icon: Icons.error_outline_rounded,
+      );
+    }
   }
 
-  void _handleRequest(_FriendRequestItem request, {required bool accepted}) {
-    setState(() {
-      _requests.removeWhere((item) => item.id == request.id);
+  Future<void> _handleReceivedRequest(
+    SocialFriendRequest request, {
+    required bool accepted,
+  }) async {
+    final busyKey = 'req:${request.id}';
+    if (_busyActions.contains(busyKey)) return;
+    setState(() => _busyActions.add(busyKey));
+    final displayName = request.displayName(isReceived: true);
+
+    try {
       if (accepted) {
-        _friends.insert(
-          0,
-          _FriendItem(
-            id: request.id,
-            username: request.username,
-            status: 'Nuevo amigo en Meloop',
-            joinedLabel: 'Conectado ahora',
-            friendsCount: 1,
-            blogsCount: 0,
-            isOnline: true,
-          ),
-        );
+        await _apiClient.acceptFriendRequest(request.id);
+      } else {
+        await _apiClient.rejectFriendRequest(request.id);
       }
-    });
-    showMeloopToastPill(
-      context,
-      message: accepted
-          ? 'Aceptaste a ${request.username}'
-          : 'Solicitud de ${request.username} rechazada',
-      icon: accepted ? Icons.check_rounded : Icons.close_rounded,
-    );
+      if (!mounted) return;
+      setState(() {
+        _busyActions.remove(busyKey);
+        _receivedRequests = _receivedRequests
+            .where((item) => item.id != request.id)
+            .toList();
+        if (accepted) {
+          final alreadyPresent = _friends.any(
+            (f) => f.userId == request.senderId,
+          );
+          if (!alreadyPresent) {
+            _friends = [
+              SocialFriend(
+                friendshipId: request.id,
+                userId: request.senderId,
+                username: displayName,
+                avatarUrl: request.avatarUrl,
+              ),
+              ..._friends,
+            ];
+          }
+        }
+        _discoveredUsers = _discoveredUsers
+            .map(
+              (u) => u.id == request.senderId
+                  ? u.copyWith(
+                      friendStatus: accepted ? 'friends' : 'none',
+                      friendshipId: accepted ? request.id : null,
+                      clearFriendshipId: !accepted,
+                    )
+                  : u,
+            )
+            .toList();
+      });
+      showMeloopToastPill(
+        context,
+        message: accepted
+            ? 'Aceptaste a $displayName'
+            : 'Solicitud de $displayName rechazada',
+        icon: accepted ? Icons.check_rounded : Icons.close_rounded,
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _busyActions.remove(busyKey));
+      showMeloopToastPill(
+        context,
+        message: error.message,
+        icon: Icons.error_outline_rounded,
+      );
+    }
   }
 
-  void _sendFriendRequest(_SuggestedProfileItem profile) {
-    setState(() {
-      _suggestions.removeWhere((item) => item.id == profile.id);
-    });
-    showMeloopToastPill(
-      context,
-      message: 'Solicitud enviada a ${profile.username}',
-      icon: Icons.person_add_alt_1_rounded,
-    );
+  Future<void> _cancelSentRequest(SocialFriendRequest request) async {
+    final busyKey = 'req:${request.id}';
+    if (_busyActions.contains(busyKey)) return;
+    setState(() => _busyActions.add(busyKey));
+    final displayName = request.displayName(isReceived: false);
+
+    try {
+      await _apiClient.cancelFriendRequest(request.id);
+      if (!mounted) return;
+      setState(() {
+        _busyActions.remove(busyKey);
+        _sentRequests = _sentRequests
+            .where((item) => item.id != request.id)
+            .toList();
+        _discoveredUsers = _discoveredUsers
+            .map(
+              (u) => u.id == request.receiverId
+                  ? u.copyWith(friendStatus: 'none', clearFriendshipId: true)
+                  : u,
+            )
+            .toList();
+      });
+      showMeloopToastPill(
+        context,
+        message: 'Solicitud a $displayName cancelada',
+        icon: Icons.undo_rounded,
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _busyActions.remove(busyKey));
+      showMeloopToastPill(
+        context,
+        message: error.message,
+        icon: Icons.error_outline_rounded,
+      );
+    }
+  }
+
+  Future<void> _sendFriendRequestToUser(SearchUser user) async {
+    final busyKey = 'user:${user.id}';
+    if (_busyActions.contains(busyKey)) return;
+    setState(() => _busyActions.add(busyKey));
+
+    try {
+      final resp = await _apiClient.sendFriendRequest(user.id);
+      final createdId = resp.data?['id_amistad']?.toString().trim();
+      if (!mounted) return;
+      setState(() {
+        _busyActions.remove(busyKey);
+        _discoveredUsers = _discoveredUsers
+            .map(
+              (item) => item.id == user.id
+                  ? item.copyWith(
+                      friendStatus: 'pending_sent',
+                      friendshipId: createdId,
+                    )
+                  : item,
+            )
+            .toList();
+        if (createdId != null &&
+            createdId.isNotEmpty &&
+            !_sentRequests.any((r) => r.id == createdId)) {
+          _sentRequests = [
+            SocialFriendRequest(
+              id: createdId,
+              senderId: _apiClient.currentUserId ?? '',
+              receiverId: user.id,
+              status: 'PENDIENTE',
+              username: user.name,
+              avatarUrl: user.avatarUrl,
+            ),
+            ..._sentRequests,
+          ];
+        }
+      });
+      showMeloopToastPill(
+        context,
+        message: 'Solicitud enviada a ${user.name}',
+        icon: Icons.person_add_alt_1_rounded,
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _busyActions.remove(busyKey));
+      showMeloopToastPill(
+        context,
+        message: error.message,
+        icon: Icons.error_outline_rounded,
+      );
+    }
+  }
+
+  Future<void> _handleDiscoveredUserAction(SearchUser user) async {
+    final status = user.friendStatus.toLowerCase();
+    if (status == 'pending_sent' || status == 'pending') {
+      final matchingSent = _sentRequests
+          .where((r) => r.receiverId == user.id)
+          .firstOrNull;
+      final requestId = user.friendshipId ?? matchingSent?.id;
+      if (requestId == null || requestId.isEmpty) return;
+      await _cancelSentRequest(
+        matchingSent ??
+            SocialFriendRequest(
+              id: requestId,
+              senderId: _apiClient.currentUserId ?? '',
+              receiverId: user.id,
+              status: 'PENDIENTE',
+              username: user.name,
+              avatarUrl: user.avatarUrl,
+            ),
+      );
+      return;
+    }
+
+    if (status == 'pending_received') {
+      final matchingReceived = _receivedRequests
+          .where((r) => r.senderId == user.id)
+          .firstOrNull;
+      final requestId = user.friendshipId ?? matchingReceived?.id;
+      if (requestId == null || requestId.isEmpty) return;
+      await _handleReceivedRequest(
+        matchingReceived ??
+            SocialFriendRequest(
+              id: requestId,
+              senderId: user.id,
+              receiverId: _apiClient.currentUserId ?? '',
+              status: 'PENDIENTE',
+              username: user.name,
+              avatarUrl: user.avatarUrl,
+            ),
+        accepted: true,
+      );
+      return;
+    }
+
+    if (status == 'none' || status.isEmpty) {
+      await _sendFriendRequestToUser(user);
+    }
   }
 
   @override
@@ -312,9 +576,7 @@ class FriendsScreenState extends State<FriendsScreen> {
     final bool insideDesktopShell = DesktopShellScope.maybeOf(context) != null;
     final bool insideMobileShell = MobileShellScope.maybeOf(context) != null;
 
-    // En escritorio la columna derecha muestra "Perfiles que te podrían interesar",
-    // así que si el usuario venía de la pestaña móvil "Sugeridos" volvemos a "Amigos".
-    if (isDesktop && _activeTab == _FriendsTab.suggestions) {
+    if (isDesktop && _activeTab == _FriendsTab.discover) {
       _activeTab = _FriendsTab.friends;
     }
 
@@ -337,7 +599,10 @@ class FriendsScreenState extends State<FriendsScreen> {
 
   Widget _buildTopBar(bool isDesktop, BuildContext context) {
     if (!isDesktop && defaultTargetPlatform == TargetPlatform.android) {
-      return MobileAppHeader(onSearchTap: () => openGlobalSearch(context));
+      return MobileAppHeader(
+        onSearchTap: () => openGlobalSearch(context, apiClient: _apiClient),
+        apiClient: _apiClient,
+      );
     }
 
     return DesktopAppHeader(
@@ -346,11 +611,14 @@ class FriendsScreenState extends State<FriendsScreen> {
       onFriendsTap: () {},
       onArtistsTap: () => navigateToDesktopSection(
         context,
-        (_) => const ArtistsAndSongsScreen(),
+        (_) => ArtistsAndSongsScreen(apiClient: _apiClient),
       ),
-      onProfileTap: () =>
-          navigateToDesktopSection(context, (_) => const ProfileScreen()),
-      onSearchTap: () => openGlobalSearch(context),
+      onProfileTap: () => navigateToDesktopSection(
+        context,
+        (_) => ProfileScreen(apiClient: _apiClient),
+      ),
+      onSearchTap: () => openGlobalSearch(context, apiClient: _apiClient),
+      apiClient: _apiClient,
     );
   }
 
@@ -381,7 +649,6 @@ class FriendsScreenState extends State<FriendsScreen> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Hoja principal izquierda: Red de amigos (Amigos / Solicitudes)
                   Expanded(
                     child: TapeCornerOverlay(
                       leftWidth: 162,
@@ -420,7 +687,6 @@ class FriendsScreenState extends State<FriendsScreen> {
                     ),
                   ),
                   SizedBox(width: columnGap),
-                  // Hoja secundaria derecha: Perfiles que te podrían interesar
                   SizedBox(
                     width: rightPanelWidth,
                     child: AnimatedBuilder(
@@ -446,7 +712,7 @@ class FriendsScreenState extends State<FriendsScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   Text(
-                                    'Perfiles que te podrían interesar',
+                                    'Buscar personas',
                                     textAlign: TextAlign.center,
                                     style: MeloopTypography.lexend(
                                       fontSize: 18.5,
@@ -458,7 +724,7 @@ class FriendsScreenState extends State<FriendsScreen> {
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    'Basado en tus gustos y artistas en Spotify',
+                                    'Encuentra cuentas reales y abre su perfil',
                                     textAlign: TextAlign.center,
                                     style: MeloopTypography.lexend(
                                       fontSize: 12,
@@ -467,7 +733,9 @@ class FriendsScreenState extends State<FriendsScreen> {
                                           .cardMutedColor,
                                     ),
                                   ),
-                                  const SizedBox(height: 14),
+                                  const SizedBox(height: 12),
+                                  _buildPeopleSearchBar(isMobile: false),
+                                  const SizedBox(height: 12),
                                   Divider(
                                     height: 1,
                                     thickness: 1,
@@ -475,9 +743,9 @@ class FriendsScreenState extends State<FriendsScreen> {
                                         .instance
                                         .cardDividerColor,
                                   ),
-                                  const SizedBox(height: 14),
+                                  const SizedBox(height: 12),
                                   Expanded(
-                                    child: _buildSuggestionsList(
+                                    child: _buildPeopleResultsList(
                                       isMobile: false,
                                     ),
                                   ),
@@ -506,9 +774,14 @@ class FriendsScreenState extends State<FriendsScreen> {
   }
 
   Widget _buildDesktopLeftHeader() {
-    final requestsLabel = _requests.isEmpty
+    final requestsLabel = _pendingRequestsCount == 0
         ? 'Solicitudes'
-        : 'Solicitudes (${_requests.length})';
+        : 'Solicitudes ($_pendingRequestsCount)';
+
+    final subtitle = _isLoadingSocial
+        ? 'Cargando tu red de amigos...'
+        : '${_friends.length} ${_friends.length == 1 ? 'amigo' : 'amigos'} · '
+              '${_receivedRequests.length} recibidas · ${_sentRequests.length} enviadas';
 
     final titleBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -528,7 +801,7 @@ class FriendsScreenState extends State<FriendsScreen> {
         ),
         const SizedBox(height: 2),
         Text(
-          '${_friends.length} amigos · $_onlineFriendsCount en línea',
+          subtitle,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: MeloopTypography.lexend(
@@ -544,7 +817,7 @@ class FriendsScreenState extends State<FriendsScreen> {
         const MeloopPillItem(value: _FriendsTab.friends, label: 'Amigos'),
         MeloopPillItem(value: _FriendsTab.requests, label: requestsLabel),
       ],
-      selectedValue: _activeTab == _FriendsTab.suggestions
+      selectedValue: _activeTab == _FriendsTab.discover
           ? _FriendsTab.friends
           : _activeTab,
       onSelected: (tab) => setState(() => _activeTab = tab),
@@ -552,7 +825,7 @@ class FriendsScreenState extends State<FriendsScreen> {
       padding: 4,
       fontSize: 14,
       horizontalItemPadding: 18,
-      fixedButtonWidth: 148,
+      fixedButtonWidth: 154,
       pillColor: _pillTrackColor,
       equalWidths: true,
     );
@@ -589,9 +862,9 @@ class FriendsScreenState extends State<FriendsScreen> {
 
   Widget _buildMobileLayout() {
     final isAndroid = defaultTargetPlatform == TargetPlatform.android;
-    final requestsLabel = _requests.isEmpty
+    final requestsLabel = _pendingRequestsCount == 0
         ? 'Solicitudes'
-        : 'Solicitudes (${_requests.length})';
+        : 'Solicitudes ($_pendingRequestsCount)';
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 12, 10, 0),
@@ -636,7 +909,7 @@ class FriendsScreenState extends State<FriendsScreen> {
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Text(
-                      '${_friends.length} amigos',
+                      '${_friends.length} ${_friends.length == 1 ? 'amigo' : 'amigos'}',
                       style: MeloopTypography.lexend(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
@@ -665,8 +938,8 @@ class FriendsScreenState extends State<FriendsScreen> {
                           label: requestsLabel,
                         ),
                         const MeloopPillItem(
-                          value: _FriendsTab.suggestions,
-                          label: 'Sugeridos',
+                          value: _FriendsTab.discover,
+                          label: 'Buscar',
                         ),
                       ],
                       selectedValue: _activeTab,
@@ -686,6 +959,9 @@ class FriendsScreenState extends State<FriendsScreen> {
               if (_activeTab == _FriendsTab.friends) ...[
                 _buildFriendsToolbar(isMobile: true),
                 const SizedBox(height: 10),
+              ] else if (_activeTab == _FriendsTab.discover) ...[
+                _buildPeopleSearchBar(isMobile: true),
+                const SizedBox(height: 10),
               ],
               Expanded(
                 child: AnimatedSwitcher(
@@ -701,8 +977,8 @@ class FriendsScreenState extends State<FriendsScreen> {
                       isMobile: true,
                       bottomPadding: isAndroid ? 142 : 24,
                     ),
-                    _FriendsTab.suggestions => _buildSuggestionsList(
-                      key: const ValueKey('mobile-suggestions'),
+                    _FriendsTab.discover => _buildPeopleResultsList(
+                      key: const ValueKey('mobile-discover'),
                       isMobile: true,
                       bottomPadding: isAndroid ? 142 : 24,
                     ),
@@ -718,22 +994,25 @@ class FriendsScreenState extends State<FriendsScreen> {
 
   Widget _buildFriendsToolbar({required bool isMobile}) {
     final themeCtrl = MeloopThemeController.instance;
+    final barHeight = isMobile ? 38.0 : 40.0;
     final searchField = Container(
-      height: isMobile ? 38 : 40,
+      height: barHeight,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: themeCtrl.inputFillColor,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: themeCtrl.inputBorderColor),
       ),
       child: TextField(
-        controller: _searchController,
-        onChanged: (value) => setState(() => _searchQuery = value),
+        controller: _friendsFilterController,
+        textAlignVertical: TextAlignVertical.center,
+        onChanged: (value) => setState(() => _friendsFilterQuery = value),
         style: MeloopTypography.lexend(
           fontSize: isMobile ? 12.5 : 13.5,
           color: themeCtrl.cardTitleColor,
         ),
         decoration: InputDecoration(
-          hintText: 'Buscar en tus amigos...',
+          hintText: 'Filtrar en tus amigos...',
           hintStyle: MeloopTypography.lexend(
             fontSize: isMobile ? 12.5 : 13.5,
             color: themeCtrl.cardSubtleMutedColor,
@@ -743,7 +1022,103 @@ class FriendsScreenState extends State<FriendsScreen> {
             size: 19,
             color: themeCtrl.cardMutedColor,
           ),
-          suffixIcon: _searchQuery.isNotEmpty
+          prefixIconConstraints: BoxConstraints(
+            minWidth: 40,
+            minHeight: barHeight - 2,
+          ),
+          suffixIcon: _friendsFilterQuery.isNotEmpty
+              ? IconButton(
+                  tooltip: 'Limpiar filtro',
+                  padding: EdgeInsets.zero,
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 17,
+                    color: themeCtrl.cardMutedColor,
+                  ),
+                  onPressed: () {
+                    _friendsFilterController.clear();
+                    setState(() => _friendsFilterQuery = '');
+                  },
+                )
+              : null,
+          suffixIconConstraints: BoxConstraints(
+            minWidth: 36,
+            minHeight: barHeight - 2,
+          ),
+          border: InputBorder.none,
+          isCollapsed: true,
+          contentPadding: const EdgeInsets.only(right: 12),
+        ),
+      ),
+    );
+
+    return Row(
+      children: [
+        Expanded(child: searchField),
+        const SizedBox(width: 8),
+        Tooltip(
+          message: 'Actualizar amigos',
+          child: Material(
+            color: themeCtrl.inputFillColor,
+            shape: CircleBorder(
+              side: BorderSide(color: themeCtrl.inputBorderColor),
+            ),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: _isLoadingSocial ? null : refreshData,
+              child: SizedBox(
+                width: barHeight,
+                height: barHeight,
+                child: Icon(
+                  Icons.refresh_rounded,
+                  size: 19,
+                  color: themeCtrl.cardMutedColor,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPeopleSearchBar({required bool isMobile}) {
+    final themeCtrl = MeloopThemeController.instance;
+    final barHeight = isMobile ? 38.0 : 40.0;
+    return Container(
+      height: barHeight,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: themeCtrl.inputFillColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: themeCtrl.inputBorderColor),
+      ),
+      child: TextField(
+        controller: _peopleSearchController,
+        textAlignVertical: TextAlignVertical.center,
+        textInputAction: TextInputAction.search,
+        onChanged: _onPeopleQueryChanged,
+        onSubmitted: _searchPeople,
+        style: MeloopTypography.lexend(
+          fontSize: isMobile ? 12.5 : 13.5,
+          color: themeCtrl.cardTitleColor,
+        ),
+        decoration: InputDecoration(
+          hintText: 'Buscar usuarios por nombre...',
+          hintStyle: MeloopTypography.lexend(
+            fontSize: isMobile ? 12.5 : 13.5,
+            color: themeCtrl.cardSubtleMutedColor,
+          ),
+          prefixIcon: Icon(
+            Icons.person_search_rounded,
+            size: 19,
+            color: themeCtrl.cardMutedColor,
+          ),
+          prefixIconConstraints: BoxConstraints(
+            minWidth: 40,
+            minHeight: barHeight - 2,
+          ),
+          suffixIcon: _peopleSearchQuery.isNotEmpty
               ? IconButton(
                   tooltip: 'Limpiar búsqueda',
                   padding: EdgeInsets.zero,
@@ -753,56 +1128,21 @@ class FriendsScreenState extends State<FriendsScreen> {
                     color: themeCtrl.cardMutedColor,
                   ),
                   onPressed: () {
-                    _searchController.clear();
-                    setState(() => _searchQuery = '');
+                    _peopleSearchController.clear();
+                    setState(() => _peopleSearchQuery = '');
+                    _searchPeople('');
                   },
                 )
               : null,
-          border: InputBorder.none,
-          contentPadding: EdgeInsets.symmetric(
-            vertical: isMobile ? 9 : 10,
-            horizontal: 8,
+          suffixIconConstraints: BoxConstraints(
+            minWidth: 36,
+            minHeight: barHeight - 2,
           ),
-          isDense: true,
+          border: InputBorder.none,
+          isCollapsed: true,
+          contentPadding: const EdgeInsets.only(right: 12),
         ),
       ),
-    );
-
-    final onlineChip = FilterChip(
-      selected: _onlyOnline,
-      onSelected: (selected) => setState(() => _onlyOnline = selected),
-      showCheckmark: false,
-      avatar: Container(
-        width: 9,
-        height: 9,
-        decoration: BoxDecoration(
-          color: _onlyOnline ? Colors.white : const Color(0xFF16A34A),
-          shape: BoxShape.circle,
-        ),
-      ),
-      label: Text(
-        'En línea ($_onlineFriendsCount)',
-        style: MeloopTypography.lexend(
-          fontSize: isMobile ? 11.5 : 12.5,
-          fontWeight: FontWeight.w600,
-          color: _onlyOnline ? Colors.white : themeCtrl.cardBodyColor,
-        ),
-      ),
-      backgroundColor: themeCtrl.inputFillColor,
-      selectedColor: _tealAccent,
-      side: BorderSide(
-        color: _onlyOnline ? _tealAccent : themeCtrl.inputBorderColor,
-      ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    );
-
-    return Row(
-      children: [
-        Expanded(child: searchField),
-        const SizedBox(width: 10),
-        onlineChip,
-      ],
     );
   }
 
@@ -811,13 +1151,25 @@ class FriendsScreenState extends State<FriendsScreen> {
     required bool isMobile,
     double bottomPadding = 16,
   }) {
+    if (_isLoadingSocial) {
+      return _buildLoadingPanel(key: key, label: 'Cargando amigos...');
+    }
+    if (_socialError != null) {
+      return _buildErrorPanel(
+        key: key,
+        message: _socialError!,
+        onRetry: _loadSocialData,
+      );
+    }
+
     final visibleFriends = _filteredFriends;
     if (_friends.isEmpty) {
       return _buildEmptyPanel(
         key: key,
         icon: Icons.people_outline_rounded,
         title: 'Aún no tienes amigos',
-        subtitle: 'Explora los perfiles sugeridos para empezar a construir tu red musical.',
+        subtitle:
+            'Busca a otras personas para visitar sus perfiles y enviar solicitudes de amistad.',
       );
     }
 
@@ -839,7 +1191,8 @@ class FriendsScreenState extends State<FriendsScreen> {
         return _FriendProfileTile(
           friend: friend,
           isMobile: isMobile,
-          onTap: () => _openUserProfile(friend.username, friend.id),
+          isBusy: _busyActions.contains('remove:${friend.friendshipId}'),
+          onTap: () => _openUserProfile(friend.username, friend.userId),
           onDeleteTap: () => _confirmRemoveFriend(friend),
         );
       },
@@ -851,59 +1204,220 @@ class FriendsScreenState extends State<FriendsScreen> {
     required bool isMobile,
     double bottomPadding = 16,
   }) {
-    if (_requests.isEmpty) {
+    if (_isLoadingSocial) {
+      return _buildLoadingPanel(key: key, label: 'Cargando solicitudes...');
+    }
+    if (_socialError != null) {
+      return _buildErrorPanel(
+        key: key,
+        message: _socialError!,
+        onRetry: _loadSocialData,
+      );
+    }
+    if (_receivedRequests.isEmpty && _sentRequests.isEmpty) {
       return _buildEmptyPanel(
         key: key,
         icon: Icons.mark_email_read_outlined,
         title: 'No tienes solicitudes pendientes',
-        subtitle: 'Cuando alguien quiera conectar contigo, aparecerá aquí para que aceptes o rechaces.',
+        subtitle:
+            'Cuando recibas o envíes solicitudes de amistad, podrás aceptarlas, rechazarlas o cancelarlas aquí.',
       );
     }
 
-    return ListView.builder(
+    final themeCtrl = MeloopThemeController.instance;
+    return ListView(
       key: key,
       padding: EdgeInsets.only(bottom: bottomPadding, right: isMobile ? 0 : 4),
-      itemCount: _requests.length,
-      itemBuilder: (context, index) {
-        final request = _requests[index];
-        return _FriendRequestTile(
-          request: request,
-          isMobile: isMobile,
-          onTap: () => _openUserProfile(request.username, request.id),
-          onAccept: () => _handleRequest(request, accepted: true),
-          onReject: () => _handleRequest(request, accepted: false),
-        );
-      },
+      children: [
+        if (_receivedRequests.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Recibidas (${_receivedRequests.length})',
+              style: MeloopTypography.lexend(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: themeCtrl.cardMutedColor,
+              ),
+            ),
+          ),
+          for (final request in _receivedRequests)
+            _FriendRequestTile(
+              request: request,
+              isReceived: true,
+              isMobile: isMobile,
+              isBusy: _busyActions.contains('req:${request.id}'),
+              onTap: () => _openUserProfile(
+                request.displayName(isReceived: true),
+                request.senderId,
+              ),
+              onAccept: () => _handleReceivedRequest(request, accepted: true),
+              onReject: () => _handleReceivedRequest(request, accepted: false),
+            ),
+        ],
+        if (_sentRequests.isNotEmpty) ...[
+          Padding(
+            padding: EdgeInsets.only(
+              top: _receivedRequests.isNotEmpty ? 10 : 0,
+              bottom: 8,
+            ),
+            child: Text(
+              'Enviadas (${_sentRequests.length})',
+              style: MeloopTypography.lexend(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: themeCtrl.cardMutedColor,
+              ),
+            ),
+          ),
+          for (final request in _sentRequests)
+            _FriendRequestTile(
+              request: request,
+              isReceived: false,
+              isMobile: isMobile,
+              isBusy: _busyActions.contains('req:${request.id}'),
+              onTap: () => _openUserProfile(
+                request.displayName(isReceived: false),
+                request.receiverId,
+              ),
+              onCancel: () => _cancelSentRequest(request),
+            ),
+        ],
+      ],
     );
   }
 
-  Widget _buildSuggestionsList({
+  Widget _buildPeopleResultsList({
     Key? key,
     required bool isMobile,
     double bottomPadding = 16,
   }) {
-    if (_suggestions.isEmpty) {
+    if (_isSearchingPeople) {
+      return _buildLoadingPanel(key: key, label: 'Buscando personas...');
+    }
+    if (_peopleError != null) {
+      return _buildErrorPanel(
+        key: key,
+        message: _peopleError!,
+        onRetry: () => _searchPeople(_peopleSearchQuery),
+      );
+    }
+    if (_discoveredUsers.isEmpty) {
+      final hasQuery = _peopleSearchQuery.trim().isNotEmpty;
       return _buildEmptyPanel(
         key: key,
-        icon: Icons.auto_awesome_outlined,
-        title: '¡Al día con las sugerencias!',
-        subtitle: 'Pronto te recomendaremos más perfiles según tus playlists y artistas favoritos.',
+        icon: hasQuery ? Icons.search_off_rounded : Icons.person_search_rounded,
+        title: hasQuery
+            ? 'Sin resultados para «${_peopleSearchQuery.trim()}»'
+            : 'No hay personas disponibles',
+        subtitle: hasQuery
+            ? 'Prueba con otro nombre de usuario.'
+            : 'Escribe un nombre de usuario para encontrar perfiles en Meloop.',
       );
     }
 
     return ListView.builder(
       key: key,
       padding: EdgeInsets.only(bottom: bottomPadding, right: isMobile ? 0 : 2),
-      itemCount: _suggestions.length,
+      itemCount: _discoveredUsers.length,
       itemBuilder: (context, index) {
-        final profile = _suggestions[index];
-        return _SuggestedProfileTile(
-          profile: profile,
+        final user = _discoveredUsers[index];
+        final isBusy =
+            _busyActions.contains('user:${user.id}') ||
+            (user.friendshipId != null &&
+                _busyActions.contains('req:${user.friendshipId}'));
+        return _DiscoverUserTile(
+          user: user,
           isMobile: isMobile,
-          onTap: () => _openUserProfile(profile.username, profile.id),
-          onAddTap: () => _sendFriendRequest(profile),
+          isBusy: isBusy,
+          onTap: () => _openUserProfile(user.name, user.id),
+          onActionTap: () => _handleDiscoveredUserAction(user),
         );
       },
+    );
+  }
+
+  Widget _buildLoadingPanel({Key? key, required String label}) {
+    final themeCtrl = MeloopThemeController.instance;
+    return Center(
+      key: key,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 28,
+              height: 28,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.6,
+                color: _tealAccent,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              label,
+              style: MeloopTypography.lexend(
+                fontSize: 13,
+                color: themeCtrl.cardMutedColor,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorPanel({
+    Key? key,
+    required String message,
+    required VoidCallback onRetry,
+  }) {
+    final themeCtrl = MeloopThemeController.instance;
+    return Center(
+      key: key,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.cloud_off_rounded,
+              size: 42,
+              color: themeCtrl.cardSubtleMutedColor,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: MeloopTypography.lexend(
+                fontSize: 13,
+                color: themeCtrl.cardMutedColor,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: onRetry,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _tealAccent,
+                side: BorderSide(color: _tealAccent.withValues(alpha: 0.5)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
+              ),
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: Text(
+                'Reintentar',
+                style: MeloopTypography.lexend(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -953,12 +1467,14 @@ class _FriendProfileTile extends StatelessWidget {
   const _FriendProfileTile({
     required this.friend,
     required this.isMobile,
+    required this.isBusy,
     required this.onTap,
     required this.onDeleteTap,
   });
 
-  final _FriendItem friend;
+  final SocialFriend friend;
   final bool isMobile;
+  final bool isBusy;
   final VoidCallback onTap;
   final VoidCallback onDeleteTap;
 
@@ -994,7 +1510,7 @@ class _FriendProfileTile extends StatelessWidget {
               children: [
                 _FramedAvatar(
                   size: isMobile ? 46 : 54,
-                  isOnline: friend.isOnline,
+                  avatarUrl: friend.avatarUrl,
                 ),
                 SizedBox(width: isMobile ? 12 : 16),
                 Expanded(
@@ -1002,52 +1518,25 @@ class _FriendProfileTile extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              friend.username,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: MeloopTypography.lexend(
-                                fontSize: isMobile ? 15 : 16,
-                                fontWeight: FontWeight.w700,
-                                color: themeCtrl.cardTitleColor,
-                                height: 1.2,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            width: 9,
-                            height: 9,
-                            decoration: BoxDecoration(
-                              color: friend.isOnline
-                                  ? const Color(0xFF16A34A)
-                                  : const Color(0xFFB6C2C2),
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                        ],
+                      Text(
+                        friend.username,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: MeloopTypography.lexend(
+                          fontSize: isMobile ? 15 : 16,
+                          fontWeight: FontWeight.w700,
+                          color: themeCtrl.cardTitleColor,
+                          height: 1.2,
+                        ),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        friend.status,
+                        'Amigo en Meloop',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: MeloopTypography.lexend(
                           fontSize: isMobile ? 12 : 13,
                           color: themeCtrl.cardMutedColor,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${friend.joinedLabel} · ${friend.friendsCount} amigos · ${friend.blogsCount} blogs',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: MeloopTypography.lexend(
-                          fontSize: isMobile ? 10.5 : 11.5,
-                          color: themeCtrl.cardSubtleMutedColor,
                         ),
                       ),
                     ],
@@ -1093,38 +1582,46 @@ class _FriendProfileTile extends StatelessWidget {
                         : const Color(0xFFFFF1F1),
                     borderRadius: BorderRadius.circular(20),
                     child: InkWell(
-                      onTap: onDeleteTap,
+                      onTap: isBusy ? null : onDeleteTap,
                       borderRadius: BorderRadius.circular(20),
                       child: Padding(
                         padding: EdgeInsets.symmetric(
                           horizontal: isMobile ? 9 : 12,
                           vertical: 8,
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.person_remove_outlined,
-                              color: isDark
-                                  ? const Color(0xFFFF7A7A)
-                                  : const Color(0xFFD94444),
-                              size: 18,
-                            ),
-                            if (!isMobile) ...[
-                              const SizedBox(width: 6),
-                              Text(
-                                'Eliminar',
-                                style: MeloopTypography.lexend(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: isDark
-                                      ? const Color(0xFFFF7A7A)
-                                      : const Color(0xFFD94444),
+                        child: isBusy
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
                                 ),
+                              )
+                            : Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.person_remove_outlined,
+                                    color: isDark
+                                        ? const Color(0xFFFF7A7A)
+                                        : const Color(0xFFD94444),
+                                    size: 18,
+                                  ),
+                                  if (!isMobile) ...[
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Eliminar',
+                                      style: MeloopTypography.lexend(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: isDark
+                                            ? const Color(0xFFFF7A7A)
+                                            : const Color(0xFFD94444),
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
-                            ],
-                          ],
-                        ),
                       ),
                     ),
                   ),
@@ -1141,75 +1638,116 @@ class _FriendProfileTile extends StatelessWidget {
 class _FriendRequestTile extends StatelessWidget {
   const _FriendRequestTile({
     required this.request,
+    required this.isReceived,
     required this.isMobile,
+    required this.isBusy,
     required this.onTap,
-    required this.onAccept,
-    required this.onReject,
+    this.onAccept,
+    this.onReject,
+    this.onCancel,
   });
 
-  final _FriendRequestItem request;
+  final SocialFriendRequest request;
+  final bool isReceived;
   final bool isMobile;
+  final bool isBusy;
   final VoidCallback onTap;
-  final VoidCallback onAccept;
-  final VoidCallback onReject;
+  final VoidCallback? onAccept;
+  final VoidCallback? onReject;
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {
     final themeCtrl = MeloopThemeController.instance;
     final isDark = themeCtrl.isDarkCardStyle;
-    final actions = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        OutlinedButton(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: themeCtrl.cardMutedColor,
-            side: BorderSide(color: themeCtrl.inputBorderColor),
-            padding: EdgeInsets.symmetric(
-              horizontal: isMobile ? 12 : 16,
-              vertical: isMobile ? 7 : 9,
+    final displayName = request.displayName(isReceived: isReceived);
+
+    final Widget actions = isBusy
+        ? const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12),
+            child: SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
             ),
-            minimumSize: isMobile ? const Size(0, 34) : null,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
+          )
+        : isReceived
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: themeCtrl.cardMutedColor,
+                  side: BorderSide(color: themeCtrl.inputBorderColor),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isMobile ? 12 : 16,
+                    vertical: isMobile ? 7 : 9,
+                  ),
+                  minimumSize: isMobile ? const Size(0, 34) : null,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                ),
+                onPressed: onReject,
+                child: Text(
+                  'Rechazar',
+                  style: MeloopTypography.lexend(
+                    fontSize: isMobile ? 12 : 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: themeCtrl.cardMutedColor,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: themeCtrl.primaryColor,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isMobile ? 14 : 18,
+                    vertical: isMobile ? 7 : 9,
+                  ),
+                  minimumSize: isMobile ? const Size(0, 34) : null,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                ),
+                onPressed: onAccept,
+                child: Text(
+                  'Aceptar',
+                  style: MeloopTypography.lexend(
+                    fontSize: isMobile ? 12 : 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          )
+        : OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: themeCtrl.cardMutedColor,
+              side: BorderSide(color: themeCtrl.inputBorderColor),
+              padding: EdgeInsets.symmetric(
+                horizontal: isMobile ? 12 : 16,
+                vertical: isMobile ? 7 : 9,
+              ),
+              minimumSize: isMobile ? const Size(0, 34) : null,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
             ),
-          ),
-          onPressed: onReject,
-          child: Text(
-            'Rechazar',
-            style: MeloopTypography.lexend(
-              fontSize: isMobile ? 12 : 12.5,
-              fontWeight: FontWeight.w600,
-              color: themeCtrl.cardMutedColor,
+            onPressed: onCancel,
+            child: Text(
+              'Cancelar solicitud',
+              style: MeloopTypography.lexend(
+                fontSize: isMobile ? 12 : 12.5,
+                fontWeight: FontWeight.w600,
+                color: themeCtrl.cardMutedColor,
+              ),
             ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: themeCtrl.primaryColor,
-            foregroundColor: Colors.white,
-            elevation: 0,
-            padding: EdgeInsets.symmetric(
-              horizontal: isMobile ? 14 : 18,
-              vertical: isMobile ? 7 : 9,
-            ),
-            minimumSize: isMobile ? const Size(0, 34) : null,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-            ),
-          ),
-          onPressed: onAccept,
-          child: Text(
-            'Aceptar',
-            style: MeloopTypography.lexend(
-              fontSize: isMobile ? 12 : 12.5,
-              fontWeight: FontWeight.w600,
-              color: Colors.white,
-            ),
-          ),
-        ),
-      ],
-    );
+          );
 
     return Container(
       margin: EdgeInsets.only(bottom: isMobile ? 10 : 12),
@@ -1240,14 +1778,17 @@ class _FriendRequestTile extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    _FramedAvatar(size: isMobile ? 44 : 52, isOnline: null),
+                    _FramedAvatar(
+                      size: isMobile ? 44 : 52,
+                      avatarUrl: request.avatarUrl,
+                    ),
                     SizedBox(width: isMobile ? 12 : 16),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            request.username,
+                            displayName,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: MeloopTypography.lexend(
@@ -1259,22 +1800,14 @@ class _FriendRequestTile extends StatelessWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            request.description,
+                            isReceived
+                                ? 'Te ha enviado una solicitud de amistad'
+                                : 'Solicitud de amistad enviada',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: MeloopTypography.lexend(
                               fontSize: isMobile ? 12 : 13,
                               color: themeCtrl.cardMutedColor,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            request.mutualLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: MeloopTypography.lexend(
-                              fontSize: isMobile ? 10.5 : 11.5,
-                              color: themeCtrl.cardSubtleMutedColor,
                             ),
                           ),
                         ],
@@ -1296,23 +1829,30 @@ class _FriendRequestTile extends StatelessWidget {
   }
 }
 
-class _SuggestedProfileTile extends StatelessWidget {
-  const _SuggestedProfileTile({
-    required this.profile,
+class _DiscoverUserTile extends StatelessWidget {
+  const _DiscoverUserTile({
+    required this.user,
     required this.isMobile,
+    required this.isBusy,
     required this.onTap,
-    required this.onAddTap,
+    required this.onActionTap,
   });
 
-  final _SuggestedProfileItem profile;
+  final SearchUser user;
   final bool isMobile;
+  final bool isBusy;
   final VoidCallback onTap;
-  final VoidCallback onAddTap;
+  final VoidCallback onActionTap;
 
   @override
   Widget build(BuildContext context) {
     final themeCtrl = MeloopThemeController.instance;
     final isDark = themeCtrl.isDarkCardStyle;
+    final status = user.friendStatus.toLowerCase();
+    final isFriend = status == 'friends' || status == 'accepted';
+    final isPendingSent = status == 'pending_sent' || status == 'pending';
+    final isPendingReceived = status == 'pending_received';
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -1338,16 +1878,16 @@ class _SuggestedProfileTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    const _FramedAvatar(size: 46, isOnline: null),
+                    _FramedAvatar(size: 46, avatarUrl: user.avatarUrl),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            profile.username,
+                            user.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: MeloopTypography.lexend(
@@ -1357,26 +1897,23 @@ class _SuggestedProfileTile extends StatelessWidget {
                               height: 1.2,
                             ),
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            profile.description,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: MeloopTypography.lexend(
-                              fontSize: 11.5,
-                              color: themeCtrl.cardMutedColor,
-                              height: 1.3,
-                            ),
-                          ),
                           const SizedBox(height: 3),
-                          Text(
-                            profile.joinedLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: MeloopTypography.lexend(
-                              fontSize: 10.5,
-                              color: themeCtrl.cardSubtleMutedColor,
-                            ),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.stars_rounded,
+                                size: 13.5,
+                                color: Color(0xFFD49D26),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Nivel ${user.level > 0 ? user.level : 1}',
+                                style: MeloopTypography.lexend(
+                                  fontSize: 11.5,
+                                  color: themeCtrl.cardMutedColor,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -1386,64 +1923,116 @@ class _SuggestedProfileTile extends StatelessWidget {
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: themeCtrl.softBadgeBgColor,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.graphic_eq_rounded,
-                            color: themeCtrl.softBadgeFgColor,
-                            size: 13,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '${profile.compatibility}% afinidad',
-                            style: MeloopTypography.lexend(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: themeCtrl.softBadgeFgColor,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Spacer(),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: themeCtrl.primaryColor,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        minimumSize: const Size(0, 32),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: isMobile ? 12 : 14,
-                          vertical: 6,
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: themeCtrl.accentLinkColor,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
                         ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18),
-                        ),
+                        minimumSize: const Size(0, 30),
                       ),
-                      onPressed: onAddTap,
-                      icon: const Icon(
-                        Icons.person_add_alt_1_rounded,
-                        size: 15,
-                      ),
-                      label: Text(
-                        'Agregar',
+                      onPressed: onTap,
+                      child: Text(
+                        'Ver perfil',
                         style: MeloopTypography.lexend(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: Colors.white,
                         ),
                       ),
                     ),
+                    const Spacer(),
+                    if (isFriend)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: themeCtrl.softBadgeBgColor,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          'Amigos',
+                          style: MeloopTypography.lexend(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: themeCtrl.softBadgeFgColor,
+                          ),
+                        ),
+                      )
+                    else if (isPendingSent)
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: themeCtrl.cardMutedColor,
+                          side: BorderSide(color: themeCtrl.inputBorderColor),
+                          minimumSize: const Size(0, 32),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                        ),
+                        onPressed: isBusy ? null : onActionTap,
+                        child: isBusy
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Text(
+                                'Cancelar',
+                                style: MeloopTypography.lexend(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: themeCtrl.cardMutedColor,
+                                ),
+                              ),
+                      )
+                    else
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: themeCtrl.primaryColor,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          minimumSize: const Size(0, 32),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isMobile ? 12 : 14,
+                            vertical: 6,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                        ),
+                        onPressed: isBusy ? null : onActionTap,
+                        icon: isBusy
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Icon(
+                                isPendingReceived
+                                    ? Icons.check_rounded
+                                    : Icons.person_add_alt_1_rounded,
+                                size: 15,
+                              ),
+                        label: Text(
+                          isPendingReceived ? 'Aceptar' : 'Agregar',
+                          style: MeloopTypography.lexend(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ],
@@ -1456,15 +2045,28 @@ class _SuggestedProfileTile extends StatelessWidget {
 }
 
 class _FramedAvatar extends StatelessWidget {
-  const _FramedAvatar({required this.size, required this.isOnline});
+  const _FramedAvatar({required this.size, this.avatarUrl});
 
   final double size;
-  final bool? isOnline;
+  final String? avatarUrl;
 
   @override
   Widget build(BuildContext context) {
     final themeCtrl = MeloopThemeController.instance;
     final isDark = themeCtrl.isDarkCardStyle;
+    final url = avatarUrl?.trim();
+    final isNetworkUrl =
+        url != null && (url.startsWith('http://') || url.startsWith('https://'));
+
+    final placeholder = ColoredBox(
+      color: themeCtrl.placeholderBgColor,
+      child: Icon(
+        Icons.person,
+        size: size * 0.56,
+        color: themeCtrl.placeholderIconColor,
+      ),
+    );
+
     return Container(
       width: size,
       height: size,
@@ -1481,64 +2083,13 @@ class _FramedAvatar extends StatelessWidget {
                 ),
               ],
       ),
-      child: ColoredBox(
-        color: themeCtrl.placeholderBgColor,
-        child: Icon(
-          Icons.person,
-          size: size * 0.56,
-          color: themeCtrl.placeholderIconColor,
-        ),
-      ),
+      child: isNetworkUrl
+          ? Image.network(
+              url,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => placeholder,
+            )
+          : placeholder,
     );
   }
-}
-
-class _FriendItem {
-  const _FriendItem({
-    required this.id,
-    required this.username,
-    required this.status,
-    required this.joinedLabel,
-    required this.friendsCount,
-    required this.blogsCount,
-    required this.isOnline,
-  });
-
-  final String id;
-  final String username;
-  final String status;
-  final String joinedLabel;
-  final int friendsCount;
-  final int blogsCount;
-  final bool isOnline;
-}
-
-class _FriendRequestItem {
-  const _FriendRequestItem({
-    required this.id,
-    required this.username,
-    required this.description,
-    required this.mutualLabel,
-  });
-
-  final String id;
-  final String username;
-  final String description;
-  final String mutualLabel;
-}
-
-class _SuggestedProfileItem {
-  const _SuggestedProfileItem({
-    required this.id,
-    required this.username,
-    required this.description,
-    required this.joinedLabel,
-    required this.compatibility,
-  });
-
-  final String id;
-  final String username;
-  final String description;
-  final String joinedLabel;
-  final int compatibility;
 }

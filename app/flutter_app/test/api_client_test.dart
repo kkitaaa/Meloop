@@ -137,7 +137,7 @@ void main() {
         expect(options.method, 'POST');
         expect(options.uri.path, '/api/v1/posts');
         expect(options.headers['Authorization'], 'Bearer post-token');
-        expect(options.headers['X-User-ID'], 'post-user');
+        expect(options.headers.containsKey('X-User-ID'), isFalse);
         expect(options.contentType, Headers.jsonContentType);
         expect(options.data, {
           'content': 'Publicación de prueba',
@@ -189,7 +189,7 @@ void main() {
         expect(options.uri.path, '/api/v1/posts/author/author-1');
         expect(options.uri.queryParameters, {'limit': '10', 'offset': '0'});
         expect(options.headers['Authorization'], 'Bearer profile-token');
-        expect(options.headers['X-User-ID'], 'viewer-1');
+        expect(options.headers.containsKey('X-User-ID'), isFalse);
         return ResponseBody.fromString(
           jsonEncode([
             {
@@ -232,7 +232,7 @@ void main() {
         dio.httpClientAdapter = _DioMockAdapter((options) {
           expect(options.uri.path, '/v1/posts/post-1/like');
           expect(options.headers['Authorization'], 'Bearer likes-token');
-          expect(options.headers['X-User-ID'], 'viewer-1');
+          expect(options.headers.containsKey('X-User-ID'), isFalse);
           expect(options.method, requestCount++ == 0 ? 'POST' : 'DELETE');
           return ResponseBody.fromString(
             jsonEncode({'message': 'ok'}),
@@ -698,7 +698,7 @@ void main() {
           });
           if (!isDevelopment) {
             expect(request.headers['authorization'], 'Bearer feed-token');
-            expect(request.headers['x-user-id'], 'feed-user');
+            expect(request.headers.containsKey('x-user-id'), isFalse);
           }
           return _jsonResponse(
             statusCode: 200,
@@ -809,26 +809,31 @@ void main() {
     });
 
     test('sends friend requests through the Gateway friends route', () async {
-      final client = ApiClient(
-        httpClient: MockClient((request) async {
-          expect(request.method, 'POST');
-          expect(request.url.path, '/v1/social/friends/requests');
-          expect(jsonDecode(request.body), {'id_usuario': 'friend-1'});
-          return _jsonResponse(
-            statusCode: 201,
-            body: {
-              'success': true,
-              'data': {'id': 'request-1'},
-              'error': null,
-            },
-          );
-        }),
-      );
+      final dio = Dio();
+      dio.httpClientAdapter = _DioMockAdapter((options) {
+        expect(options.method, 'POST');
+        expect(options.uri.path, '/v1/social/friends/requests');
+        expect(options.data, {'id_usuario': 'friend-1'});
+        expect(options.headers.containsKey('X-User-ID'), isFalse);
+        return ResponseBody.fromString(
+          jsonEncode({
+            'success': true,
+            'data': {'id': 'request-1'},
+            'error': null,
+          }),
+          201,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      });
+      final client = ApiClient(dio: dio);
 
       final response = await client.sendFriendRequest('friend-1');
 
       expect(response.data?['id'], 'request-1');
       client.close();
+      dio.close(force: true);
     });
 
     test('surfaces the backend message and HTTP status', () async {

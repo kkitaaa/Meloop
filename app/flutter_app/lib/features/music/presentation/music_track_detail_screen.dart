@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
-
-import '../../../core/navigation/desktop_navigation_shell.dart';
-
+import 'package:flutter_app/core/navigation/desktop_navigation_shell.dart';
 import 'package:flutter_app/features/music/presentation/music_track_tile.dart';
 import 'package:flutter_app/models/music_detail.dart';
 import 'package:flutter_app/models/music_track.dart';
 import 'package:flutter_app/services/api_client.dart';
+import 'package:flutter_app/theme/meloop_theme_controller.dart';
+import 'package:flutter_app/theme/meloop_typography.dart';
+import 'package:flutter_app/widgets/app_background.dart';
+import 'package:flutter_app/widgets/paper/stacked_paper_card.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class MusicDetailScreen extends StatefulWidget {
@@ -202,13 +204,19 @@ class _MusicDetailScreenState extends State<MusicDetailScreen> {
     _ => 'Ficha musical',
   };
 
-  PreferredSizeWidget _buildBrandedAppBar() {
+  String get _typeBadgeLabel => switch (_normalizedType) {
+    'artist' => 'ARTISTA',
+    'album' => 'ÁLBUM',
+    _ => 'CANCIÓN',
+  };
+
+  PreferredSizeWidget _buildBrandedAppBar(MeloopThemeController themeCtrl) {
     return PreferredSize(
       preferredSize: const Size.fromHeight(55),
       child: Container(
         height: 55,
-        color: const Color(0xFF1ABC9C),
-        padding: const EdgeInsets.symmetric(horizontal: 24),
+        color: themeCtrl.primaryColor,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
         child: Row(
           children: [
             IconButton(
@@ -223,17 +231,13 @@ class _MusicDetailScreenState extends State<MusicDetailScreen> {
               ),
             ),
             const SizedBox(width: 16),
-            Image.asset(
-              'assets/imagenes/meloop.png',
-              height: 24,
-              fit: BoxFit.contain,
-            ),
-            const SizedBox(width: 24),
+            const MeloopLogoSticker(height: 24, whiteOnly: true),
+            const SizedBox(width: 20),
             Text(
               _title,
-              style: const TextStyle(
+              style: MeloopTypography.lexend(
                 color: Colors.white,
-                fontSize: 13,
+                fontSize: 13.5,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -248,84 +252,110 @@ class _MusicDetailScreenState extends State<MusicDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final insideDesktopShell = DesktopShellScope.maybeOf(context) != null;
-    return Scaffold(
-      backgroundColor: insideDesktopShell
-          ? Colors.transparent
-          : const Color(0xFF0D5C5E),
-      appBar: insideDesktopShell ? null : _buildBrandedAppBar(),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 920),
-            child: Container(
-              color: const Color(0xFFF5F8F7),
-              child: Column(
-                children: [
-                  if (insideDesktopShell) DesktopSubPageBar(title: _title),
-                  Expanded(
-                    child: _isLoading
-                        ? _buildSkeleton()
-                        : _errorMessage != null
-                        ? _buildError()
-                        : _buildContent(_detail!),
+    final themeCtrl = MeloopThemeController.instance;
+
+    return AnimatedBuilder(
+      animation: themeCtrl,
+      builder: (context, _) {
+        final scaffold = Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: insideDesktopShell ? null : _buildBrandedAppBar(themeCtrl),
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 920),
+                child: TapeCornerOverlay(
+                  leftWidth: 140,
+                  rightWidth: 124,
+                  child: StackedPaperCard(
+                    textureAsset: 'assets/textures/paper.png',
+                    padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (insideDesktopShell) ...[
+                          DesktopSubPageBar(title: _title),
+                          const SizedBox(height: 12),
+                        ],
+                        Expanded(
+                          child: _isLoading
+                              ? _buildSkeleton(themeCtrl)
+                              : _errorMessage != null
+                              ? _buildError(themeCtrl)
+                              : _buildContent(_detail!, themeCtrl),
+                        ),
+                      ],
+                    ),
                   ),
-                ],
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+
+        return insideDesktopShell
+            ? scaffold
+            : Stack(
+                children: [
+                  const Positioned.fill(child: AppBackground()),
+                  scaffold,
+                ],
+              );
+      },
     );
   }
 
-  Widget _buildSkeleton() {
+  Widget _buildSkeleton(MeloopThemeController themeCtrl) {
+    final shimmer = themeCtrl.placeholderBgColor;
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
         Align(
           child: Container(
-            width: 220,
-            height: 220,
+            width: 210,
+            height: 210,
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(22),
+              color: shimmer,
+              borderRadius: BorderRadius.circular(4),
             ),
           ),
         ),
         const SizedBox(height: 24),
-        Container(
-          height: 22,
-          width: 210,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
+        Center(
+          child: Container(
+            height: 22,
+            width: 210,
+            decoration: BoxDecoration(
+              color: shimmer,
+              borderRadius: BorderRadius.circular(10),
+            ),
           ),
         ),
         const SizedBox(height: 12),
-        Container(
-          height: 16,
-          width: 150,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(10),
+        Center(
+          child: Container(
+            height: 16,
+            width: 150,
+            decoration: BoxDecoration(
+              color: shimmer,
+              borderRadius: BorderRadius.circular(10),
+            ),
           ),
         ),
-        const SizedBox(height: 30),
+        const SizedBox(height: 28),
         Container(
-          height: 54,
+          height: 48,
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
+            color: shimmer,
+            borderRadius: BorderRadius.circular(24),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildError() {
+  Widget _buildError(MeloopThemeController themeCtrl) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -335,48 +365,88 @@ class _MusicDetailScreenState extends State<MusicDetailScreen> {
           message: _errorMessage!,
           action: OutlinedButton.icon(
             onPressed: _loadDetail,
-            icon: const Icon(Icons.refresh_rounded),
-            label: const Text('Reintentar'),
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: Text(
+              'Reintentar',
+              style: MeloopTypography.lexend(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: themeCtrl.accentLinkColor,
+              side: BorderSide(color: themeCtrl.inputBorderColor),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildContent(MusicDetail detail) {
+  Widget _buildContent(MusicDetail detail, MeloopThemeController themeCtrl) {
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
+      padding: const EdgeInsets.fromLTRB(12, 16, 12, 24),
       children: [
-        Center(child: _buildArtwork(detail)),
-        const SizedBox(height: 22),
+        Center(child: _buildArtwork(detail, themeCtrl)),
+        const SizedBox(height: 18),
+        Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            decoration: BoxDecoration(
+              color: themeCtrl.softBadgeBgColor,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              _typeBadgeLabel,
+              style: MeloopTypography.lexend(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: themeCtrl.softBadgeFgColor,
+                letterSpacing: 1.1,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
         Text(
           detail.name,
           textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: Color(0xFF183D3B),
+          style: MeloopTypography.lexend(
+            color: themeCtrl.cardTitleColor,
             fontSize: 24,
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w700,
+            height: 1.2,
           ),
         ),
         if (detail.artist?.isNotEmpty == true) ...[
-          const SizedBox(height: 7),
+          const SizedBox(height: 6),
           Text(
             detail.artist!,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Color(0xFF70827F), fontSize: 15),
+            style: MeloopTypography.lexend(
+              color: themeCtrl.accentLinkColor,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ],
         if (detail.album?.isNotEmpty == true) ...[
-          const SizedBox(height: 5),
+          const SizedBox(height: 4),
           Text(
             detail.album!,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Color(0xFF8A9B98), fontSize: 13),
+            style: MeloopTypography.lexend(
+              color: themeCtrl.cardMutedColor,
+              fontSize: 13,
+            ),
           ),
         ],
         if (detail.genres.isNotEmpty) ...[
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
           Wrap(
             alignment: WrapAlignment.center,
             spacing: 8,
@@ -385,10 +455,10 @@ class _MusicDetailScreenState extends State<MusicDetailScreen> {
               for (final genre in detail.genres)
                 Chip(
                   label: Text(genre),
-                  backgroundColor: const Color(0xFFE8F7F3),
-                  side: const BorderSide(color: Color(0xFFDCEEE9)),
-                  labelStyle: const TextStyle(
-                    color: Color(0xFF0D5C5E),
+                  backgroundColor: themeCtrl.softBadgeBgColor,
+                  side: BorderSide(color: themeCtrl.innerTileBorderColor),
+                  labelStyle: MeloopTypography.lexend(
+                    color: themeCtrl.softBadgeFgColor,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
@@ -397,20 +467,24 @@ class _MusicDetailScreenState extends State<MusicDetailScreen> {
           ),
         ],
         if (_supportsPreferences) ...[
-          const SizedBox(height: 24),
+          const SizedBox(height: 22),
           if (_preferenceError != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: TextButton.icon(
                 onPressed: _loadPreferenceStatus,
+                style: TextButton.styleFrom(
+                  foregroundColor: themeCtrl.accentLinkColor,
+                ),
                 icon: const Icon(Icons.refresh_rounded, size: 18),
                 label: Text(
                   'No pudimos consultar tus preferencias. Reintentar',
+                  style: MeloopTypography.lexend(fontSize: 12.5),
                 ),
               ),
             ),
           SizedBox(
-            height: 50,
+            height: 48,
             child: FilledButton.icon(
               onPressed:
                   _isInPreferences ||
@@ -436,12 +510,21 @@ class _MusicDetailScreenState extends State<MusicDetailScreen> {
                 _isInPreferences
                     ? 'En tus preferencias'
                     : 'Agregar a mis preferencias',
+                style: MeloopTypography.lexend(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
               ),
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF0D7771),
-                disabledBackgroundColor: const Color(0xFF9BC8C0),
+                backgroundColor: themeCtrl.primaryColor,
+                disabledBackgroundColor: themeCtrl.primaryColor.withValues(
+                  alpha: 0.45,
+                ),
+                foregroundColor: Colors.white,
+                disabledForegroundColor: Colors.white,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(15),
+                  borderRadius: BorderRadius.circular(24),
                 ),
               ),
             ),
@@ -449,31 +532,39 @@ class _MusicDetailScreenState extends State<MusicDetailScreen> {
         ],
         const SizedBox(height: 12),
         SizedBox(
-          height: 50,
+          height: 48,
           child: OutlinedButton.icon(
             onPressed: detail.externalUrl == null ? null : _openInSpotify,
-            icon: const Icon(Icons.open_in_new_rounded),
-            label: const Text('Abrir en Spotify'),
+            icon: const Icon(Icons.open_in_new_rounded, size: 19),
+            label: Text(
+              'Abrir en Spotify',
+              style: MeloopTypography.lexend(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
             style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFF0D5C5E),
-              side: const BorderSide(color: Color(0xFFBDE9E1)),
+              foregroundColor: themeCtrl.accentLinkColor,
+              side: BorderSide(color: themeCtrl.inputBorderColor),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(15),
+                borderRadius: BorderRadius.circular(24),
               ),
             ),
           ),
         ),
         if (_normalizedType == 'album' && detail.tracks.isNotEmpty) ...[
-          const SizedBox(height: 28),
-          const Text(
+          const SizedBox(height: 24),
+          Divider(height: 1, color: themeCtrl.cardDividerColor),
+          const SizedBox(height: 16),
+          Text(
             'Canciones del álbum',
-            style: TextStyle(
-              color: Color(0xFF183D3B),
-              fontSize: 17,
+            style: MeloopTypography.lexend(
+              color: themeCtrl.cardTitleColor,
+              fontSize: 16.5,
               fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           for (final track in detail.tracks)
             MusicTrackTile(track: track, onTap: () => _openNestedDetail(track)),
         ],
@@ -481,33 +572,69 @@ class _MusicDetailScreenState extends State<MusicDetailScreen> {
     );
   }
 
-  Widget _buildArtwork(MusicDetail detail) {
+  Widget _buildArtwork(MusicDetail detail, MeloopThemeController themeCtrl) {
     final image = detail.artworkUrl;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
-      child: SizedBox(
-        width: 220,
-        height: 220,
-        child: image == null
-            ? _artworkFallback()
-            : Image.network(
-                image,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => _artworkFallback(),
-              ),
+    const coverSize = 196.0;
+    final sleeve = Container(
+      width: coverSize,
+      height: coverSize,
+      decoration: BoxDecoration(
+        color: themeCtrl.placeholderBgColor,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.22),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
+      child: image == null || image.isEmpty
+          ? _artworkFallback(themeCtrl)
+          : Image.network(
+              image,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => _artworkFallback(themeCtrl),
+            ),
     );
+
+    if (_normalizedType == 'album') {
+      const vinylDiameter = coverSize * 0.88;
+      return SizedBox(
+        width: coverSize + vinylDiameter * 0.42,
+        height: coverSize,
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.centerLeft,
+          children: [
+            Positioned(
+              right: 0,
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  size: const Size.square(vinylDiameter),
+                  painter: _DetailVinylPainter(
+                    labelColor: themeCtrl.primaryColor,
+                  ),
+                ),
+              ),
+            ),
+            Positioned(left: 0, child: sleeve),
+          ],
+        ),
+      );
+    }
+
+    return sleeve;
   }
 
-  Widget _artworkFallback() {
+  Widget _artworkFallback(MeloopThemeController themeCtrl) {
     final icon = switch (_normalizedType) {
       'artist' => Icons.person_rounded,
       'album' => Icons.album_rounded,
       _ => Icons.music_note_rounded,
     };
     return ColoredBox(
-      color: const Color(0xFFE8F7F3),
-      child: Icon(icon, size: 94, color: const Color(0xFF0D7771)),
+      color: themeCtrl.placeholderBgColor,
+      child: Icon(icon, size: 84, color: themeCtrl.accentLinkColor),
     );
   }
 
@@ -523,6 +650,46 @@ class _MusicDetailScreenState extends State<MusicDetailScreen> {
       ),
     );
   }
+}
+
+class _DetailVinylPainter extends CustomPainter {
+  const _DetailVinylPainter({required this.labelColor});
+
+  final Color labelColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2;
+
+    canvas.drawCircle(
+      center.translate(-2, 3),
+      radius,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.28)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+    );
+    canvas.drawCircle(center, radius, Paint()..color = const Color(0xFF181E20));
+
+    final groovePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.85
+      ..color = Colors.white.withValues(alpha: 0.10);
+    for (final factor in const [0.88, 0.78, 0.68, 0.58, 0.48]) {
+      canvas.drawCircle(center, radius * factor, groovePaint);
+    }
+
+    canvas.drawCircle(center, radius * 0.33, Paint()..color = labelColor);
+    canvas.drawCircle(
+      center,
+      radius * 0.09,
+      Paint()..color = const Color(0xFFF3F6F6),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _DetailVinylPainter oldDelegate) =>
+      oldDelegate.labelColor != labelColor;
 }
 
 class MusicTrackDetailScreen extends StatelessWidget {
@@ -560,32 +727,33 @@ class _StateCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final themeCtrl = MeloopThemeController.instance;
     return Container(
+      constraints: const BoxConstraints(maxWidth: 380),
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: const Color(0xFFE4ECEA)),
+        color: themeCtrl.innerTileColor,
+        border: Border.all(color: themeCtrl.innerTileBorderColor),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            height: 52,
-            width: 52,
+            height: 48,
+            width: 48,
             decoration: BoxDecoration(
-              color: const Color(0xFFE8F7F3),
-              borderRadius: BorderRadius.circular(20),
+              color: themeCtrl.softBadgeBgColor,
+              borderRadius: BorderRadius.circular(14),
             ),
-            child: Icon(icon, color: const Color(0xFF0D7771), size: 30),
+            child: Icon(icon, color: themeCtrl.softBadgeFgColor, size: 26),
           ),
           const SizedBox(height: 12),
           Text(
             title,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Color(0xFF183D3B),
-              fontSize: 16,
+            style: MeloopTypography.lexend(
+              color: themeCtrl.cardTitleColor,
+              fontSize: 15,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -593,9 +761,9 @@ class _StateCard extends StatelessWidget {
           Text(
             message,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Color(0xFF788A86),
-              fontSize: 13,
+            style: MeloopTypography.lexend(
+              color: themeCtrl.cardMutedColor,
+              fontSize: 12.5,
               height: 1.45,
             ),
           ),

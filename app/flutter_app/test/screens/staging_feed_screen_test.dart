@@ -37,7 +37,7 @@ void main() {
         expect(request.url.path, '/v1/feed');
         expect(request.url.queryParameters, {'page': '1', 'limit': '5'});
         expect(request.headers['authorization'], 'Bearer staging-token');
-        expect(request.headers['x-user-id'], 'staging-user');
+        expect(request.headers.containsKey('x-user-id'), isFalse);
         return http.Response(
           jsonEncode({
             'page': 1,

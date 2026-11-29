@@ -616,15 +616,26 @@ class _AuthScreenState extends State<AuthScreen>
                     _recoveryMessage = null;
                     _authError = null;
                   }),
-            child: const Text(
+            child: Text(
               '¿Olvidaste tu contraseña?',
-              style: TextStyle(color: Color(0xFF56E4C8)),
+              style: MeloopTypography.lexend(
+                color: const Color(0xFF56E4C8),
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
         ),
         if (_recoveryMessage != null) ...[
           const SizedBox(height: 8),
-          Text(_recoveryMessage!, style: const TextStyle(color: Colors.white)),
+          Text(
+            _recoveryMessage!,
+            style: MeloopTypography.lexend(
+              color: Colors.white,
+              fontSize: 13,
+              height: 1.4,
+            ),
+          ),
         ],
         if (_authError != null) ...[
           const SizedBox(height: 16),
@@ -676,19 +687,47 @@ class _AuthScreenState extends State<AuthScreen>
         const SizedBox(height: 8),
         SizedBox(
           width: double.infinity,
+          height: 50,
           child: OutlinedButton.icon(
             onPressed: _isSubmitting ? null : _selectBirthDate,
-            icon: const Icon(Icons.calendar_today, color: Colors.white),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: const Color(0xFF172222),
+              side: BorderSide.none,
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            icon: const Icon(
+              Icons.calendar_today_rounded,
+              color: Color(0xFF00AF92),
+              size: 18,
+            ),
             label: Text(
               _birthDate == null
                   ? 'Seleccionar fecha'
                   : '${_birthDate!.day}/${_birthDate!.month}/${_birthDate!.year}',
-              style: const TextStyle(color: Colors.white),
+              style: MeloopTypography.lexend(
+                color: _birthDate == null
+                    ? const Color(0xFF7B8B8B)
+                    : const Color(0xFF172222),
+                fontSize: 15,
+              ),
             ),
           ),
         ),
-        if (_fieldErrorName == 'birth_date')
-          Text(_fieldError!, style: const TextStyle(color: Colors.white)),
+        if (_fieldErrorName == 'birth_date') ...[
+          const SizedBox(height: 6),
+          Text(
+            _fieldError!,
+            style: MeloopTypography.lexend(
+              color: const Color(0xFFFFD6D6),
+              fontSize: 12,
+            ),
+          ),
+        ],
         const SizedBox(height: 18),
         _fieldLabel('Contraseña:'),
         const SizedBox(height: 8),
@@ -707,7 +746,12 @@ class _AuthScreenState extends State<AuthScreen>
           _validPassword(_passwordController.text)
               ? 'Contraseña: cumple los requisitos'
               : 'Usa 8–72 bytes, mayúscula, minúscula y número.',
-          style: const TextStyle(color: Colors.white, fontSize: 12),
+          style: MeloopTypography.lexend(
+            color: _validPassword(_passwordController.text)
+                ? const Color(0xFF56E4C8)
+                : Colors.white.withValues(alpha: 0.82),
+            fontSize: 12,
+          ),
         ),
         if (_authError != null) ...[
           const SizedBox(height: 16),
@@ -743,7 +787,14 @@ class _AuthScreenState extends State<AuthScreen>
         ),
         const SizedBox(height: 16),
         if (_recoveryMessage != null) ...[
-          Text(_recoveryMessage!, style: const TextStyle(color: Colors.white)),
+          Text(
+            _recoveryMessage!,
+            style: MeloopTypography.lexend(
+              color: Colors.white,
+              fontSize: 13,
+              height: 1.4,
+            ),
+          ),
           const SizedBox(height: 16),
         ],
         if (!_resetMode) ...[
@@ -765,9 +816,12 @@ class _AuthScreenState extends State<AuthScreen>
             obscureText: true,
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'Usa 8–72 bytes, mayúscula, minúscula y número.',
-            style: TextStyle(color: Colors.white, fontSize: 12),
+            style: MeloopTypography.lexend(
+              color: Colors.white.withValues(alpha: 0.82),
+              fontSize: 12,
+            ),
           ),
           const SizedBox(height: 18),
           _fieldLabel('Confirmar contraseña:'),
@@ -797,9 +851,13 @@ class _AuthScreenState extends State<AuthScreen>
                       _resetMode = true;
                       _authError = null;
                     }),
-              child: const Text(
+              child: Text(
                 'Ya tengo un enlace',
-                style: TextStyle(color: Color(0xFF56E4C8)),
+                style: MeloopTypography.lexend(
+                  color: const Color(0xFF56E4C8),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ),
@@ -808,9 +866,13 @@ class _AuthScreenState extends State<AuthScreen>
             onPressed: _isSubmitting
                 ? null
                 : () => _switchMode(isRegister: false),
-            child: const Text(
+            child: Text(
               'Volver a iniciar sesión',
-              style: TextStyle(color: Color(0xFF56E4C8)),
+              style: MeloopTypography.lexend(
+                color: const Color(0xFF56E4C8),
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
         ),

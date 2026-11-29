@@ -11,12 +11,14 @@ import (
 )
 
 type mockProfileRepository struct {
-	getProfileFunc         func(ctx context.Context, userID string) (*models.ProfileResponse, error)
-	updateProfileFunc      func(ctx context.Context, userID string, profile *models.Profile) (*models.ProfileResponse, error)
-	getFullProfileDataFunc func(ctx context.Context, userID string) (*models.UserProfileData, error)
-	isBlockedFunc          func(ctx context.Context, user1ID, user2ID string) (bool, error)
-	isFriendFunc           func(ctx context.Context, user1ID, user2ID string) (bool, error)
-	updatedRecord          *models.Profile
+	getProfileFunc            func(ctx context.Context, userID string) (*models.ProfileResponse, error)
+	updateProfileFunc         func(ctx context.Context, userID string, profile *models.Profile) (*models.ProfileResponse, error)
+	getFullProfileDataFunc    func(ctx context.Context, userID string) (*models.UserProfileData, error)
+	isBlockedFunc             func(ctx context.Context, user1ID, user2ID string) (bool, error)
+	isFriendFunc              func(ctx context.Context, user1ID, user2ID string) (bool, error)
+	getFriendshipRelationFunc func(ctx context.Context, viewerID, targetID string) (*models.FriendshipRelation, error)
+	searchUsersFunc           func(ctx context.Context, viewerID, query string, limit int) ([]models.UserSearchItem, error)
+	updatedRecord             *models.Profile
 }
 
 func (m *mockProfileRepository) GetProfile(ctx context.Context, userID string) (*models.ProfileResponse, error) {
@@ -101,6 +103,27 @@ func (m *mockProfileRepository) IsFriend(ctx context.Context, user1ID, user2ID s
 		return m.isFriendFunc(ctx, user1ID, user2ID)
 	}
 	return false, nil
+}
+
+func (m *mockProfileRepository) GetFriendshipRelation(ctx context.Context, viewerID, targetID string) (*models.FriendshipRelation, error) {
+	if m.getFriendshipRelationFunc != nil {
+		return m.getFriendshipRelationFunc(ctx, viewerID, targetID)
+	}
+	isFriend, err := m.IsFriend(ctx, viewerID, targetID)
+	if err != nil {
+		return nil, err
+	}
+	if isFriend {
+		return &models.FriendshipRelation{Status: "friends", IDAmistad: "am-1"}, nil
+	}
+	return &models.FriendshipRelation{Status: "none"}, nil
+}
+
+func (m *mockProfileRepository) SearchUsers(ctx context.Context, viewerID, query string, limit int) ([]models.UserSearchItem, error) {
+	if m.searchUsersFunc != nil {
+		return m.searchUsersFunc(ctx, viewerID, query, limit)
+	}
+	return []models.UserSearchItem{}, nil
 }
 
 type mockMediaVerifier struct {
@@ -705,5 +728,67 @@ func TestProfileService_OptionalFieldsEmpty_NoError(t *testing.T) {
 	}
 	if third.Insignias == nil || third.ElementosEquipados == nil || third.InformacionMusical == nil {
 		t.Error("las listas y mapas opcionales no deben ser nulos")
+	}
+}
+
+func TestProfileService_GetThirdPartyProfile_IncludesRelationshipAndRequestPolicy(t *testing.T) {
+	profileRepo := &mockProfileRepository{
+		getFriendshipRelationFunc: func(ctx context.Context, viewerID, targetID string) (*models.FriendshipRelation, error) {
+			return &models.FriendshipRelation{
+				Status:    "pending_received",
+				IDAmistad: "req-42",
+			}, nil
+		},
+	}
+	privacyRepo := &mockPrivacyRepository{
+		configs: map[string]*models.ConfiguracionPrivacidad{
+			"usr-b": {
+				IDUsuario:                   "usr-b",
+				VisibilidadPerfil:           models.VisibilidadPrivado,
+				RecepcionSolicitudesAmistad: models.RecepcionTodos,
+			},
+		},
+	}
+	srv := services.NewProfileService(profileRepo, &mockUserRepository{}, &mockMediaVerifier{}, privacyRepo)
+
+	profile, err := srv.GetThirdPartyProfile(context.Background(), "usr-a", "usr-b")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !profile.PerfilPrivado {
+		t.Fatalf("expected private profile")
+	}
+	if profile.EstadoAmistad != "pending_received" || profile.IDAmistad != "req-42" {
+		t.Fatalf("expected pending_received / req-42, got %q / %q", profile.EstadoAmistad, profile.IDAmistad)
+	}
+	if profile.PuedeEnviarSolicitud == nil || *profile.PuedeEnviarSolicitud {
+		t.Fatalf("expected puede_enviar_solicitud=false when request already pending")
+	}
+}
+
+func TestProfileService_SearchUsers_ClampsLimitAndReturnsEmptySlice(t *testing.T) {
+	var seenLimit int
+	var seenQuery string
+	profileRepo := &mockProfileRepository{
+		searchUsersFunc: func(ctx context.Context, viewerID, query string, limit int) ([]models.UserSearchItem, error) {
+			seenLimit = limit
+			seenQuery = query
+			return nil, nil
+		},
+	}
+	srv := services.NewProfileService(profileRepo, &mockUserRepository{}, &mockMediaVerifier{})
+
+	resp, err := srv.SearchUsers(context.Background(), "usr-1", "  rock  ", 999)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if seenLimit != 50 {
+		t.Fatalf("expected limit clamped to 50, got %d", seenLimit)
+	}
+	if seenQuery != "rock" {
+		t.Fatalf("expected trimmed query 'rock', got %q", seenQuery)
+	}
+	if resp.Items == nil {
+		t.Fatalf("expected non-nil empty items slice")
 	}
 }

@@ -5,165 +5,41 @@ import '../theme/meloop_theme_controller.dart';
 import '../theme/meloop_typography.dart';
 import 'paper/stacked_paper_card.dart';
 
-/// Modelo de vista (solo frontend) para un amigo conectado en la barra lateral.
-///
-/// TODO(backend): Cuando el backend implemente presencia en tiempo real y el
-/// listado de amigos conectados (p. ej. vía social-service + WebSocketManager),
-/// mapear la respuesta JSON a este modelo con los campos sugeridos:
-/// ```json
-/// {
-///   "user_id": "uuid",
-///   "username": "NombreUsuario",
-///   "avatar_url": "https://...",
-///   "joined_label": "Se unió hace 20 minutos.",
-///   "friends_count": 12,
-///   "blogs_count": 4,
-///   "is_online": true
-/// }
-/// ```
 class OnlineFriendPreview {
   const OnlineFriendPreview({
     required this.username,
-    required this.joinedLabel,
-    required this.friendsCount,
-    required this.blogsCount,
+    required this.subtitle,
     this.userId,
-    this.isOnline = true,
+    this.avatarUrl,
+    this.isOnline = false,
   });
 
   final String? userId;
   final String username;
-  final String joinedLabel;
-  final int friendsCount;
-  final int blogsCount;
+  final String subtitle;
+  final String? avatarUrl;
   final bool isOnline;
 }
 
-/// Modelo de vista (solo frontend) para perfiles sugeridos según afinidad con
-/// las recomendaciones de Spotify del usuario autenticado.
-///
-/// TODO(backend): Reemplazar los datos estáticos con un endpoint de sugerencias
-/// basadas en Spotify (p. ej. `GET /v1/social/recommendations?source=spotify`
-/// o equivalente en el API Gateway) que devuelva perfiles ordenados por
-/// compatibilidad musical:
-/// ```json
-/// {
-///   "user_id": "uuid",
-///   "username": "NombreUsuario",
-///   "avatar_url": "https://...",
-///   "joined_label": "Se unió hace 20 minutos.",
-///   "friends_count": 0,
-///   "blogs_count": 0,
-///   "affinity_score": 0.92
-/// }
-/// ```
-class RecommendedProfilePreview {
-  const RecommendedProfilePreview({
-    required this.username,
-    required this.joinedLabel,
-    required this.friendsCount,
-    required this.blogsCount,
-    this.userId,
-  });
-
-  final String? userId;
-  final String username;
-  final String joinedLabel;
-  final int friendsCount;
-  final int blogsCount;
-}
-
-/// Barra lateral derecha reutilizable para escritorio con dos tarjetas de papel
-/// apilado (`assets/textures/paper.png`):
-/// 1. **Amigos conectados** (parte superior, papel con tinte menta suave).
-/// 2. **Perfiles que te podrían interesar** (parte inferior, basado en
-///    recomendaciones de Spotify, papel blanco).
-///
-/// TODO(backend): Para conectar esta barra al backend sin romper el diseño:
-/// - Inyectar `onlineFriends` y `recommendedProfiles` desde un controlador o
-///   `FutureBuilder`/`StreamBuilder` en la pantalla contenedora (o pasar un
-///   `ApiClient` opcional a este widget).
-/// - Mantener un estado de carga discreto dentro de cada tarjeta y un estado
-///   vacío amigable si el usuario aún no tiene amigos conectados o Spotify
-///   vinculado.
 class DesktopFriendsSidebar extends StatelessWidget {
   const DesktopFriendsSidebar({
     super.key,
-    this.onlineFriends = defaultOnlineFriends,
-    this.recommendedProfiles = defaultRecommendedProfiles,
+    this.onlineFriends = const [],
+    this.isLoadingFriends = false,
+    this.friendsError,
+    this.onRetryFriends,
     this.onSeeMoreOnlineTap,
     this.onSeeMoreRecommendedTap,
     this.onProfileTap,
   });
 
   final List<OnlineFriendPreview> onlineFriends;
-  final List<RecommendedProfilePreview> recommendedProfiles;
+  final bool isLoadingFriends;
+  final String? friendsError;
+  final VoidCallback? onRetryFriends;
   final VoidCallback? onSeeMoreOnlineTap;
   final VoidCallback? onSeeMoreRecommendedTap;
   final void Function(String username, String? userId)? onProfileTap;
-
-  // TODO(backend): Datos placeholder temporales de solo frontend. Eliminar o
-  // usar solo como fallback cuando existan los endpoints reales de presencia y
-  // recomendaciones de Spotify.
-  static const List<OnlineFriendPreview> defaultOnlineFriends = [
-    OnlineFriendPreview(
-      username: 'Usuario N°1',
-      joinedLabel: 'Se unió hace 20 minutos.',
-      friendsCount: 0,
-      blogsCount: 0,
-    ),
-    OnlineFriendPreview(
-      username: 'Usuario N°2',
-      joinedLabel: 'Se unió hace 20 minutos.',
-      friendsCount: 0,
-      blogsCount: 0,
-    ),
-    OnlineFriendPreview(
-      username: 'Usuario N°3',
-      joinedLabel: 'Se unió hace 20 minutos.',
-      friendsCount: 0,
-      blogsCount: 0,
-    ),
-    OnlineFriendPreview(
-      username: 'Usuario N°4',
-      joinedLabel: 'Se unió hace 20 minutos.',
-      friendsCount: 0,
-      blogsCount: 0,
-    ),
-  ];
-
-  static const List<RecommendedProfilePreview> defaultRecommendedProfiles = [
-    RecommendedProfilePreview(
-      username: 'Usuario N°1',
-      joinedLabel: 'Se unió hace 20 minutos.',
-      friendsCount: 0,
-      blogsCount: 0,
-    ),
-    RecommendedProfilePreview(
-      username: 'Usuario N°2',
-      joinedLabel: 'Se unió hace 20 minutos.',
-      friendsCount: 0,
-      blogsCount: 0,
-    ),
-    RecommendedProfilePreview(
-      username: 'Usuario N°3',
-      joinedLabel: 'Se unió hace 20 minutos.',
-      friendsCount: 0,
-      blogsCount: 0,
-    ),
-    RecommendedProfilePreview(
-      username: 'Usuario N°4',
-      joinedLabel: 'Se unió hace 20 minutos.',
-      friendsCount: 0,
-      blogsCount: 0,
-    ),
-    RecommendedProfilePreview(
-      username: 'Usuario N°5',
-      joinedLabel: 'Se unió hace 20 minutos.',
-      friendsCount: 0,
-      blogsCount: 0,
-    ),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -173,15 +49,15 @@ class DesktopFriendsSidebar extends StatelessWidget {
       builder: (context, _) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _buildOnlineFriendsCard(themeCtrl),
+          _buildFriendsCard(themeCtrl),
           const SizedBox(height: 22),
-          _buildRecommendedProfilesCard(),
+          _buildDiscoverPeopleCard(themeCtrl),
         ],
       ),
     );
   }
 
-  Widget _buildOnlineFriendsCard(MeloopThemeController themeCtrl) {
+  Widget _buildFriendsCard(MeloopThemeController themeCtrl) {
     final tint = themeCtrl.colorTheme == MeloopColorTheme.meloopTeal
         ? const Color(0xFFD9F7F0)
         : themeCtrl.colorTheme.softCardTint;
@@ -193,7 +69,7 @@ class DesktopFriendsSidebar extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            'Amigos conectados',
+            'Tus amigos',
             textAlign: TextAlign.center,
             style: MeloopTypography.lexend(
               fontSize: 16.5,
@@ -204,26 +80,70 @@ class DesktopFriendsSidebar extends StatelessWidget {
           const SizedBox(height: 10),
           Divider(height: 1, thickness: 1, color: themeCtrl.cardDividerColor),
           const SizedBox(height: 12),
-          for (final friend in onlineFriends)
-            _ProfilePreviewTile(
-              username: friend.username,
-              joinedLabel: friend.joinedLabel,
-              statsLabel:
-                  '${friend.friendsCount} amigos · ${friend.blogsCount} blogs',
-              showOnlineIndicator: friend.isOnline,
-              onTap: onProfileTap == null
-                  ? null
-                  : () => onProfileTap!(friend.username, friend.userId),
+          if (isLoadingFriends)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: themeCtrl.primaryColor,
+                ),
+              ),
+            )
+          else if (friendsError != null) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                friendsError!,
+                textAlign: TextAlign.center,
+                style: MeloopTypography.lexend(
+                  fontSize: 12,
+                  color: themeCtrl.cardMutedColor,
+                ),
+              ),
             ),
-          const SizedBox(height: 4),
-          _SidebarActionButton(label: 'Ver más', onPressed: onSeeMoreOnlineTap),
+            if (onRetryFriends != null)
+              TextButton(
+                onPressed: onRetryFriends,
+                child: const Text('Reintentar'),
+              ),
+          ] else if (onlineFriends.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Text(
+                'Aún no tienes amigos en tu red. Encuentra cuentas reales en la sección Amigos.',
+                textAlign: TextAlign.center,
+                style: MeloopTypography.lexend(
+                  fontSize: 12,
+                  color: themeCtrl.cardMutedColor,
+                  height: 1.4,
+                ),
+              ),
+            )
+          else
+            for (final friend in onlineFriends.take(5))
+              _ProfilePreviewTile(
+                username: friend.username,
+                subtitle: friend.subtitle,
+                avatarUrl: friend.avatarUrl,
+                showOnlineIndicator: friend.isOnline,
+                onTap: onProfileTap == null
+                    ? null
+                    : () => onProfileTap!(friend.username, friend.userId),
+              ),
+          const SizedBox(height: 6),
+          _SidebarActionButton(
+            label: onlineFriends.isEmpty ? 'Ir a Amigos' : 'Ver más',
+            onPressed: onSeeMoreOnlineTap,
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildRecommendedProfilesCard() {
-    final themeCtrl = MeloopThemeController.instance;
+  Widget _buildDiscoverPeopleCard(MeloopThemeController themeCtrl) {
     return StackedPaperCard(
       textureAsset: 'assets/textures/paper.png',
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
@@ -231,7 +151,7 @@ class DesktopFriendsSidebar extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            'Perfiles que te podrían interesar',
+            'Encuentra personas',
             textAlign: TextAlign.center,
             style: MeloopTypography.lexend(
               fontSize: 16,
@@ -242,29 +162,24 @@ class DesktopFriendsSidebar extends StatelessWidget {
           const SizedBox(height: 10),
           Divider(height: 1, thickness: 1, color: themeCtrl.cardDividerColor),
           const SizedBox(height: 12),
-          for (final profile in recommendedProfiles)
-            _ProfilePreviewTile(
-              username: profile.username,
-              joinedLabel: profile.joinedLabel,
-              statsLabel:
-                  '${profile.friendsCount} amigos · ${profile.blogsCount} blogs',
-              showOnlineIndicator: false,
-              onTap: onProfileTap == null
-                  ? null
-                  : () => onProfileTap!(profile.username, profile.userId),
-            ),
-          const SizedBox(height: 2),
+          Icon(
+            Icons.person_search_rounded,
+            size: 34,
+            color: themeCtrl.primaryColor,
+          ),
+          const SizedBox(height: 8),
           Text(
-            'En base a tus recomendaciones de Spotify',
+            'Busca perfiles reales en Meloop, envía solicitudes y gestiona tus amistades.',
             textAlign: TextAlign.center,
             style: MeloopTypography.lexend(
-              fontSize: 11.5,
+              fontSize: 12,
               color: themeCtrl.cardMutedColor,
+              height: 1.4,
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           _SidebarActionButton(
-            label: 'Ver más',
+            label: 'Buscar personas',
             onPressed: onSeeMoreRecommendedTap,
           ),
         ],
@@ -276,15 +191,15 @@ class DesktopFriendsSidebar extends StatelessWidget {
 class _ProfilePreviewTile extends StatelessWidget {
   const _ProfilePreviewTile({
     required this.username,
-    required this.joinedLabel,
-    required this.statsLabel,
+    required this.subtitle,
     required this.showOnlineIndicator,
+    this.avatarUrl,
     this.onTap,
   });
 
   final String username;
-  final String joinedLabel;
-  final String statsLabel;
+  final String subtitle;
+  final String? avatarUrl;
   final bool showOnlineIndicator;
   final VoidCallback? onTap;
 
@@ -292,6 +207,19 @@ class _ProfilePreviewTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final themeCtrl = MeloopThemeController.instance;
     final isDark = themeCtrl.isDarkCardStyle;
+    final url = avatarUrl?.trim();
+    final isNetworkUrl =
+        url != null && (url.startsWith('http://') || url.startsWith('https://'));
+
+    final placeholder = ColoredBox(
+      color: themeCtrl.placeholderBgColor,
+      child: Icon(
+        Icons.person,
+        size: 26,
+        color: themeCtrl.placeholderIconColor,
+      ),
+    );
+
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
@@ -318,10 +246,9 @@ class _ProfilePreviewTile extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             child: Row(
               children: [
-                // Avatar placeholder con marco cuadrado estilo foto
                 Container(
-                  width: 46,
-                  height: 46,
+                  width: 44,
+                  height: 44,
                   padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
                     color: isDark
@@ -337,14 +264,13 @@ class _ProfilePreviewTile extends StatelessWidget {
                             ),
                           ],
                   ),
-                  child: ColoredBox(
-                    color: themeCtrl.placeholderBgColor,
-                    child: Icon(
-                      Icons.person,
-                      size: 28,
-                      color: themeCtrl.placeholderIconColor,
-                    ),
-                  ),
+                  child: isNetworkUrl
+                      ? Image.network(
+                          url,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => placeholder,
+                        )
+                      : placeholder,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -364,16 +290,7 @@ class _ProfilePreviewTile extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        joinedLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: MeloopTypography.lexend(
-                          fontSize: 11,
-                          color: themeCtrl.cardSubtleMutedColor,
-                        ),
-                      ),
-                      Text(
-                        statsLabel,
+                        subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: MeloopTypography.lexend(
@@ -420,14 +337,14 @@ class _SidebarActionButton extends StatelessWidget {
         foregroundColor: Colors.white,
         elevation: 0,
         shadowColor: Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 34, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 10),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
       onPressed: onPressed,
       child: Text(
         label,
         style: MeloopTypography.lexend(
-          fontSize: 13.5,
+          fontSize: 13,
           fontWeight: FontWeight.w600,
           color: Colors.white,
         ),

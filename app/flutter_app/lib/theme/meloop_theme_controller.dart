@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../features/gamification/presentation/gamification_demo_controller.dart';
 import '../features/profile/models/profile_customization.dart';
@@ -116,7 +117,14 @@ class MeloopThemeController extends ChangeNotifier {
     if (!identical(_overrideOwner, owner)) return;
     _overrideOwner = null;
     _overrideConfig = null;
-    notifyListeners();
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        notifyListeners();
+      });
+    } else {
+      notifyListeners();
+    }
   }
 
   void applyServerPayload(Map<String, dynamic> json, {int? userLevel}) {

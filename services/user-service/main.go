@@ -60,8 +60,10 @@ func main() {
 	router.Use(logging.GinMiddleware(logger))
 	router.Use(httpresponse.GinRecoveryWithLogger(logger))
 
+	authMiddleware := controllers.AuthRequiredWithSessionValidation(sessionValidator)
+
 	musicPreferences := router.Group("/v1/music/preferences")
-	musicPreferences.Use(controllers.AuthRequiredWithSessionValidation(sessionValidator))
+	musicPreferences.Use(authMiddleware)
 	{
 		musicPreferences.GET("", musicPreferencesCtrl.Get)
 		musicPreferences.POST("", musicPreferencesCtrl.Add)
@@ -74,7 +76,7 @@ func main() {
 
 	// Rutas protegidas de gestión de cuenta (RF-05, RF-08, RF-09)
 	protected := router.Group("/users")
-	protected.Use(controllers.AuthRequired())
+	protected.Use(authMiddleware)
 	{
 		adminRoutes := protected.Group("/admin")
 		adminRoutes.Use(controllers.AdminRequired())
@@ -96,6 +98,7 @@ func main() {
 		protected.POST("/me/email", accountCtrl.RequestEmailChange)
 
 		// Consulta y edición de perfil (RF-06, RF-07)
+		protected.GET("/search", profileCtrl.SearchUsers)
 		protected.GET("/me/profile", profileCtrl.GetOwnProfile)
 		protected.GET("/me/perfil", profileCtrl.GetOwnProfile)
 		protected.GET("/:id/profile", profileCtrl.GetUserProfile)
@@ -123,9 +126,10 @@ func main() {
 
 	// Rutas protegidas versionadas v1 bajo /v1/users (RF-07, RF-08, RF-09)
 	v1Protected := router.Group("/v1/users")
-	v1Protected.Use(controllers.AuthRequired())
+	v1Protected.Use(authMiddleware)
 	{
 		// Consulta y edición de perfil (RF-06, RF-07)
+		v1Protected.GET("/search", profileCtrl.SearchUsers)
 		v1Protected.GET("/me/profile", profileCtrl.GetOwnProfile)
 		v1Protected.GET("/me/perfil", profileCtrl.GetOwnProfile)
 		v1Protected.GET("/:id/profile", profileCtrl.GetUserProfile)
@@ -137,6 +141,13 @@ func main() {
 		v1Protected.GET("/me/inventory", inventoryCtrl.GetInventory)
 		v1Protected.PUT("/me/inventory/:id/equip", inventoryCtrl.EquipReward)
 		v1Protected.PUT("/me/inventory/:id/unequip", inventoryCtrl.UnequipReward)
+	}
+
+	// Búsqueda real de usuarios bajo /v1/search/users
+	v1Search := router.Group("/v1/search")
+	v1Search.Use(authMiddleware)
+	{
+		v1Search.GET("/users", profileCtrl.SearchUsers)
 	}
 
 	logger.Info("service_listening", "port", cfg.Port)

@@ -9,6 +9,7 @@ import '../../../core/navigation/desktop_navigation_shell.dart';
 import '../../../core/navigation/responsive_navigation_shell.dart';
 import '../../../models/feed_data.dart';
 import '../../../models/music_preferences.dart';
+import '../../../models/social_profile.dart';
 import '../../../screens/friends_screen.dart';
 import '../../../services/api_client.dart';
 import '../../../services/auth_session.dart';
@@ -77,10 +78,15 @@ class _ProfileScreenState extends State<ProfileScreen>
   // Estados del perfil: own, public, private, blocked
   late String _profileStatus;
   late String _displayUsername;
-  String _biography =
-      'Hola gente, me gusta mucho la música ambiental y la música rapidísima '
-      'con mucho bajo, también el jazz fusión y otras cosas más.\n'
-      'Al igual que muchos soy re fan de los gatos.';
+  String _biography = '';
+  String? _avatarUrl;
+
+  SocialUserProfile? _remoteProfile;
+  bool _isLoadingProfile = false;
+  String? _profileError;
+  List<SocialFriend> _friendsList = const [];
+  bool _isLoadingFriends = false;
+  bool _isUpdatingFriendship = false;
 
   final TextEditingController _usernameController = TextEditingController();
   final TextEditingController _bioController = TextEditingController();
@@ -94,20 +100,16 @@ class _ProfileScreenState extends State<ProfileScreen>
   String? _favoriteArtistsError;
   int _favoriteArtistsRequest = 0;
 
-  static const List<({String id, String name, bool online})> _profileFriends = [
-    (id: '1', name: 'Vicente', online: true),
-    (id: '2', name: 'Andrea', online: true),
-    (id: '3', name: 'Felipe', online: true),
-    (id: '4', name: 'Valentina', online: false),
-  ];
-
   ProfileCustomizationConfig get _activeConfig => _profileStatus == 'own'
       ? MeloopThemeController.instance.ownConfig
       : (widget.initialCustomization ?? const ProfileCustomizationConfig());
 
+  String? get _currentSessionUserId =>
+      _apiClient.currentUserId ?? AuthSession.shared.user?.id;
+
   bool get _isOwnMusicProfile {
     if (widget.userId != null) {
-      return AuthSession.shared.user?.id == widget.userId;
+      return _currentSessionUserId == widget.userId;
     }
     return widget.username == null;
   }
@@ -123,6 +125,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
     _displayUsername =
         widget.username ??
+        _apiClient.currentUsername ??
         AuthSession.shared.user?.username ??
         'Nombre.de.usuario';
     _usernameController.text = _displayUsername;
@@ -147,7 +150,12 @@ class _ProfileScreenState extends State<ProfileScreen>
       _editorInitialTab = ProfileEditorTab.decorations;
     }
 
-    if (_profileStatus == 'own' || _profileStatus == 'public') {
+    if (_profileStatus == 'own') {
+      _loadOwnProfileAndFriends();
+      _fetchInitialPosts();
+    } else if (widget.userId != null && widget.userId!.trim().isNotEmpty) {
+      _loadThirdPartyProfile();
+    } else if (_profileStatus == 'public') {
       _fetchInitialPosts();
     } else {
       _isInitialLoading = false;
@@ -168,18 +176,372 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   void _determineProfileStatus() {
-    if (widget.userId != null && widget.userId == AuthSession.shared.user?.id) {
+    final currentUserId = _currentSessionUserId;
+    if (widget.userId != null &&
+        currentUserId != null &&
+        widget.userId == currentUserId) {
       _profileStatus = 'own';
-    } else if (widget.username == 'UsuarioPrivado') {
-      _profileStatus = 'private';
-    } else if (widget.username == 'UsuarioBloqueado') {
-      _profileStatus = 'blocked';
     } else if (widget.username == null && widget.userId == null) {
       _profileStatus = 'own';
-    } else if (widget.username == 'MiUsuario') {
+    } else if (widget.username == 'MiUsuario' && widget.userId == null) {
       _profileStatus = 'own';
     } else {
       _profileStatus = 'public';
+    }
+  }
+
+  Future<void> _loadOwnProfileAndFriends() async {
+    if (mounted) setState(() => _isLoadingFriends = true);
+    try {
+      final profileResp = await _apiClient.getOwnProfile();
+      final profile = profileResp.data;
+      if (mounted && profile != null) {
+        setState(() {
+          _remoteProfile = profile;
+          if (profile.username.isNotEmpty) {
+            _displayUsername = profile.username;
+            _usernameController.text = profile.username;
+          }
+          _biography = profile.biography;
+          _bioController.text = profile.biography;
+          _avatarUrl = profile.avatarUrl;
+        });
+      }
+    } catch (_) {
+      // Mantiene datos locales de sesión si el backend no está disponible.
+    }
+
+    try {
+      final friendsResp = await _apiClient.getSocialFriends();
+      if (!mounted) return;
+      setState(() {
+        _friendsList = friendsResp.data ?? const <SocialFriend>[];
+        _isLoadingFriends = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isLoadingFriends = false);
+    }
+  }
+
+  Future<void> _loadThirdPartyProfile() async {
+    final targetId = widget.userId?.trim();
+    if (targetId == null || targetId.isEmpty) return;
+
+    if (mounted) {
+      setState(() {
+        _isLoadingProfile = true;
+        _profileError = null;
+      });
+    }
+
+    try {
+      final response = await _apiClient.getUserProfile(targetId);
+      final profile = response.data;
+      if (!mounted) return;
+      if (profile == null) {
+        setState(() {
+          _isLoadingProfile = false;
+          _profileStatus = 'blocked';
+          _isInitialLoading = false;
+        });
+        return;
+      }
+
+      setState(() {
+        _remoteProfile = profile;
+        _displayUsername = profile.username;
+        _biography = profile.biography;
+        _avatarUrl = profile.avatarUrl;
+        _profileStatus = profile.isPrivate ? 'private' : 'public';
+        _isLoadingProfile = false;
+        _profileError = null;
+      });
+
+      if (!profile.isPrivate) {
+        await _fetchInitialPosts();
+      } else if (mounted) {
+        setState(() => _isInitialLoading = false);
+      }
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      if (error.statusCode == 404 || error.statusCode == 403) {
+        setState(() {
+          _profileStatus = 'blocked';
+          _isLoadingProfile = false;
+          _profileError = null;
+          _isInitialLoading = false;
+        });
+      } else {
+        setState(() {
+          _isLoadingProfile = false;
+          _profileError = error.message;
+          _isInitialLoading = false;
+        });
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isLoadingProfile = false;
+        _profileError = 'No se pudo cargar este perfil. Inténtalo de nuevo.';
+        _isInitialLoading = false;
+      });
+    }
+  }
+
+  Future<void> _sendFriendRequest() async {
+    final targetId = widget.userId?.trim();
+    if (targetId == null || targetId.isEmpty || _isUpdatingFriendship) return;
+    setState(() => _isUpdatingFriendship = true);
+    try {
+      final resp = await _apiClient.sendFriendRequest(targetId);
+      final createdId = resp.data?['id_amistad']?.toString().trim();
+      if (!mounted) return;
+      setState(() {
+        _isUpdatingFriendship = false;
+        _remoteProfile =
+            (_remoteProfile ??
+                    SocialUserProfile(id: targetId, username: _displayUsername))
+                .copyWith(
+                  friendshipStatus: 'pending_sent',
+                  friendshipId: createdId,
+                  canSendFriendRequest: false,
+                );
+      });
+      showMeloopToastPill(
+        context,
+        message: 'Solicitud enviada a $_displayUsername',
+        icon: Icons.person_add_alt_1_rounded,
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isUpdatingFriendship = false);
+      showMeloopToastPill(
+        context,
+        message: error.message,
+        icon: Icons.error_outline_rounded,
+      );
+    }
+  }
+
+  Future<void> _cancelFriendRequest() async {
+    final targetId = widget.userId?.trim();
+    if (targetId == null || targetId.isEmpty || _isUpdatingFriendship) return;
+    setState(() => _isUpdatingFriendship = true);
+    try {
+      var requestId = _remoteProfile?.friendshipId;
+      if (requestId == null || requestId.isEmpty) {
+        final sent = await _apiClient.getSentFriendRequests();
+        requestId = sent.data
+            ?.where((r) => r.receiverId == targetId)
+            .firstOrNull
+            ?.id;
+      }
+      if (requestId == null || requestId.isEmpty) {
+        throw const ApiException(
+          message: 'No se encontró la solicitud enviada para cancelar.',
+        );
+      }
+      await _apiClient.cancelFriendRequest(requestId);
+      if (!mounted) return;
+      setState(() {
+        _isUpdatingFriendship = false;
+        _remoteProfile = _remoteProfile?.copyWith(
+          friendshipStatus: 'none',
+          clearFriendshipId: true,
+          canSendFriendRequest: true,
+        );
+      });
+      showMeloopToastPill(
+        context,
+        message: 'Solicitud cancelada',
+        icon: Icons.undo_rounded,
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isUpdatingFriendship = false);
+      showMeloopToastPill(
+        context,
+        message: error.message,
+        icon: Icons.error_outline_rounded,
+      );
+    }
+  }
+
+  Future<void> _respondFriendRequest({required bool accepted}) async {
+    final targetId = widget.userId?.trim();
+    if (targetId == null || targetId.isEmpty || _isUpdatingFriendship) return;
+    setState(() => _isUpdatingFriendship = true);
+    try {
+      var requestId = _remoteProfile?.friendshipId;
+      if (requestId == null || requestId.isEmpty) {
+        final received = await _apiClient.getReceivedFriendRequests();
+        requestId = received.data
+            ?.where((r) => r.senderId == targetId)
+            .firstOrNull
+            ?.id;
+      }
+      if (requestId == null || requestId.isEmpty) {
+        throw const ApiException(
+          message: 'No se encontró la solicitud de amistad pendiente.',
+        );
+      }
+      if (accepted) {
+        await _apiClient.acceptFriendRequest(requestId);
+      } else {
+        await _apiClient.rejectFriendRequest(requestId);
+      }
+      if (!mounted) return;
+      setState(() => _isUpdatingFriendship = false);
+      showMeloopToastPill(
+        context,
+        message: accepted
+            ? 'Ahora tú y $_displayUsername son amigos'
+            : 'Solicitud rechazada',
+        icon: accepted ? Icons.check_rounded : Icons.close_rounded,
+      );
+      await _loadThirdPartyProfile();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isUpdatingFriendship = false);
+      showMeloopToastPill(
+        context,
+        message: error.message,
+        icon: Icons.error_outline_rounded,
+      );
+    }
+  }
+
+  Future<void> _confirmRemoveFriendFromProfile() async {
+    final targetId = widget.userId?.trim();
+    if (targetId == null || targetId.isEmpty || _isUpdatingFriendship) return;
+    final themeCtrl = MeloopThemeController.instance;
+    final isDark = themeCtrl.isDarkCardStyle;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: isDark ? const Color(0xFF1A2230) : Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(
+          'Eliminar amigo',
+          style: MeloopTypography.lexend(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            color: themeCtrl.cardTitleColor,
+          ),
+        ),
+        content: Text(
+          '¿Seguro que quieres eliminar a $_displayUsername de tu lista de amigos?',
+          style: MeloopTypography.lexend(
+            fontSize: 13.5,
+            color: themeCtrl.cardMutedColor,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFE04848),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isUpdatingFriendship = true);
+    try {
+      await _apiClient.removeFriend(_remoteProfile?.friendshipId ?? targetId);
+      if (!mounted) return;
+      setState(() => _isUpdatingFriendship = false);
+      showMeloopToastPill(
+        context,
+        message: '$_displayUsername eliminado de amigos',
+        icon: Icons.person_remove_outlined,
+      );
+      await _loadThirdPartyProfile();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isUpdatingFriendship = false);
+      showMeloopToastPill(
+        context,
+        message: error.message,
+        icon: Icons.error_outline_rounded,
+      );
+    }
+  }
+
+  Future<void> _confirmBlockUser() async {
+    final targetId = widget.userId?.trim();
+    if (targetId == null || targetId.isEmpty || _isUpdatingFriendship) return;
+    final themeCtrl = MeloopThemeController.instance;
+    final isDark = themeCtrl.isDarkCardStyle;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: isDark ? const Color(0xFF1A2230) : Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(
+          'Bloquear usuario',
+          style: MeloopTypography.lexend(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            color: themeCtrl.cardTitleColor,
+          ),
+        ),
+        content: Text(
+          'Al bloquear a $_displayUsername se eliminará cualquier amistad o solicitud activa y ninguno podrá ver el perfil del otro.',
+          style: MeloopTypography.lexend(
+            fontSize: 13.5,
+            color: themeCtrl.cardMutedColor,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFE04848),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Bloquear'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isUpdatingFriendship = true);
+    try {
+      await _apiClient.blockUser(targetId);
+      if (!mounted) return;
+      setState(() {
+        _isUpdatingFriendship = false;
+        _profileStatus = 'blocked';
+        _posts.clear();
+      });
+      showMeloopToastPill(
+        context,
+        message: 'Has bloqueado a $_displayUsername',
+        icon: Icons.block_rounded,
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isUpdatingFriendship = false);
+      showMeloopToastPill(
+        context,
+        message: error.message,
+        icon: Icons.error_outline_rounded,
+      );
     }
   }
 
@@ -587,7 +949,29 @@ class _ProfileScreenState extends State<ProfileScreen>
       return;
     }
     Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => const FriendsScreen()),
+      MaterialPageRoute<void>(
+        builder: (_) => FriendsScreen(apiClient: _apiClient),
+      ),
+    );
+  }
+
+  void _openFriendProfile(SocialFriend friend) {
+    final desktopShell = DesktopShellScope.maybeOf(context);
+    if (desktopShell != null) {
+      desktopShell.openProfile(
+        username: friend.username,
+        userId: friend.userId,
+      );
+      return;
+    }
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ProfileScreen(
+          username: friend.username,
+          userId: friend.userId,
+          apiClient: _apiClient,
+        ),
+      ),
     );
   }
 
@@ -763,6 +1147,12 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Widget _buildDesktopStructuredContent(ProfileCustomizationConfig config) {
+    if (_isLoadingProfile) {
+      return _buildProfileLoadingState(config);
+    }
+    if (_profileError != null) {
+      return _buildProfileErrorState(config);
+    }
     if (_profileStatus == 'blocked') {
       return Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -822,7 +1212,10 @@ class _ProfileScreenState extends State<ProfileScreen>
                   widget.userId != null &&
                   widget.userId!.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                MutualFriendsRow(targetUserId: widget.userId!),
+                MutualFriendsRow(
+                  targetUserId: widget.userId!,
+                  apiClient: _apiClient,
+                ),
               ],
               const SizedBox(height: 16),
               if (_profileStatus == 'private')
@@ -908,7 +1301,11 @@ class _ProfileScreenState extends State<ProfileScreen>
                   ),
                 ),
                 const SizedBox(height: 16),
-                if (_profileStatus == 'blocked')
+                if (_isLoadingProfile)
+                  _buildProfileLoadingState(config)
+                else if (_profileError != null)
+                  _buildProfileErrorState(config)
+                else if (_profileStatus == 'blocked')
                   _buildBlockedState(config)
                 else ...[
                   _buildLevelCard(config),
@@ -918,7 +1315,10 @@ class _ProfileScreenState extends State<ProfileScreen>
                       widget.userId != null &&
                       widget.userId!.isNotEmpty) ...[
                     const SizedBox(height: 10),
-                    MutualFriendsRow(targetUserId: widget.userId!),
+                    MutualFriendsRow(
+                      targetUserId: widget.userId!,
+                      apiClient: _apiClient,
+                    ),
                   ],
                   const SizedBox(height: 16),
                   if (_profileStatus == 'private')
@@ -1163,14 +1563,27 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Widget _buildFramedAvatar(ProfileBorderStyle border, Color accent) {
-    const photo = AspectRatio(
+    final avatarUrl = _avatarUrl?.trim();
+    final hasNetworkAvatar =
+        avatarUrl != null &&
+        (avatarUrl.startsWith('http://') || avatarUrl.startsWith('https://'));
+
+    const placeholder = MeloopImagePlaceholder(
+      iconSize: 48,
+      backgroundColor: Color(0xFFE7EEEC),
+      iconColor: Color(0xFF7B908D),
+      borderColor: null,
+    );
+
+    final photo = AspectRatio(
       aspectRatio: 1.0,
-      child: MeloopImagePlaceholder(
-        iconSize: 48,
-        backgroundColor: Color(0xFFE7EEEC),
-        iconColor: Color(0xFF7B908D),
-        borderColor: null,
-      ),
+      child: hasNetworkAvatar
+          ? Image.network(
+              avatarUrl,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => placeholder,
+            )
+          : placeholder,
     );
 
     switch (border) {
@@ -1365,9 +1778,15 @@ class _ProfileScreenState extends State<ProfileScreen>
     final placedStickers = config.stickers.length;
     final decorationsCount = config.equippedDecorationsCount;
 
+    final friendsCount = _profileStatus == 'own'
+        ? (_friendsList.isNotEmpty
+              ? _friendsList.length
+              : (_remoteProfile?.friendsCount ?? 0))
+        : (_remoteProfile?.friendsCount ?? 0);
+
     final pills = <Widget>[
       _statCapsule(
-        'Amigos: ${_profileFriends.length}',
+        'Amigos: $friendsCount',
         config,
         onTap: _openFriendsSection,
       ),
@@ -1386,6 +1805,12 @@ class _ProfileScreenState extends State<ProfileScreen>
             : null,
       ),
     ];
+
+    final relationshipStatus =
+        _remoteProfile?.friendshipStatus ?? 'none';
+    final canSend = _remoteProfile?.canSendFriendRequest ?? true;
+    final hasTargetUserId =
+        widget.userId != null && widget.userId!.trim().isNotEmpty;
 
     final actions = <Widget>[
       if (_profileStatus == 'own') ...[
@@ -1422,7 +1847,7 @@ class _ProfileScreenState extends State<ProfileScreen>
           onPressed: () => Navigator.push(
             context,
             MaterialPageRoute<void>(
-              builder: (_) => SavedPostsScreen(apiClient: widget.apiClient),
+              builder: (_) => SavedPostsScreen(apiClient: _apiClient),
             ),
           ),
           icon: Icon(Icons.bookmark_border_rounded, color: accent, size: 16),
@@ -1435,33 +1860,146 @@ class _ProfileScreenState extends State<ProfileScreen>
             ),
           ),
         ),
-      ] else
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-            backgroundColor: accent,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(22),
+      ] else if (hasTargetUserId) ...[
+        if (relationshipStatus == 'friends') ...[
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              backgroundColor: Colors.white.withValues(alpha: 0.94),
+              foregroundColor: const Color(0xFFD94444),
+              side: const BorderSide(color: Color(0xFFF2B6B6)),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+              ),
+            ),
+            onPressed: _isUpdatingFriendship
+                ? null
+                : _confirmRemoveFriendFromProfile,
+            icon: const Icon(Icons.person_remove_outlined, size: 16),
+            label: Text(
+              'Eliminar amigo',
+              style: MeloopTypography.lexend(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
-          onPressed: () {
-            showMeloopToastPill(
-              context,
-              message: 'Solicitud enviada a $_displayUsername',
-              icon: Icons.person_add_alt_1_rounded,
-            );
-          },
-          icon: const Icon(Icons.person_add_alt_1_rounded, size: 16),
-          label: Text(
-            'Añadir amigo',
-            style: MeloopTypography.lexend(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
+        ] else if (relationshipStatus == 'pending_sent') ...[
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              backgroundColor: Colors.white.withValues(alpha: 0.94),
+              foregroundColor: const Color(0xFF475569),
+              side: const BorderSide(color: Color(0xFFCBD5E1)),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+              ),
             ),
+            onPressed: _isUpdatingFriendship ? null : _cancelFriendRequest,
+            icon: const Icon(Icons.undo_rounded, size: 16),
+            label: Text(
+              'Cancelar solicitud',
+              style: MeloopTypography.lexend(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ] else if (relationshipStatus == 'pending_received') ...[
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+              ),
+            ),
+            onPressed: _isUpdatingFriendship
+                ? null
+                : () => _respondFriendRequest(accepted: true),
+            icon: const Icon(Icons.check_rounded, size: 16),
+            label: Text(
+              'Aceptar solicitud',
+              style: MeloopTypography.lexend(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              backgroundColor: Colors.white.withValues(alpha: 0.94),
+              foregroundColor: const Color(0xFF475569),
+              side: const BorderSide(color: Color(0xFFCBD5E1)),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+              ),
+            ),
+            onPressed: _isUpdatingFriendship
+                ? null
+                : () => _respondFriendRequest(accepted: false),
+            child: Text(
+              'Rechazar',
+              style: MeloopTypography.lexend(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ] else if (canSend) ...[
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+              ),
+            ),
+            onPressed: _isUpdatingFriendship ? null : _sendFriendRequest,
+            icon: _isUpdatingFriendship
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.person_add_alt_1_rounded, size: 16),
+            label: Text(
+              'Añadir amigo',
+              style: MeloopTypography.lexend(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ] else ...[
+          _statCapsule('No acepta solicitudes', config),
+        ],
+        Tooltip(
+          message: 'Bloquear usuario',
+          child: OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              backgroundColor: Colors.white.withValues(alpha: 0.92),
+              foregroundColor: const Color(0xFF64748B),
+              side: const BorderSide(color: Color(0xFFD5E1DF)),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              minimumSize: const Size(0, 38),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+              ),
+            ),
+            onPressed: _isUpdatingFriendship ? null : _confirmBlockUser,
+            child: const Icon(Icons.block_rounded, size: 17),
           ),
         ),
+      ],
     ];
 
     return Wrap(
@@ -1579,23 +2117,76 @@ class _ProfileScreenState extends State<ProfileScreen>
             ),
             const SizedBox(height: 12),
             if (!_isOwnMusicProfile)
-              const Text(
-                'Las preferencias de otros usuarios aún no están disponibles.',
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'Las preferencias de otros usuarios aún no están disponibles.',
+                  textAlign: TextAlign.center,
+                  style: MeloopTypography.lexend(
+                    fontSize: 12.5,
+                    color: isDark ? Colors.white70 : const Color(0xFF6B7777),
+                  ),
+                ),
               )
             else if (_isLoadingFavoriteArtists)
-              const CircularProgressIndicator()
-            else if (_favoriteArtistsError != null)
-              Column(
-                children: [
-                  Text(_favoriteArtistsError!, textAlign: TextAlign.center),
-                  TextButton(
-                    onPressed: _loadFavoriteArtists,
-                    child: const Text('Reintentar preferencias'),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: accent,
                   ),
-                ],
+                ),
+              )
+            else if (_favoriteArtistsError != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  children: [
+                    Text(
+                      _favoriteArtistsError!,
+                      textAlign: TextAlign.center,
+                      style: MeloopTypography.lexend(
+                        fontSize: 12.5,
+                        color: isDark
+                            ? Colors.white70
+                            : const Color(0xFF6B7777),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    TextButton.icon(
+                      onPressed: _loadFavoriteArtists,
+                      style: TextButton.styleFrom(
+                        foregroundColor: isDark
+                            ? config.colorTheme.headerTop
+                            : config.colorTheme.pillTrack,
+                      ),
+                      icon: const Icon(Icons.refresh_rounded, size: 16),
+                      label: Text(
+                        'Reintentar preferencias',
+                        style: MeloopTypography.lexend(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               )
             else if (_favoriteArtists.isEmpty)
-              const Text('Aún no agregas artistas a tus preferencias.')
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'Aún no agregas artistas a tus preferencias.',
+                  textAlign: TextAlign.center,
+                  style: MeloopTypography.lexend(
+                    fontSize: 12.5,
+                    color: isDark ? Colors.white70 : const Color(0xFF6B7777),
+                  ),
+                ),
+              )
             else
               LayoutBuilder(
                 builder: (context, constraints) {
@@ -1671,6 +2262,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     MusicPreference artist,
     ProfileCustomizationConfig config,
   ) {
+    final themeCtrl = MeloopThemeController.instance;
     final isDark = config.appStyle == MeloopAppStyle.neonNight;
     return Material(
       color: isDark
@@ -1695,18 +2287,22 @@ class _ProfileScreenState extends State<ProfileScreen>
                   width: 40,
                   height: 40,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const MeloopImagePlaceholder(
+                  errorBuilder: (_, _, _) => MeloopImagePlaceholder(
                     width: 40,
                     height: 40,
                     iconSize: 18,
+                    backgroundColor: themeCtrl.placeholderBgColor,
+                    iconColor: themeCtrl.placeholderIconColor,
                     borderColor: null,
                   ),
                 )
               else
-                const MeloopImagePlaceholder(
+                MeloopImagePlaceholder(
                   width: 40,
                   height: 40,
                   iconSize: 18,
+                  backgroundColor: themeCtrl.placeholderBgColor,
+                  iconColor: themeCtrl.placeholderIconColor,
                   borderColor: null,
                 ),
               const SizedBox(width: 10),
@@ -1834,6 +2430,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   Widget _buildFriendsCard(ProfileCustomizationConfig config) {
     final accent = config.colorTheme.primary;
     final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final previewFriends = _friendsList.take(4).toList();
 
     return StackedPaperCard(
       textureAsset: 'assets/textures/paper.png',
@@ -1851,66 +2448,92 @@ class _ProfileScreenState extends State<ProfileScreen>
             ),
           ),
           const SizedBox(height: 10),
-          for (final friend in _profileFriends)
+          if (_profileStatus != 'own')
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Material(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.06)
-                    : Colors.white,
-                child: InkWell(
-                  onTap: _openFriendsSection,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      border: Border.all(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.12)
-                            : const Color(0xFFE0ECE9),
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                '${_remoteProfile?.friendsCount ?? 0} amigos en Meloop',
+                textAlign: TextAlign.center,
+                style: MeloopTypography.lexend(
+                  fontSize: 12.5,
+                  color: isDark ? Colors.white70 : const Color(0xFF5D7675),
+                ),
+              ),
+            )
+          else if (_isLoadingFriends)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: accent,
+                ),
+              ),
+            )
+          else if (previewFriends.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'Aún no tienes amigos agregados.',
+                textAlign: TextAlign.center,
+                style: MeloopTypography.lexend(
+                  fontSize: 12.5,
+                  color: isDark ? Colors.white70 : const Color(0xFF5D7675),
+                ),
+              ),
+            )
+          else
+            for (final friend in previewFriends)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Material(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.06)
+                      : Colors.white,
+                  child: InkWell(
+                    onTap: () => _openFriendProfile(friend),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
                       ),
-                    ),
-                    child: Row(
-                      children: [
-                        const MeloopImagePlaceholder(
-                          width: 34,
-                          height: 34,
-                          iconSize: 16,
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.12)
+                              : const Color(0xFFE0ECE9),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            friend.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            // Regla tipográfica: usuarios en listas usan Lexend Bold
-                            style: MeloopTypography.lexend(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: isDark
-                                  ? Colors.white
-                                  : const Color(0xFF1A2525),
+                      ),
+                      child: Row(
+                        children: [
+                          const MeloopImagePlaceholder(
+                            width: 34,
+                            height: 34,
+                            iconSize: 16,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              friend.username,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: MeloopTypography.lexend(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? Colors.white
+                                    : const Color(0xFF1A2525),
+                              ),
                             ),
                           ),
-                        ),
-                        Container(
-                          width: 9,
-                          height: 9,
-                          decoration: BoxDecoration(
-                            color: friend.online
-                                ? const Color(0xFF22C55E)
-                                : const Color(0xFF9CA3AF),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
           const SizedBox(height: 4),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -2127,22 +2750,92 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   // ---------------------------------------------------------------------------
-  // ESTADOS ESPECIALES (PRIVADO / BLOQUEADO)
+  // ESTADOS ESPECIALES (CARGANDO / ERROR / PRIVADO / BLOQUEADO)
   // ---------------------------------------------------------------------------
-  Widget _buildBlockedState(ProfileCustomizationConfig config) {
+  Widget _buildProfileLoadingState(ProfileCustomizationConfig config) {
+    final isDark = config.appStyle == MeloopAppStyle.neonNight;
     return StackedPaperCard(
       textureAsset: 'assets/textures/paper.png',
       padding: const EdgeInsets.all(42),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.no_accounts_rounded, size: 58, color: Colors.grey[400]),
+          CircularProgressIndicator(color: config.colorTheme.primary),
+          const SizedBox(height: 16),
+          Text(
+            'Cargando perfil...',
+            style: MeloopTypography.lexend(
+              fontSize: 14,
+              color: isDark ? Colors.white70 : const Color(0xFF5D7675),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProfileErrorState(ProfileCustomizationConfig config) {
+    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    return StackedPaperCard(
+      textureAsset: 'assets/textures/paper.png',
+      padding: const EdgeInsets.all(42),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.cloud_off_rounded,
+            size: 52,
+            color: isDark ? Colors.white38 : Colors.grey[400],
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'No se pudo cargar el perfil',
+            style: MeloopTypography.lexend(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              color: isDark ? Colors.white : const Color(0xFF1A2525),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _profileError ?? 'Ocurrió un error al consultar el perfil.',
+            textAlign: TextAlign.center,
+            style: MeloopTypography.lexend(
+              fontSize: 13,
+              color: isDark ? Colors.white70 : const Color(0xFF6B7E7C),
+            ),
+          ),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: _loadThirdPartyProfile,
+            icon: const Icon(Icons.refresh_rounded, size: 16),
+            label: const Text('Reintentar'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBlockedState(ProfileCustomizationConfig config) {
+    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    return StackedPaperCard(
+      textureAsset: 'assets/textures/paper.png',
+      padding: const EdgeInsets.all(42),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.no_accounts_rounded,
+            size: 58,
+            color: isDark ? Colors.white38 : Colors.grey[400],
+          ),
           const SizedBox(height: 16),
           Text(
             'Esta cuenta no está disponible',
             style: MeloopTypography.lexend(
               fontSize: 18,
               fontWeight: FontWeight.w700,
+              color: isDark ? Colors.white : const Color(0xFF1A2525),
             ),
           ),
           const SizedBox(height: 8),
@@ -2151,7 +2844,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             textAlign: TextAlign.center,
             style: MeloopTypography.lexend(
               fontSize: 13,
-              color: const Color(0xFF6B7E7C),
+              color: isDark ? Colors.white70 : const Color(0xFF6B7E7C),
             ),
           ),
         ],
@@ -2160,19 +2853,25 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Widget _buildPrivateState(ProfileCustomizationConfig config) {
+    final isDark = config.appStyle == MeloopAppStyle.neonNight;
     return StackedPaperCard(
       textureAsset: 'assets/textures/paper.png',
       padding: const EdgeInsets.all(42),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.lock_outline_rounded, size: 58, color: Colors.grey[400]),
+          Icon(
+            Icons.lock_outline_rounded,
+            size: 58,
+            color: isDark ? Colors.white38 : Colors.grey[400],
+          ),
           const SizedBox(height: 16),
           Text(
             'Este perfil es privado',
             style: MeloopTypography.lexend(
               fontSize: 18,
               fontWeight: FontWeight.w700,
+              color: isDark ? Colors.white : const Color(0xFF1A2525),
             ),
           ),
           const SizedBox(height: 8),
@@ -2181,7 +2880,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             textAlign: TextAlign.center,
             style: MeloopTypography.lexend(
               fontSize: 13,
-              color: const Color(0xFF6B7E7C),
+              color: isDark ? Colors.white70 : const Color(0xFF6B7E7C),
             ),
           ),
         ],
@@ -2192,8 +2891,8 @@ class _ProfileScreenState extends State<ProfileScreen>
   Widget _buildTopBar(bool isDesktop, BuildContext context) {
     if (!isDesktop && defaultTargetPlatform == TargetPlatform.android) {
       return MobileAppHeader(
-        onSearchTap: () => openGlobalSearch(context),
-        apiClient: widget.apiClient,
+        onSearchTap: () => openGlobalSearch(context, apiClient: _apiClient),
+        apiClient: _apiClient,
       );
     }
 
@@ -2201,21 +2900,23 @@ class _ProfileScreenState extends State<ProfileScreen>
       return DesktopAppHeader(
         activeSection: DesktopNavigationSection.none,
         onHomeTap: () => navigateToDesktopHome(context),
-        onFriendsTap: () =>
-            navigateToDesktopSection(context, (_) => const FriendsScreen()),
+        onFriendsTap: () => navigateToDesktopSection(
+          context,
+          (_) => FriendsScreen(apiClient: _apiClient),
+        ),
         onArtistsTap: () => navigateToDesktopSection(
           context,
-          (_) => const ArtistsAndSongsScreen(),
+          (_) => ArtistsAndSongsScreen(apiClient: _apiClient),
         ),
         onProfileTap: () {},
-        onSearchTap: () => openGlobalSearch(context),
-        apiClient: widget.apiClient,
+        onSearchTap: () => openGlobalSearch(context, apiClient: _apiClient),
+        apiClient: _apiClient,
       );
     }
 
     return MobileAppHeader(
-      onSearchTap: () => openGlobalSearch(context),
-      apiClient: widget.apiClient,
+      onSearchTap: () => openGlobalSearch(context, apiClient: _apiClient),
+      apiClient: _apiClient,
     );
   }
 }

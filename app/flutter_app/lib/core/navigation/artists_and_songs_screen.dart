@@ -872,9 +872,9 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
       onSelected: _selectTab,
       height: 44,
       padding: 4,
-      fontSize: 13.5,
-      horizontalItemPadding: 16,
-      fixedButtonWidth: 148,
+      fontSize: 13,
+      horizontalItemPadding: 12,
+      fixedButtonWidth: 124,
       pillColor: _pillTrackColor,
       equalWidths: true,
     );
@@ -986,8 +986,10 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
                 child: _activeTab == _MusicFeedTab.friendsArtists && _showDemo
                     ? Column(
                         children: [
-                          const Text('Actividad de amigos: ejemplos'),
+                          _buildDemoNoticePill('Actividad de amigos: ejemplos'),
+                          const SizedBox(height: 8),
                           _buildFriendFilterChips(),
+                          const SizedBox(height: 8),
                           Expanded(
                             child: _buildFriendArtistsList(
                               isMobile: true,
@@ -1010,8 +1012,10 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
 
   Widget _buildSearchBar({required bool isMobile}) {
     final themeCtrl = MeloopThemeController.instance;
+    final barHeight = isMobile ? 40.0 : 42.0;
     return Container(
-      height: isMobile ? 40 : 42,
+      height: barHeight,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: themeCtrl.inputFillColor,
         borderRadius: BorderRadius.circular(22),
@@ -1028,6 +1032,7 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
       ),
       child: TextField(
         controller: _searchController,
+        textAlignVertical: TextAlignVertical.center,
         onChanged: (value) {
           setState(() {
             _query = value;
@@ -1049,6 +1054,10 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
             size: 20,
             color: themeCtrl.cardMutedColor,
           ),
+          prefixIconConstraints: BoxConstraints(
+            minWidth: 42,
+            minHeight: barHeight - 2,
+          ),
           suffixIcon: _query.isNotEmpty
               ? IconButton(
                   tooltip: 'Limpiar búsqueda',
@@ -1067,12 +1076,13 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
                   },
                 )
               : null,
-          border: InputBorder.none,
-          contentPadding: EdgeInsets.symmetric(
-            vertical: isMobile ? 10 : 11,
-            horizontal: 8,
+          suffixIconConstraints: BoxConstraints(
+            minWidth: 38,
+            minHeight: barHeight - 2,
           ),
-          isDense: true,
+          border: InputBorder.none,
+          isCollapsed: true,
+          contentPadding: const EdgeInsets.only(right: 12),
         ),
       ),
     );
@@ -1107,8 +1117,9 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
     return Column(
       children: [
         _buildSearchBar(isMobile: isMobile),
-        const Text('Recomendaciones y tendencias: ejemplos'),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
+        _buildDemoNoticePill('Recomendaciones y tendencias: ejemplos'),
+        const SizedBox(height: 10),
         Expanded(
           child: _buildAlbumGrid(
             isMobile: isMobile,
@@ -1119,16 +1130,67 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
     );
   }
 
+  Widget _buildDemoNoticePill(String label) {
+    final themeCtrl = MeloopThemeController.instance;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: themeCtrl.softBadgeBgColor,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          label,
+          style: MeloopTypography.lexend(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: themeCtrl.softBadgeFgColor,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildUnavailable(String message) {
+    final themeCtrl = MeloopThemeController.instance;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(20),
-        child: Text(
-          message,
-          textAlign: TextAlign.center,
-          style: MeloopTypography.lexend(
-            fontSize: 13,
-            color: MeloopThemeController.instance.cardMutedColor,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 360),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+          decoration: BoxDecoration(
+            color: themeCtrl.innerTileColor,
+            border: Border.all(color: themeCtrl.innerTileBorderColor),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                height: 46,
+                width: 46,
+                decoration: BoxDecoration(
+                  color: themeCtrl.softBadgeBgColor,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  Icons.album_outlined,
+                  color: themeCtrl.softBadgeFgColor,
+                  size: 24,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: MeloopTypography.lexend(
+                  fontSize: 13,
+                  color: themeCtrl.cardMutedColor,
+                  height: 1.45,
+                ),
+              ),
+            ],
           ),
         ),
       ),

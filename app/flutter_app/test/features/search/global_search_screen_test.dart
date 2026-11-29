@@ -8,8 +8,8 @@ import 'package:flutter_app/features/music/presentation/music_track_detail_scree
 import 'package:flutter_app/features/notifications/presentation/notification_scope.dart';
 import 'package:flutter_app/features/notifications/state/notification_controller.dart';
 import 'package:flutter_app/features/notifications/state/notification_repository.dart';
+import 'package:flutter_app/features/profile/presentation/profile_screen.dart';
 import 'package:flutter_app/features/search/presentation/global_search_screen.dart';
-import 'package:flutter_app/screens/friends_screen.dart';
 import 'package:flutter_app/services/api_client.dart';
 import 'package:flutter_app/widgets/paper/stacked_paper_card.dart';
 import 'package:flutter_app/widgets/post_card.dart';
@@ -190,7 +190,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Vicente'));
     await tester.pumpAndSettle();
-    expect(find.byType(FriendsScreen), findsOneWidget);
+    expect(find.byType(ProfileScreen), findsOneWidget);
   });
 }
 
@@ -243,6 +243,20 @@ class _RichSearchAdapter implements HttpClientAdapter {
       },
       '/v1/music/preferences' => {
         'preferences': {'songs': [], 'artists': [], 'genres': []},
+      },
+      '/v1/social/friends' => <Object>[],
+      '/v1/users/user-1/profile' => {
+        'id_usuario': 'user-1',
+        'username': 'Vicente',
+        'biografia': 'Hola',
+        'nivel': 7,
+        'experiencia': 200,
+        'es_amigo': true,
+        'perfil_privado': false,
+        'estado_amistad': 'friends',
+        'id_amistad': 'am-1',
+        'puede_enviar_solicitud': false,
+        'estadisticas': {'amigos': 3, 'publicaciones': 1},
       },
       _ => {'items': [], 'page': 1, 'pageSize': 5, 'hasMore': false},
     };

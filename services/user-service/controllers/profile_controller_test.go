@@ -20,6 +20,26 @@ type mockProfileService struct {
 	updateProfileFunc        func(ctx context.Context, userID string, req *models.UpdateProfileRequest) (*models.ProfileResponse, error)
 	getOwnProfileFunc        func(ctx context.Context, userID string) (*models.UserProfileResponse, error)
 	getThirdPartyProfileFunc func(ctx context.Context, requestingUserID, targetUserID string) (*models.ThirdPartyProfileResponse, error)
+	searchUsersFunc          func(ctx context.Context, viewerID, query string, limit int) (*models.UserSearchResponse, error)
+}
+
+func (m *mockProfileService) SearchUsers(ctx context.Context, viewerID, query string, limit int) (*models.UserSearchResponse, error) {
+	if m.searchUsersFunc != nil {
+		return m.searchUsersFunc(ctx, viewerID, query, limit)
+	}
+	lvl := 2
+	return &models.UserSearchResponse{
+		Items: []models.UserSearchItem{
+			{
+				IDUsuario:    "usr-2",
+				Username:     "ana_music",
+				FotoPerfil:   "profiles/usr-2/avatar.png",
+				AvatarURL:    "profiles/usr-2/avatar.png",
+				Nivel:        &lvl,
+				FriendStatus: "none",
+			},
+		},
+	}, nil
 }
 
 func (m *mockProfileService) GetProfile(ctx context.Context, userID string) (*models.ProfileResponse, error) {
@@ -536,5 +556,61 @@ func TestProfileController_SensitiveDataNotExposed_RNF11(t *testing.T) {
 		if strings.Contains(strings.ToLower(bodyThird), sensitive) {
 			t.Fatalf("RNF-11 violado: la respuesta a terceros contiene '%s': %s", sensitive, bodyThird)
 		}
+	}
+}
+
+func TestProfileController_SearchUsers(t *testing.T) {
+	var capturedViewer, capturedQuery string
+	var capturedLimit int
+	srv := &mockProfileService{
+		searchUsersFunc: func(ctx context.Context, viewerID, query string, limit int) (*models.UserSearchResponse, error) {
+			capturedViewer = viewerID
+			capturedQuery = query
+			capturedLimit = limit
+			lvl := 4
+			return &models.UserSearchResponse{
+				Items: []models.UserSearchItem{
+					{
+						IDUsuario:    "usr-target",
+						Username:     "camila",
+						FotoPerfil:   "avatars/camila.png",
+						AvatarURL:    "avatars/camila.png",
+						Nivel:        &lvl,
+						FriendStatus: "pending_sent",
+						IDAmistad:    "req-99",
+					},
+				},
+			}, nil
+		},
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	ctrl := NewProfileController(srv)
+	v1Search := r.Group("/v1/search")
+	v1Search.Use(AuthRequired())
+	v1Search.GET("/users", ctrl.SearchUsers)
+
+	req, _ := http.NewRequest(http.MethodGet, "/v1/search/users?q=cami&limit=5", nil)
+	req.Header.Set("X-User-ID", "usr-viewer")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if capturedViewer != "usr-viewer" || capturedQuery != "cami" || capturedLimit != 5 {
+		t.Fatalf("unexpected search args: viewer=%q query=%q limit=%d", capturedViewer, capturedQuery, capturedLimit)
+	}
+
+	var resp struct {
+		Success bool                      `json:"success"`
+		Data    models.UserSearchResponse `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if !resp.Success || len(resp.Data.Items) != 1 || resp.Data.Items[0].FriendStatus != "pending_sent" {
+		t.Fatalf("unexpected search response: %+v", resp)
 	}
 }

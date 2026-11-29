@@ -3,6 +3,7 @@ package controllers
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -149,4 +150,36 @@ func (ctrl *ProfileController) handleOwnProfile(c *gin.Context, userID string) {
 	}
 
 	httpresponse.SuccessGin(c, http.StatusOK, profile)
+}
+
+// SearchUsers busca usuarios reales por username respetando bloqueos bidireccionales (GET /v1/search/users).
+func (ctrl *ProfileController) SearchUsers(c *gin.Context) {
+	viewerID := strings.TrimSpace(c.GetString(ContextUserIDKey))
+	if viewerID == "" {
+		httpresponse.UnauthorizedGin(c, "No se encontró sesión de usuario autenticada")
+		return
+	}
+
+	query := strings.TrimSpace(c.Query("q"))
+	if query == "" {
+		query = strings.TrimSpace(c.Query("query"))
+	}
+
+	limit := 20
+	if rawLimit := strings.TrimSpace(c.Query("limit")); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil || parsed <= 0 {
+			httpresponse.BadRequestGin(c, "El parámetro limit debe ser un entero positivo")
+			return
+		}
+		limit = parsed
+	}
+
+	result, err := ctrl.profileService.SearchUsers(c.Request.Context(), viewerID, query, limit)
+	if err != nil {
+		httpresponse.InternalErrorGin(c)
+		return
+	}
+
+	httpresponse.SuccessGin(c, http.StatusOK, result)
 }

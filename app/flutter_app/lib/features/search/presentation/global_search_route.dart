@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../../core/navigation/desktop_navigation_shell.dart';
 import '../../../core/navigation/responsive_navigation_shell.dart';
+import '../../../services/api_client.dart';
 import 'global_search_screen.dart';
 
-void openGlobalSearch(BuildContext context) {
+void openGlobalSearch(BuildContext context, {ApiClient? apiClient}) {
   final shell = DesktopShellScope.maybeOf(context);
   if (shell != null) {
     shell.openSearch();
@@ -15,7 +16,10 @@ void openGlobalSearch(BuildContext context) {
     PageRouteBuilder<void>(
       settings: const RouteSettings(name: '/search'),
       pageBuilder: (context, animation, secondaryAnimation) =>
-          GlobalSearchScreen(mobileShellController: mobileShell),
+          GlobalSearchScreen(
+            apiClient: apiClient,
+            mobileShellController: mobileShell,
+          ),
       transitionDuration: const Duration(milliseconds: 320),
       reverseTransitionDuration: const Duration(milliseconds: 260),
       transitionsBuilder: (context, animation, secondaryAnimation, child) {

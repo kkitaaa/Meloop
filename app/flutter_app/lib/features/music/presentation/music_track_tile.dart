@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_app/models/music_track.dart';
+import 'package:flutter_app/theme/meloop_theme_controller.dart';
+import 'package:flutter_app/theme/meloop_typography.dart';
+import 'package:flutter_app/widgets/paper/stacked_paper_card.dart';
 
 class MusicTrackTile extends StatelessWidget {
   final MusicTrack track;
@@ -15,64 +18,140 @@ class MusicTrackTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-      elevation: 0,
-      color: Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: Color(0xFFE7EEEC)),
-      ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-        leading: ClipRRect(
-          borderRadius: BorderRadius.circular(11),
-          child: SizedBox(
-            height: 56,
-            width: 56,
-            child: track.artworkUrl == null
-                ? const ColoredBox(
-                    color: Color(0xFFE8F7F3),
-                    child: Icon(
-                      Icons.music_note_rounded,
-                      color: Color(0xFF0D7771),
+    final themeCtrl = MeloopThemeController.instance;
+    return AnimatedBuilder(
+      animation: themeCtrl,
+      builder: (context, _) {
+        final isDark = themeCtrl.isDarkCardStyle;
+        final subtitle = track.artist.isEmpty
+            ? switch (track.type) {
+                'artist' => 'Artista',
+                'album' => 'Álbum',
+                'genre' => 'Género',
+                _ => 'Canción',
+              }
+            : track.artist;
+
+        return Container(
+          margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 5),
+          decoration: BoxDecoration(
+            color: themeCtrl.innerTileColor,
+            border: Border.all(color: themeCtrl.innerTileBorderColor),
+            boxShadow: isDark
+                ? null
+                : [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.045),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
                     ),
-                  )
-                : Image.network(
-                    track.artworkUrl!,
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) =>
-                        const ColoredBox(
-                          color: Color(0xFFE8F7F3),
-                          child: Icon(
-                            Icons.music_note_rounded,
-                            color: Color(0xFF0D7771),
+                  ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    _buildArtwork(themeCtrl, isDark),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            track.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: MeloopTypography.lexend(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: themeCtrl.cardTitleColor,
+                            ),
                           ),
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: MeloopTypography.lexend(
+                              fontSize: 12,
+                              color: themeCtrl.cardMutedColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    trailing ??
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: themeCtrl.cardSubtleMutedColor,
+                          size: 20,
                         ),
-                  ),
+                  ],
+                ),
+              ),
+            ),
           ),
-        ),
-        title: Text(
-          track.title,
-          style: const TextStyle(
-            color: Color(0xFF183D3B),
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        subtitle: Text(
-          track.artist.isEmpty
-              ? switch (track.type) {
-                  'artist' => 'Artista',
-                  'album' => 'Álbum',
-                  'genre' => 'Género',
-                  _ => 'Canción',
-                }
-              : track.artist,
-          style: const TextStyle(color: Color(0xFF788A86)),
-        ),
-        trailing: trailing ?? const Icon(Icons.chevron_right_rounded),
-        onTap: onTap,
+        );
+      },
+    );
+  }
+
+  Widget _buildArtwork(MeloopThemeController themeCtrl, bool isDark) {
+    final fallbackIcon = switch (track.type) {
+      'artist' => Icons.person_rounded,
+      'album' => Icons.album_rounded,
+      'genre' => Icons.category_outlined,
+      _ => Icons.music_note_rounded,
+    };
+
+    Widget fallback() => Container(
+      width: 48,
+      height: 48,
+      color: themeCtrl.placeholderBgColor,
+      child: Icon(fallbackIcon, color: themeCtrl.accentLinkColor, size: 22),
+    );
+
+    return Container(
+      width: 52,
+      height: 52,
+      padding: const EdgeInsets.all(2.5),
+      decoration: BoxDecoration(
+        color: isDark ? Colors.white.withValues(alpha: 0.14) : Colors.white,
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.12),
+                  blurRadius: 4,
+                  offset: const Offset(0, 1),
+                ),
+              ],
       ),
+      child: track.artworkUrl == null || track.artworkUrl!.isEmpty
+          ? (track.type == 'track'
+                ? MeloopImagePlaceholder(
+                    width: 47,
+                    height: 47,
+                    iconSize: 20,
+                    backgroundColor: themeCtrl.placeholderBgColor,
+                    iconColor: themeCtrl.placeholderIconColor,
+                    borderColor: null,
+                  )
+                : fallback())
+          : Image.network(
+              track.artworkUrl!,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) => fallback(),
+            ),
     );
   }
 }

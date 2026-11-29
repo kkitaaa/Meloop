@@ -7,6 +7,7 @@ import '../../features/search/presentation/global_search_screen.dart';
 import '../../screens/feed_screen.dart';
 import '../../screens/friends_screen.dart';
 import '../../services/api_client.dart';
+import '../../theme/meloop_theme_controller.dart';
 import '../../theme/meloop_typography.dart';
 import '../../widgets/desktop_app_header.dart';
 import '../../widgets/paper/stacked_paper_card.dart';
@@ -442,6 +443,7 @@ class _DesktopNavigationShellState extends State<DesktopNavigationShell>
                                 _homeTab,
                                 FriendsScreen(
                                   key: _friendsKey,
+                                  apiClient: _apiClient,
                                   initialQuery: _friendsInitialQuery,
                                 ),
                                 ArtistsAndSongsScreen(
@@ -539,44 +541,53 @@ class DesktopSubPageBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: const BoxDecoration(
-        color: Color(0xFFF3F8F7),
-        border: Border(bottom: BorderSide(color: Color(0xFFDCE7E5))),
-      ),
-      child: Row(
-        children: [
-          TextButton.icon(
-            onPressed: () => Navigator.maybePop(context),
-            style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFF16877F),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            ),
-            icon: const Icon(Icons.arrow_back_rounded, size: 20),
-            label: Text(
-              'Volver',
-              style: MeloopTypography.lexend(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
+    final themeCtrl = MeloopThemeController.instance;
+    return AnimatedBuilder(
+      animation: themeCtrl,
+      builder: (context, _) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: themeCtrl.isDarkCardStyle
+              ? Colors.white.withValues(alpha: 0.06)
+              : themeCtrl.colorTheme.softCardTint,
+          border: Border(bottom: BorderSide(color: themeCtrl.cardDividerColor)),
+        ),
+        child: Row(
+          children: [
+            TextButton.icon(
+              onPressed: () => Navigator.maybePop(context),
+              style: TextButton.styleFrom(
+                foregroundColor: themeCtrl.accentLinkColor,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+              ),
+              icon: const Icon(Icons.arrow_back_rounded, size: 20),
+              label: Text(
+                'Volver',
+                style: MeloopTypography.lexend(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: MeloopTypography.lexend(
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF162525),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: MeloopTypography.lexend(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: themeCtrl.cardTitleColor,
+                ),
               ),
             ),
-          ),
-          ?trailing,
-        ],
+            ?trailing,
+          ],
+        ),
       ),
     );
   }

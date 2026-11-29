@@ -14,6 +14,7 @@ import 'package:flutter_app/models/music_preferences.dart';
 import 'package:flutter_app/models/music_detail.dart';
 import 'package:flutter_app/models/mutual_friends.dart';
 import 'package:flutter_app/models/saved_posts.dart';
+import 'package:flutter_app/models/social_profile.dart';
 import 'package:flutter_app/services/auth_session.dart';
 import 'package:flutter_app/services/post_publisher.dart';
 import 'package:http/http.dart' as http;
@@ -45,6 +46,8 @@ class ApiClient implements PostPublisher {
   final AuthSession _session;
   final Environment _environment;
   Environment get environment => _environment;
+  String? get currentUserId => _session.user?.id;
+  String? get currentUsername => _session.user?.username;
 
   ApiClient({
     http.Client? httpClient,
@@ -76,10 +79,6 @@ class ApiClient implements PostPublisher {
           final token = _session.token;
           if (token != null && token.isNotEmpty) {
             options.headers['Authorization'] = 'Bearer $token';
-          }
-          final userId = _session.user?.id ?? ApiConfig.currentUserId.trim();
-          if (userId.isNotEmpty) {
-            options.headers['X-User-ID'] = userId;
           }
           handler.next(options);
         },
@@ -486,6 +485,102 @@ class ApiClient implements PostPublisher {
     );
   }
 
+  Future<ApiResponse<SocialUserProfile>> getOwnProfile() {
+    return _requestEnvelope(
+      'GET',
+      '/v1/users/me/profile',
+      SocialUserProfile.fromJson,
+    );
+  }
+
+  Future<ApiResponse<SocialUserProfile>> getUserProfile(String userId) {
+    final normalized = userId.trim();
+    if (normalized.isEmpty) {
+      throw const ApiException(
+        message: 'No se pudo identificar el perfil solicitado.',
+      );
+    }
+    return _requestEnvelope(
+      'GET',
+      '/v1/users/${Uri.encodeComponent(normalized)}/profile',
+      SocialUserProfile.fromJson,
+    );
+  }
+
+  Future<ApiResponse<List<SocialFriend>>> getSocialFriends({int limit = 100}) {
+    return _requestEnvelope(
+      'GET',
+      '/v1/social/friends',
+      SocialFriend.listFromJson,
+      queryParameters: {'limit': '$limit'},
+    );
+  }
+
+  Future<ApiResponse<List<SocialFriendRequest>>> getReceivedFriendRequests() {
+    return _requestEnvelope(
+      'GET',
+      '/v1/social/friends/requests/received',
+      SocialFriendRequest.listFromJson,
+    );
+  }
+
+  Future<ApiResponse<List<SocialFriendRequest>>> getSentFriendRequests() {
+    return _requestEnvelope(
+      'GET',
+      '/v1/social/friends/requests/sent',
+      SocialFriendRequest.listFromJson,
+    );
+  }
+
+  Future<ApiResponse<SocialFriendRequest>> acceptFriendRequest(
+    String requestId,
+  ) {
+    return _requestEnvelope(
+      'POST',
+      '/v1/social/friends/requests/${Uri.encodeComponent(requestId)}/accept',
+      SocialFriendRequest.fromJson,
+    );
+  }
+
+  Future<ApiResponse<SocialFriendRequest>> rejectFriendRequest(
+    String requestId,
+  ) {
+    return _requestEnvelope(
+      'POST',
+      '/v1/social/friends/requests/${Uri.encodeComponent(requestId)}/reject',
+      SocialFriendRequest.fromJson,
+    );
+  }
+
+  Future<ApiResponse<SocialFriendRequest>> cancelFriendRequest(
+    String requestId,
+  ) {
+    return _requestEnvelope(
+      'POST',
+      '/v1/social/friends/requests/${Uri.encodeComponent(requestId)}/cancel',
+      SocialFriendRequest.fromJson,
+    );
+  }
+
+  Future<void> removeFriend(String friendOrFriendshipId) async {
+    await _requestEnvelope<Map<String, dynamic>>(
+      'DELETE',
+      '/v1/social/friends/${Uri.encodeComponent(friendOrFriendshipId)}',
+      _emptyObject,
+      allowEmptyData: true,
+    );
+  }
+
+  Future<void> blockUser(String targetUserId) async {
+    await _requestEnvelope<Map<String, dynamic>>(
+      'POST',
+      '/v1/social/friends/blocks',
+      _emptyObject,
+      data: {'id_usuario': targetUserId},
+      allowEmptyData: true,
+    );
+  }
+
   Future<void> sharePost({
     required String postId,
     required String recipientId,
@@ -827,11 +922,15 @@ class ApiClient implements PostPublisher {
 
   Future<ApiResponse<SearchUserPage>> searchUsers(
     String query, {
+    int? limit,
     CancelToken? cancelToken,
   }) {
     return _searchGet(
       '/v1/search/users',
-      {'q': query},
+      {
+        'q': query,
+        if (limit != null) 'limit': '$limit',
+      },
       SearchUserPage.fromJson,
       cancelToken: cancelToken,
     );
@@ -853,16 +952,19 @@ class ApiClient implements PostPublisher {
   Future<ApiResponse<Map<String, dynamic>>> sendFriendRequest(
     String targetUserId,
   ) {
-    return post('/v1/social/friends/requests', {'id_usuario': targetUserId}, (
-      json,
-    ) {
-      if (json is! Map<String, dynamic>) {
-        throw const FormatException(
-          'La respuesta de solicitud de amistad es inválida.',
-        );
-      }
-      return json;
-    });
+    return _requestEnvelope(
+      'POST',
+      '/v1/social/friends/requests',
+      (json) {
+        if (json is! Map<String, dynamic>) {
+          throw const FormatException(
+            'La respuesta de solicitud de amistad es inválida.',
+          );
+        }
+        return json;
+      },
+      data: {'id_usuario': targetUserId},
+    );
   }
 
   Future<ApiResponse<T>> _searchGet<T>(
@@ -1153,10 +1255,6 @@ class ApiClient implements PostPublisher {
     final token = _session.token;
     if (token != null && token.isNotEmpty) {
       headers['Authorization'] = 'Bearer $token';
-    }
-    final userId = _session.user?.id ?? ApiConfig.currentUserId.trim();
-    if (userId.isNotEmpty) {
-      headers['X-User-ID'] = userId;
     }
     return headers;
   }

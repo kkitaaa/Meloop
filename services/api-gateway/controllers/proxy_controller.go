@@ -6,12 +6,25 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/services/common/httpresponse"
 	"github.com/meloop/services/common/logging"
 )
+
+var untrustedIdentityHeaders = []string{
+	"X-User-ID",
+	"X-User-Id",
+	"X-User-Role",
+	"X-Role",
+}
+
+func isInternalPath(targetPath string) bool {
+	cleaned := path.Clean("/" + targetPath)
+	return cleaned == "/internal" || strings.HasPrefix(cleaned, "/internal/")
+}
 
 // ProxyToService realiza un proxy inverso hacia un microservicio y maneja errores de comunicación
 func ProxyToService(targetEnvVar string, defaultTarget string, stripPrefix string) gin.HandlerFunc {
@@ -56,6 +69,17 @@ func ProxyToService(targetEnvVar string, defaultTarget string, stripPrefix strin
 			if c.Request.URL.Path == "" {
 				c.Request.URL.Path = "/"
 			}
+		}
+
+		// Bloquear acceso externo a rutas internas de microservicios
+		if isInternalPath(originalPath) || isInternalPath(c.Request.URL.Path) {
+			httpresponse.ForbiddenGin(c, "Acceso denegado a ruta interna")
+			return
+		}
+
+		// Eliminar cabeceras de identidad proporcionadas por el cliente para evitar suplantación
+		for _, header := range untrustedIdentityHeaders {
+			c.Request.Header.Del(header)
 		}
 
 		proxy.ServeHTTP(c.Writer, c.Request)

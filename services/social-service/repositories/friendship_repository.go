@@ -86,6 +86,18 @@ func (r *postgresFriendshipRepository) CreatePending(ctx context.Context, sender
 		return nil, ErrBlocked
 	}
 
+	var receiverExists bool
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM usuario WHERE id_usuario::text = $1
+		)`, receiverID).Scan(&receiverExists)
+	if err != nil {
+		return nil, err
+	}
+	if !receiverExists {
+		return nil, ErrUserNotFound
+	}
+
 	var reception string
 	err = tx.QueryRow(ctx, `
 		SELECT COALESCE(permitir_solicitudes_amistad, 'TODOS')
@@ -132,21 +144,29 @@ func (r *postgresFriendshipRepository) CreatePending(ctx context.Context, sender
 }
 
 func (r *postgresFriendshipRepository) ListReceived(ctx context.Context, userID string) ([]models.FriendRequest, error) {
-	return r.list(ctx, `id_usuario_2 = $1`, userID)
+	return r.list(ctx, `a.id_usuario_2::text = $1`, `a.id_usuario_1`, userID)
 }
 
 func (r *postgresFriendshipRepository) ListSent(ctx context.Context, userID string) ([]models.FriendRequest, error) {
-	return r.list(ctx, `id_usuario_1 = $1`, userID)
+	return r.list(ctx, `a.id_usuario_1::text = $1`, `a.id_usuario_2`, userID)
 }
 
-func (r *postgresFriendshipRepository) list(ctx context.Context, condition, userID string) ([]models.FriendRequest, error) {
+func (r *postgresFriendshipRepository) list(ctx context.Context, condition, otherUserColumn, userID string) ([]models.FriendRequest, error) {
 	if r.pool == nil {
 		return nil, errors.New("database connection pool is not initialized")
 	}
 	rows, err := r.pool.Query(ctx, `
-		SELECT id_amistad, id_usuario_1::text, id_usuario_2::text, estado
-		FROM amistad WHERE `+condition+` AND estado = 'PENDIENTE'
-		ORDER BY id_amistad DESC`, userID)
+		SELECT a.id_amistad,
+		       a.id_usuario_1::text,
+		       a.id_usuario_2::text,
+		       a.estado,
+		       COALESCE(u.username, ''),
+		       COALESCE(p.foto_perfil, '')
+		FROM amistad a
+		LEFT JOIN usuario u ON u.id_usuario = `+otherUserColumn+`
+		LEFT JOIN perfil p ON p.id_usuario = u.id_usuario
+		WHERE `+condition+` AND a.estado = 'PENDIENTE'
+		ORDER BY a.id_amistad DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +174,14 @@ func (r *postgresFriendshipRepository) list(ctx context.Context, condition, user
 	requests := make([]models.FriendRequest, 0)
 	for rows.Next() {
 		var request models.FriendRequest
-		if err := rows.Scan(&request.ID, &request.SenderID, &request.ReceiverID, &request.Status); err != nil {
+		if err := rows.Scan(
+			&request.ID,
+			&request.SenderID,
+			&request.ReceiverID,
+			&request.Status,
+			&request.Username,
+			&request.AvatarURL,
+		); err != nil {
 			return nil, err
 		}
 		requests = append(requests, request)
@@ -230,9 +257,11 @@ func (r *postgresFriendshipRepository) ListFriends(ctx context.Context, userID s
 			a.id_amistad,
 			CASE WHEN a.id_usuario_1::text = $1 THEN a.id_usuario_2::text ELSE a.id_usuario_1::text END AS id_usuario,
 			COALESCE(u.username, '') AS username,
+			COALESCE(p.foto_perfil, '') AS avatar_url,
 			a.estado
 		FROM amistad a
 		LEFT JOIN usuario u ON u.id_usuario::text = (CASE WHEN a.id_usuario_1::text = $1 THEN a.id_usuario_2::text ELSE a.id_usuario_1::text END)
+		LEFT JOIN perfil p ON p.id_usuario = u.id_usuario
 		WHERE (a.id_usuario_1::text = $1 OR a.id_usuario_2::text = $1)
 		  AND a.estado = 'ACEPTADA'
 		  AND NOT EXISTS (
@@ -251,7 +280,7 @@ func (r *postgresFriendshipRepository) ListFriends(ctx context.Context, userID s
 	friends := make([]models.Friend, 0)
 	for rows.Next() {
 		var f models.Friend
-		if err := rows.Scan(&f.IDAmistad, &f.IDUsuario, &f.Username, &f.Estado); err != nil {
+		if err := rows.Scan(&f.IDAmistad, &f.IDUsuario, &f.Username, &f.AvatarURL, &f.Estado); err != nil {
 			return nil, err
 		}
 		friends = append(friends, f)
@@ -274,26 +303,19 @@ func (r *postgresFriendshipRepository) RemoveFriend(ctx context.Context, userID,
 	var u1, u2 string
 	var status string
 
-	idNum, errConv := strconv.Atoi(targetID)
-	if errConv == nil && idNum > 0 {
+	err = tx.QueryRow(ctx, `
+		SELECT id_amistad, id_usuario_1::text, id_usuario_2::text, estado
+		FROM amistad
+		WHERE id_amistad = $1
+		FOR UPDATE`, targetID).Scan(&friendshipID, &u1, &u2, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, `
 			SELECT id_amistad, id_usuario_1::text, id_usuario_2::text, estado
 			FROM amistad
-			WHERE id_amistad = $1 FOR UPDATE`, targetID).Scan(&friendshipID, &u1, &u2, &status)
-	} else {
-		err = tx.QueryRow(ctx, `
-			SELECT id_amistad, id_usuario_1::text, id_usuario_2::text, estado
-			FROM amistad WHERE id_amistad = $1 AND estado = 'ACEPTADA'
-			FOR UPDATE`, targetID).Scan(&friendshipID, &u1, &u2, &status)
-		if errors.Is(err, pgx.ErrNoRows) {
-			err = tx.QueryRow(ctx, `
-				SELECT id_amistad, id_usuario_1::text, id_usuario_2::text, estado
-				FROM amistad
-				WHERE ((id_usuario_1::text = $1 AND id_usuario_2::text = $2)
-				    OR (id_usuario_1::text = $2 AND id_usuario_2::text = $1))
-				  AND estado = 'ACEPTADA'
-				FOR UPDATE`, userID, targetID).Scan(&friendshipID, &u1, &u2, &status)
-		}
+			WHERE ((id_usuario_1::text = $1 AND id_usuario_2::text = $2)
+			    OR (id_usuario_1::text = $2 AND id_usuario_2::text = $1))
+			  AND estado = 'ACEPTADA'
+			FOR UPDATE`, userID, targetID).Scan(&friendshipID, &u1, &u2, &status)
 	}
 
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -479,16 +501,15 @@ func (r *postgresFriendshipRepository) GetFriendProfile(ctx context.Context, use
 		return nil, ErrBlocked
 	}
 
-	// 3. Obtener datos de perfil del usuario amigo
+	// 3. Obtener datos de perfil del usuario amigo (sin exponer correo electrónico)
 	var profile models.FriendProfile
 	profile.IDAmistad = models.FriendshipID(friendshipID)
 	err = r.pool.QueryRow(ctx, `
-		SELECT id_usuario::text, username, correo, id_nivel, experiencia
+		SELECT id_usuario::text, username, id_nivel, experiencia
 		FROM usuario
 		WHERE id_usuario::text = $1`, resolvedFriendID).Scan(
 		&profile.IDUsuario,
 		&profile.Username,
-		&profile.Correo,
 		&profile.IDNivel,
 		&profile.Experiencia,
 	)

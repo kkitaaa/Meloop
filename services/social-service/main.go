@@ -33,11 +33,13 @@ func main() {
 	mutualFriendsController := controllers.NewMutualFriendsController(
 		repositories.NewMutualFriendsRepository(dbPool),
 	)
+	sessionValidator := services.NewHTTPSessionValidator(cfg.AuthServiceURL)
+	authMiddleware := controllers.AuthRequiredWithSessionValidation(sessionValidator)
 	router := gin.New()
 	router.Use(logging.GinMiddleware(logger))
 	router.Use(httpresponse.GinRecoveryWithLogger(logger))
-	routes.SetupRoutes(router, controller)
-	routes.SetupMutualFriendsRoutes(router, mutualFriendsController)
+	routes.SetupRoutesWithAuth(router, controller, authMiddleware)
+	routes.SetupMutualFriendsRoutesWithAuth(router, mutualFriendsController, authMiddleware)
 
 	logger.Info("service_listening", "port", cfg.Port)
 	if err := router.Run(":" + cfg.Port); err != nil {

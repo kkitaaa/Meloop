@@ -23,6 +23,8 @@ type ProfileRepository interface {
 	GetFullProfileData(ctx context.Context, userID string) (*models.UserProfileData, error)
 	IsBlocked(ctx context.Context, user1ID, user2ID string) (bool, error)
 	IsFriend(ctx context.Context, user1ID, user2ID string) (bool, error)
+	GetFriendshipRelation(ctx context.Context, viewerID, targetID string) (*models.FriendshipRelation, error)
+	SearchUsers(ctx context.Context, viewerID, query string, limit int) ([]models.UserSearchItem, error)
 }
 
 type postgresProfileRepository struct {
@@ -529,4 +531,145 @@ func (r *postgresProfileRepository) IsFriend(ctx context.Context, user1ID, user2
 		return false, fmt.Errorf("error al verificar amistad entre usuarios: %w", err)
 	}
 	return isFriend, nil
+}
+
+// GetFriendshipRelation retorna el estado real de amistad (none, friends, pending_sent, pending_received) y el id_amistad si aplica.
+func (r *postgresProfileRepository) GetFriendshipRelation(ctx context.Context, viewerID, targetID string) (*models.FriendshipRelation, error) {
+	if r.pool == nil {
+		return nil, errors.New("el pool de base de datos no está inicializado")
+	}
+
+	var idAmistad, u1, u2, estado string
+	query := `
+		SELECT id_amistad::text, id_usuario_1::text, id_usuario_2::text, UPPER(TRIM(estado))
+		FROM AMISTAD
+		WHERE ((id_usuario_1::text = $1 AND id_usuario_2::text = $2)
+		    OR (id_usuario_1::text = $2 AND id_usuario_2::text = $1))
+		  AND UPPER(TRIM(estado)) IN ('PENDIENTE', 'ACEPTADA')
+		ORDER BY CASE WHEN UPPER(TRIM(estado)) = 'ACEPTADA' THEN 0 ELSE 1 END, id_amistad DESC
+		LIMIT 1
+	`
+	err := r.pool.QueryRow(ctx, query, viewerID, targetID).Scan(&idAmistad, &u1, &u2, &estado)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &models.FriendshipRelation{Status: "none"}, nil
+		}
+		return nil, fmt.Errorf("error al consultar relación de amistad: %w", err)
+	}
+
+	switch estado {
+	case "ACEPTADA":
+		return &models.FriendshipRelation{Status: "friends", IDAmistad: idAmistad}, nil
+	case "PENDIENTE":
+		if u1 == viewerID {
+			return &models.FriendshipRelation{Status: "pending_sent", IDAmistad: idAmistad}, nil
+		}
+		return &models.FriendshipRelation{Status: "pending_received", IDAmistad: idAmistad}, nil
+	default:
+		return &models.FriendshipRelation{Status: "none"}, nil
+	}
+}
+
+func escapeLikePattern(value string) string {
+	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return replacer.Replace(value)
+}
+
+// SearchUsers busca usuarios reales por username excluyendo al solicitante, cuentas bloqueadas bidireccionalmente y cuentas inactivas.
+func (r *postgresProfileRepository) SearchUsers(ctx context.Context, viewerID, query string, limit int) ([]models.UserSearchItem, error) {
+	if r.pool == nil {
+		return nil, errors.New("el pool de base de datos no está inicializado")
+	}
+
+	cleanQuery := strings.TrimSpace(query)
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+
+	escaped := escapeLikePattern(cleanQuery)
+	containsPattern := "%" + escaped + "%"
+	prefixPattern := escaped + "%"
+
+	sqlQuery := `
+		SELECT
+			u.id_usuario::text,
+			u.username,
+			COALESCE(p.foto_perfil, ''),
+			COALESCE(n.numero, u.id_nivel, 1),
+			COALESCE(a.id_amistad::text, ''),
+			CASE
+				WHEN UPPER(TRIM(COALESCE(a.estado, ''))) = 'ACEPTADA' THEN 'friends'
+				WHEN UPPER(TRIM(COALESCE(a.estado, ''))) = 'PENDIENTE' AND a.id_usuario_1::text = $1 THEN 'pending_sent'
+				WHEN UPPER(TRIM(COALESCE(a.estado, ''))) = 'PENDIENTE' AND a.id_usuario_2::text = $1 THEN 'pending_received'
+				ELSE 'none'
+			END AS friend_status
+		FROM USUARIO u
+		LEFT JOIN PERFIL p ON p.id_usuario = u.id_usuario
+		LEFT JOIN NIVEL n ON n.id_nivel = u.id_nivel
+		LEFT JOIN LATERAL (
+			SELECT id_amistad, id_usuario_1, id_usuario_2, estado
+			FROM AMISTAD
+			WHERE ((id_usuario_1::text = $1 AND id_usuario_2 = u.id_usuario)
+			    OR (id_usuario_2::text = $1 AND id_usuario_1 = u.id_usuario))
+			  AND UPPER(TRIM(estado)) IN ('PENDIENTE', 'ACEPTADA')
+			ORDER BY CASE WHEN UPPER(TRIM(estado)) = 'ACEPTADA' THEN 0 ELSE 1 END, id_amistad DESC
+			LIMIT 1
+		) a ON TRUE
+		WHERE u.id_usuario::text <> $1
+		  AND ($2 = '' OR u.username ILIKE $3 ESCAPE '\')
+		  AND NOT EXISTS (
+			SELECT 1 FROM BLOQUEO b
+			WHERE (b.id_usuario_bloqueador::text = $1 AND b.id_usuario_bloqueado = u.id_usuario)
+			   OR (b.id_usuario_bloqueado::text = $1 AND b.id_usuario_bloqueador = u.id_usuario)
+		  )
+		  AND NOT EXISTS (
+			SELECT 1 FROM ACCION_MODERACION am
+			WHERE am.id_usuario_afectado = u.id_usuario
+			  AND UPPER(am.tipo_accion) IN ('BAN', 'SUSPENSION', 'INACTIVO', 'DESACTIVADO')
+		  )
+		ORDER BY
+			CASE
+				WHEN $2 <> '' AND LOWER(u.username) = LOWER($2) THEN 0
+				WHEN $2 <> '' AND LOWER(u.username) LIKE LOWER($4) ESCAPE '\' THEN 1
+				ELSE 2
+			END,
+			u.username ASC
+		LIMIT $5
+	`
+
+	rows, err := r.pool.Query(ctx, sqlQuery, viewerID, cleanQuery, containsPattern, prefixPattern, limit)
+	if err != nil {
+		return nil, fmt.Errorf("error al buscar usuarios: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]models.UserSearchItem, 0)
+	for rows.Next() {
+		var item models.UserSearchItem
+		var foto string
+		var nivel int
+		if err := rows.Scan(
+			&item.IDUsuario,
+			&item.Username,
+			&foto,
+			&nivel,
+			&item.IDAmistad,
+			&item.FriendStatus,
+		); err != nil {
+			return nil, fmt.Errorf("error al leer resultado de búsqueda de usuarios: %w", err)
+		}
+		item.FotoPerfil = foto
+		item.AvatarURL = foto
+		lvl := nivel
+		item.Nivel = &lvl
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterando búsqueda de usuarios: %w", err)
+	}
+
+	return items, nil
 }

@@ -4,6 +4,7 @@ class SearchUser {
   final String? avatarUrl;
   final int level;
   final String friendStatus;
+  final String? friendshipId;
 
   const SearchUser({
     required this.id,
@@ -11,7 +12,28 @@ class SearchUser {
     this.avatarUrl,
     required this.level,
     required this.friendStatus,
+    this.friendshipId,
   });
+
+  SearchUser copyWith({
+    String? name,
+    String? avatarUrl,
+    int? level,
+    String? friendStatus,
+    String? friendshipId,
+    bool clearFriendshipId = false,
+  }) {
+    return SearchUser(
+      id: id,
+      name: name ?? this.name,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+      level: level ?? this.level,
+      friendStatus: friendStatus ?? this.friendStatus,
+      friendshipId: clearFriendshipId
+          ? null
+          : (friendshipId ?? this.friendshipId),
+    );
+  }
 
   factory SearchUser.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
@@ -20,25 +42,32 @@ class SearchUser {
 
     final id = json['id_usuario'] ?? json['id'];
     final name = json['nombre'] ?? json['username'] ?? json['name'];
-    final avatar = json['avatar_url'];
-    final level = json['nivel'] ?? json['level'] ?? json['id_nivel'] ?? 0;
+    final avatar = json['avatar_url'] ?? json['foto_perfil'];
+    final rawLevel = json['nivel'] ?? json['level'] ?? json['id_nivel'] ?? 0;
     final friendStatus = json['friend_status'] ?? 'none';
+    final rawFriendshipId = json['id_amistad']?.toString().trim();
     if (id is! String ||
         id.isEmpty ||
         name is! String ||
         name.isEmpty ||
         (avatar != null && avatar is! String) ||
-        level is! int ||
+        rawLevel is! num ||
         friendStatus is! String) {
       throw const FormatException('Un usuario tiene datos inválidos.');
     }
 
+    final normalizedAvatar = (avatar as String?)?.trim();
     return SearchUser(
       id: id,
       name: name,
-      avatarUrl: avatar as String?,
-      level: level,
+      avatarUrl: (normalizedAvatar != null && normalizedAvatar.isNotEmpty)
+          ? normalizedAvatar
+          : null,
+      level: rawLevel.toInt(),
       friendStatus: friendStatus,
+      friendshipId: (rawFriendshipId != null && rawFriendshipId.isNotEmpty)
+          ? rawFriendshipId
+          : null,
     );
   }
 }

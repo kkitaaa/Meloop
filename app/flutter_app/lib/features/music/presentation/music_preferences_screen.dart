@@ -2,14 +2,16 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-
-import '../../../core/navigation/desktop_navigation_shell.dart';
-
+import 'package:flutter_app/core/navigation/desktop_navigation_shell.dart';
 import 'package:flutter_app/features/music/presentation/music_search_screen.dart';
 import 'package:flutter_app/features/music/presentation/music_track_detail_screen.dart';
 import 'package:flutter_app/models/music_preferences.dart';
 import 'package:flutter_app/models/music_track.dart';
 import 'package:flutter_app/services/api_client.dart';
+import 'package:flutter_app/theme/meloop_theme_controller.dart';
+import 'package:flutter_app/theme/meloop_typography.dart';
+import 'package:flutter_app/widgets/app_background.dart';
+import 'package:flutter_app/widgets/paper/stacked_paper_card.dart';
 
 class MusicPreferencesScreen extends StatefulWidget {
   final ApiClient? apiClient;
@@ -131,12 +133,17 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
   }
 
   Future<void> _removePreference(MusicPreference preference) async {
+    final themeCtrl = MeloopThemeController.instance;
     final shouldRemove = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Quitar preferencia'),
+        title: Text(
+          'Quitar preferencia',
+          style: MeloopTypography.lexend(fontWeight: FontWeight.w700),
+        ),
         content: Text(
           '¿Quieres quitar «${preference.name}» de tus preferencias?',
+          style: MeloopTypography.lexend(fontSize: 13.5),
         ),
         actions: [
           TextButton(
@@ -144,6 +151,9 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
             child: const Text('Cancelar'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: themeCtrl.primaryColor,
+            ),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Quitar'),
           ),
@@ -231,13 +241,13 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  PreferredSizeWidget _buildBrandedAppBar() {
+  PreferredSizeWidget _buildBrandedAppBar(MeloopThemeController themeCtrl) {
     return PreferredSize(
       preferredSize: const Size.fromHeight(55),
       child: Container(
         height: 55,
-        color: const Color(0xFF1ABC9C),
-        padding: const EdgeInsets.symmetric(horizontal: 24),
+        color: themeCtrl.primaryColor,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
         child: Row(
           children: [
             IconButton(
@@ -252,17 +262,13 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
               ),
             ),
             const SizedBox(width: 16),
-            Image.asset(
-              'assets/imagenes/meloop.png',
-              height: 24,
-              fit: BoxFit.contain,
-            ),
-            const SizedBox(width: 24),
-            const Text(
+            const MeloopLogoSticker(height: 24, whiteOnly: true),
+            const SizedBox(width: 20),
+            Text(
               'Preferencias musicales',
-              style: TextStyle(
+              style: MeloopTypography.lexend(
                 color: Colors.white,
-                fontSize: 13,
+                fontSize: 13.5,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -277,89 +283,117 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
   @override
   Widget build(BuildContext context) {
     final insideDesktopShell = DesktopShellScope.maybeOf(context) != null;
-    final content = _isLoading && _preferences == null
-        ? const Center(
-            child: CircularProgressIndicator(color: Color(0xFF1ABC9C)),
-          )
-        : _errorMessage != null && _preferences == null
-        ? _buildLoadError()
-        : RefreshIndicator(
-            onRefresh: _loadPreferences,
-            color: const Color(0xFF0D7771),
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-              children: [
-                _buildIntro(),
-                if (_errorMessage != null) ...[
-                  const SizedBox(height: 12),
-                  _buildRefreshError(),
-                ],
-                const SizedBox(height: 16),
-                _buildSection(
-                  title: 'Canciones',
-                  type: 'track',
-                  icon: Icons.music_note_rounded,
-                ),
-                _buildSection(
-                  title: 'Artistas',
-                  type: 'artist',
-                  icon: Icons.people_alt_outlined,
-                ),
-                _buildSection(
-                  title: 'Géneros',
-                  type: 'genre',
-                  icon: Icons.category_outlined,
-                ),
-              ],
-            ),
-          );
+    final themeCtrl = MeloopThemeController.instance;
 
-    return Scaffold(
-      backgroundColor: insideDesktopShell
-          ? Colors.transparent
-          : const Color(0xFF0D5C5E),
-      appBar: insideDesktopShell ? null : _buildBrandedAppBar(),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 920),
-            child: Container(
-              color: const Color(0xFFF5F8F7),
-              child: Column(
-                children: [
-                  if (insideDesktopShell)
-                    const DesktopSubPageBar(title: 'Preferencias musicales'),
-                  Expanded(child: content),
-                ],
+    return AnimatedBuilder(
+      animation: themeCtrl,
+      builder: (context, _) {
+        final content = _isLoading && _preferences == null
+            ? Center(
+                child: CircularProgressIndicator(color: themeCtrl.primaryColor),
+              )
+            : _errorMessage != null && _preferences == null
+            ? _buildLoadError(themeCtrl)
+            : RefreshIndicator(
+                onRefresh: _loadPreferences,
+                color: themeCtrl.primaryColor,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(2, 6, 2, 16),
+                  children: [
+                    _buildIntro(themeCtrl),
+                    if (_errorMessage != null) ...[
+                      const SizedBox(height: 10),
+                      _buildRefreshError(themeCtrl),
+                    ],
+                    const SizedBox(height: 12),
+                    _buildSection(
+                      themeCtrl: themeCtrl,
+                      title: 'Canciones',
+                      type: 'track',
+                      icon: Icons.music_note_rounded,
+                    ),
+                    _buildSection(
+                      themeCtrl: themeCtrl,
+                      title: 'Artistas',
+                      type: 'artist',
+                      icon: Icons.people_alt_outlined,
+                    ),
+                    _buildSection(
+                      themeCtrl: themeCtrl,
+                      title: 'Géneros',
+                      type: 'genre',
+                      icon: Icons.category_outlined,
+                    ),
+                  ],
+                ),
+              );
+
+        final scaffold = Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: insideDesktopShell ? null : _buildBrandedAppBar(themeCtrl),
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 920),
+                child: TapeCornerOverlay(
+                  leftWidth: 140,
+                  rightWidth: 124,
+                  child: StackedPaperCard(
+                    textureAsset: 'assets/textures/paper.png',
+                    padding: const EdgeInsets.fromLTRB(22, 14, 22, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (insideDesktopShell) ...[
+                          const DesktopSubPageBar(
+                            title: 'Preferencias musicales',
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        Expanded(child: content),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+
+        return insideDesktopShell
+            ? scaffold
+            : Stack(
+                children: [
+                  const Positioned.fill(child: AppBackground()),
+                  scaffold,
+                ],
+              );
+      },
     );
   }
 
-  Widget _buildIntro() {
+  Widget _buildIntro(MeloopThemeController themeCtrl) {
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFFE8F7F3), Color(0xFFF7FBFA)],
-        ),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFDCEEE9)),
+        color: themeCtrl.softBadgeBgColor,
+        border: Border.all(color: themeCtrl.innerTileBorderColor),
       ),
-      child: const Row(
+      child: Row(
         children: [
-          Icon(Icons.auto_awesome_rounded, color: Color(0xFF0D7771), size: 24),
-          SizedBox(width: 12),
+          Icon(
+            Icons.auto_awesome_rounded,
+            color: themeCtrl.softBadgeFgColor,
+            size: 22,
+          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Text(
               'Estas preferencias se usan para sugerirte música y personas afines.',
-              style: TextStyle(
-                color: Color(0xFF315550),
+              style: MeloopTypography.lexend(
+                color: themeCtrl.cardBodyColor,
                 fontSize: 13,
                 height: 1.4,
                 fontWeight: FontWeight.w500,
@@ -371,28 +405,40 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
     );
   }
 
-  Widget _buildRefreshError() {
+  Widget _buildRefreshError(MeloopThemeController themeCtrl) {
+    final isDark = themeCtrl.isDarkCardStyle;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF5F2),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFF2D7CE)),
+        color: isDark
+            ? const Color(0xFFE04848).withValues(alpha: 0.16)
+            : const Color(0xFFFFF5F2),
+        border: Border.all(
+          color: isDark
+              ? const Color(0xFFE04848).withValues(alpha: 0.45)
+              : const Color(0xFFF2D7CE),
+        ),
       ),
       child: Row(
         children: [
-          const Icon(Icons.cloud_off_rounded, color: Color(0xFFB65353)),
+          const Icon(Icons.cloud_off_rounded, color: Color(0xFFD65353)),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               _errorMessage!,
-              style: const TextStyle(color: Color(0xFF714B43), fontSize: 13),
+              style: MeloopTypography.lexend(
+                color: isDark ? Colors.white : const Color(0xFF714B43),
+                fontSize: 13,
+              ),
             ),
           ),
           IconButton(
             tooltip: 'Reintentar',
             onPressed: _loadPreferences,
-            icon: const Icon(Icons.refresh_rounded),
+            icon: Icon(
+              Icons.refresh_rounded,
+              color: themeCtrl.cardTitleColor,
+            ),
           ),
         ],
       ),
@@ -400,6 +446,7 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
   }
 
   Widget _buildSection({
+    required MeloopThemeController themeCtrl,
     required String title,
     required String type,
     required IconData icon,
@@ -408,111 +455,132 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
     final limit = _limitFor(type);
     final atLimit = items.length >= limit;
     final isGenre = type == 'genre';
-    return Card(
-      margin: const EdgeInsets.only(bottom: 14),
-      elevation: 0,
-      color: Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: const BorderSide(color: Color(0xFFE4ECEA)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  height: 38,
-                  width: 38,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE8F7F3),
-                    borderRadius: BorderRadius.circular(13),
-                  ),
-                  child: Icon(icon, color: const Color(0xFF0D7771), size: 21),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      color: Color(0xFF183D3B),
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                Text(
-                  '${items.length} / $limit',
-                  style: const TextStyle(
-                    color: Color(0xFF70827F),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
+    final isDark = themeCtrl.isDarkCardStyle;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(14, 11, 14, 10),
+      decoration: BoxDecoration(
+        color: themeCtrl.innerTileColor,
+        border: Border.all(color: themeCtrl.innerTileBorderColor),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.045),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
                 ),
               ],
-            ),
-            const SizedBox(height: 8),
-            if (items.isEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(2, 8, 2, 12),
-                child: Text(
-                  'Aún no agregas ${_lowercaseTitle(title)}. Añade tu primera preferencia.',
-                  style: const TextStyle(
-                    color: Color(0xFF788A86),
-                    fontSize: 13,
-                  ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                height: 36,
+                width: 36,
+                decoration: BoxDecoration(
+                  color: themeCtrl.softBadgeBgColor,
+                  borderRadius: BorderRadius.circular(10),
                 ),
-              )
-            else
-              for (final item in items) _buildPreferenceTile(item),
-            Align(
-              alignment: Alignment.centerRight,
-              child: OutlinedButton.icon(
-                onPressed: atLimit || _isLoading
-                    ? null
-                    : () =>
-                          isGenre ? _openGenrePicker() : _openMusicSearch(type),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: Text(atLimit ? 'Límite alcanzado' : 'Agregar'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF0D5C5E),
-                  backgroundColor: const Color(0xFFE9F8F5),
-                  disabledForegroundColor: const Color(0xFF889894),
-                  side: const BorderSide(color: Color(0xFFBDE9E1)),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                child: Icon(
+                  icon,
+                  color: themeCtrl.softBadgeFgColor,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  style: MeloopTypography.lexend(
+                    color: themeCtrl.cardTitleColor,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
+              Text(
+                '${items.length} / $limit',
+                style: MeloopTypography.lexend(
+                  color: themeCtrl.cardMutedColor,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(2, 6, 2, 12),
+              child: Text(
+                'Aún no agregas ${_lowercaseTitle(title)}. Añade tu primera preferencia.',
+                style: MeloopTypography.lexend(
+                  color: themeCtrl.cardMutedColor,
+                  fontSize: 12.5,
+                ),
+              ),
+            )
+          else
+            for (final item in items) _buildPreferenceTile(item, themeCtrl),
+          Align(
+            alignment: Alignment.centerRight,
+            child: OutlinedButton.icon(
+              onPressed: atLimit || _isLoading
+                  ? null
+                  : () => isGenre ? _openGenrePicker() : _openMusicSearch(type),
+              icon: const Icon(Icons.add_rounded, size: 17),
+              label: Text(
+                atLimit ? 'Límite alcanzado' : 'Agregar',
+                style: MeloopTypography.lexend(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: themeCtrl.softBadgeFgColor,
+                backgroundColor: themeCtrl.softBadgeBgColor,
+                disabledForegroundColor: themeCtrl.cardSubtleMutedColor,
+                side: BorderSide(
+                  color: isDark
+                      ? themeCtrl.colorTheme.headerTop.withValues(alpha: 0.4)
+                      : themeCtrl.colorTheme.gridLine,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
+              ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildPreferenceTile(MusicPreference preference) {
+  Widget _buildPreferenceTile(
+    MusicPreference preference,
+    MeloopThemeController themeCtrl,
+  ) {
     final key = '${preference.type}:${preference.id}';
     final isPending = _pendingChanges.contains(key);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         children: [
           if (preference.artworkUrl != null && preference.type != 'genre')
-            ClipRRect(
-              borderRadius: BorderRadius.circular(9),
-              child: Image.network(
-                preference.artworkUrl!,
-                width: 38,
-                height: 38,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => _preferenceFallback(preference.type),
-              ),
+            Image.network(
+              preference.artworkUrl!,
+              width: 38,
+              height: 38,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) =>
+                  _preferenceFallback(preference.type, themeCtrl),
             )
           else
-            _preferenceFallback(preference.type),
+            _preferenceFallback(preference.type, themeCtrl),
           const SizedBox(width: 10),
           Expanded(
             child: InkWell(
@@ -528,15 +596,15 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
                         ),
                       ),
                     ),
-              borderRadius: BorderRadius.circular(8),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(
                   preference.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Color(0xFF294441),
+                  style: MeloopTypography.lexend(
+                    color: themeCtrl.cardTitleColor,
+                    fontSize: 13.5,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -547,20 +615,23 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
             tooltip: 'Quitar ${preference.name}',
             onPressed: isPending ? null : () => _removePreference(preference),
             icon: isPending
-                ? const SizedBox(
+                ? SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: themeCtrl.primaryColor,
+                    ),
                   )
                 : const Icon(Icons.close_rounded, size: 19),
-            color: const Color(0xFF82918E),
+            color: themeCtrl.cardMutedColor,
           ),
         ],
       ),
     );
   }
 
-  Widget _preferenceFallback(String type) {
+  Widget _preferenceFallback(String type, MeloopThemeController themeCtrl) {
     final icon = switch (type) {
       'artist' => Icons.person_rounded,
       'genre' => Icons.category_outlined,
@@ -569,11 +640,8 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
     return Container(
       width: 38,
       height: 38,
-      decoration: BoxDecoration(
-        color: const Color(0xFFE8F7F3),
-        borderRadius: BorderRadius.circular(9),
-      ),
-      child: Icon(icon, color: const Color(0xFF0D7771), size: 19),
+      color: themeCtrl.placeholderBgColor,
+      child: Icon(icon, color: themeCtrl.accentLinkColor, size: 19),
     );
   }
 
@@ -583,41 +651,62 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
     _ => 'géneros',
   };
 
-  Widget _buildLoadError() {
+  Widget _buildLoadError(MeloopThemeController themeCtrl) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.cloud_off_rounded,
-              color: Color(0xFF0D7771),
-              size: 44,
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'No pudimos cargar tus preferencias',
-              style: TextStyle(
-                color: Color(0xFF183D3B),
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 360),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+          decoration: BoxDecoration(
+            color: themeCtrl.innerTileColor,
+            border: Border.all(color: themeCtrl.innerTileBorderColor),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.cloud_off_rounded,
+                color: themeCtrl.accentLinkColor,
+                size: 40,
               ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              _errorMessage ?? 'Intenta nuevamente.',
-              style: const TextStyle(color: Color(0xFF788A86), fontSize: 13),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: _loadPreferences,
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('Reintentar'),
-            ),
-          ],
+              const SizedBox(height: 12),
+              Text(
+                'No pudimos cargar tus preferencias',
+                style: MeloopTypography.lexend(
+                  color: themeCtrl.cardTitleColor,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _errorMessage ?? 'Intenta nuevamente.',
+                style: MeloopTypography.lexend(
+                  color: themeCtrl.cardMutedColor,
+                  fontSize: 12.5,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _loadPreferences,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: themeCtrl.accentLinkColor,
+                  side: BorderSide(color: themeCtrl.inputBorderColor),
+                ),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(
+                  'Reintentar',
+                  style: MeloopTypography.lexend(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -702,8 +791,12 @@ class _GenreAutocompleteDialogState extends State<_GenreAutocompleteDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final themeCtrl = MeloopThemeController.instance;
     return AlertDialog(
-      title: const Text('Agregar género'),
+      title: Text(
+        'Agregar género',
+        style: MeloopTypography.lexend(fontWeight: FontWeight.w700),
+      ),
       content: SizedBox(
         width: 420,
         child: Column(
@@ -713,33 +806,55 @@ class _GenreAutocompleteDialogState extends State<_GenreAutocompleteDialog> {
               controller: _controller,
               autofocus: true,
               onChanged: _onQueryChanged,
+              style: MeloopTypography.lexend(fontSize: 13.5),
               decoration: InputDecoration(
                 hintText: 'Escribe para buscar géneros',
-                prefixIcon: const Icon(Icons.search_rounded),
+                hintStyle: MeloopTypography.lexend(fontSize: 13),
+                prefixIcon: Icon(
+                  Icons.search_rounded,
+                  color: themeCtrl.primaryColor,
+                ),
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  borderSide: BorderSide(
+                    color: themeCtrl.primaryColor,
+                    width: 1.5,
+                  ),
                 ),
               ),
             ),
             const SizedBox(height: 8),
-            if (_isLoading) const LinearProgressIndicator(),
+            if (_isLoading)
+              LinearProgressIndicator(color: themeCtrl.primaryColor),
             if (_errorMessage != null)
               Padding(
                 padding: const EdgeInsets.all(12),
                 child: Text(
                   _errorMessage!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  style: MeloopTypography.lexend(
+                    fontSize: 12.5,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
                 ),
               )
             else if (_controller.text.trim().length < 2)
-              const Padding(
-                padding: EdgeInsets.all(12),
-                child: Text('Escribe al menos 2 caracteres.'),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  'Escribe al menos 2 caracteres.',
+                  style: MeloopTypography.lexend(fontSize: 12.5),
+                ),
               )
             else if (!_isLoading && _genres.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(12),
-                child: Text('No encontramos géneros con ese nombre.'),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  'No encontramos géneros con ese nombre.',
+                  style: MeloopTypography.lexend(fontSize: 12.5),
+                ),
               )
             else
               Flexible(
@@ -749,11 +864,14 @@ class _GenreAutocompleteDialogState extends State<_GenreAutocompleteDialog> {
                   itemBuilder: (context, index) {
                     final genre = _genres[index];
                     return ListTile(
-                      leading: const Icon(
+                      leading: Icon(
                         Icons.category_outlined,
-                        color: Color(0xFF0D7771),
+                        color: themeCtrl.primaryColor,
                       ),
-                      title: Text(genre.title),
+                      title: Text(
+                        genre.title,
+                        style: MeloopTypography.lexend(fontSize: 13.5),
+                      ),
                       onTap: () => Navigator.pop(context, genre),
                     );
                   },

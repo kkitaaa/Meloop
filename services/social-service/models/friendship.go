@@ -60,6 +60,8 @@ type FriendRequest struct {
 	SenderID   string       `json:"id_usuario_1"`
 	ReceiverID string       `json:"id_usuario_2"`
 	Status     string       `json:"estado"`
+	Username   string       `json:"username,omitempty"`
+	AvatarURL  string       `json:"avatar_url,omitempty"`
 }
 
 type SendFriendRequest struct {
@@ -70,6 +72,7 @@ type Friend struct {
 	IDAmistad FriendshipID `json:"id_amistad"`
 	IDUsuario string       `json:"id_usuario"`
 	Username  string       `json:"username,omitempty"`
+	AvatarURL string       `json:"avatar_url,omitempty"`
 	Estado    string       `json:"estado"`
 }
 

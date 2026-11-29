@@ -90,6 +90,9 @@ class FeedScreenState extends State<FeedScreen> {
   String? _feedError;
   int _errorCode = 0;
 
+  List<OnlineFriendPreview> _sidebarFriends = const [];
+  bool _isLoadingSidebarFriends = false;
+
   @override
   void initState() {
     super.initState();
@@ -97,7 +100,33 @@ class FeedScreenState extends State<FeedScreen> {
     _ownsApiClient = widget.apiClient == null;
 
     _fetchInitialPosts();
+    _loadSidebarFriends();
     _scrollController.addListener(_handleInfiniteScroll);
+  }
+
+  Future<void> _loadSidebarFriends() async {
+    if (mounted) setState(() => _isLoadingSidebarFriends = true);
+    try {
+      final response = await _apiClient.getSocialFriends(limit: 10);
+      if (!mounted) return;
+      final friends = response.data ?? const [];
+      setState(() {
+        _sidebarFriends = friends
+            .map(
+              (f) => OnlineFriendPreview(
+                userId: f.userId,
+                username: f.username,
+                subtitle: 'Amigo en Meloop',
+                avatarUrl: f.avatarUrl,
+              ),
+            )
+            .toList();
+        _isLoadingSidebarFriends = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isLoadingSidebarFriends = false);
+    }
   }
 
   void _handleInfiniteScroll() {
@@ -309,7 +338,7 @@ class FeedScreenState extends State<FeedScreen> {
       shell.openFriends();
       return;
     }
-    navigateToDesktopSection(context, (_) => const FriendsScreen());
+    navigateToDesktopSection(context, (_) => FriendsScreen(apiClient: _apiClient));
   }
 
   void _openUserProfile(String username, String? userId) {
@@ -360,19 +389,21 @@ class FeedScreenState extends State<FeedScreen> {
       return DesktopAppHeader(
         activeSection: DesktopNavigationSection.home,
         onHomeTap: () {},
-        onFriendsTap: () =>
-            navigateToDesktopSection(context, (_) => const FriendsScreen()),
+        onFriendsTap: () => navigateToDesktopSection(
+          context,
+          (_) => FriendsScreen(apiClient: _apiClient),
+        ),
         onArtistsTap: _openArtistsSection,
         onProfileTap: _openOwnProfile,
         onModerationTap: canModerate ? _openModerationQueue : null,
-        onSearchTap: () => openGlobalSearch(context),
+        onSearchTap: () => openGlobalSearch(context, apiClient: _apiClient),
         apiClient: _apiClient,
       );
     }
 
     if (defaultTargetPlatform == TargetPlatform.android) {
       return MobileAppHeader(
-        onSearchTap: () => openGlobalSearch(context),
+        onSearchTap: () => openGlobalSearch(context, apiClient: _apiClient),
         onModerationTap: canModerate ? _openModerationQueue : null,
         apiClient: _apiClient,
       );
@@ -485,6 +516,9 @@ class FeedScreenState extends State<FeedScreen> {
                           clipBehavior: Clip.none,
                           padding: const EdgeInsets.only(top: 2, bottom: 16),
                           child: DesktopFriendsSidebar(
+                            onlineFriends: _sidebarFriends,
+                            isLoadingFriends: _isLoadingSidebarFriends,
+                            onRetryFriends: _loadSidebarFriends,
                             onSeeMoreOnlineTap: _openFriendsSection,
                             onSeeMoreRecommendedTap: _openFriendsSection,
                             onProfileTap: _openUserProfile,

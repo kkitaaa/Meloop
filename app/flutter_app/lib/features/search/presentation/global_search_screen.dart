@@ -11,6 +11,7 @@ import 'package:flutter_app/models/global_search.dart';
 import 'package:flutter_app/models/music_track.dart';
 import 'package:flutter_app/screens/friends_screen.dart';
 import 'package:flutter_app/services/api_client.dart';
+import 'package:flutter_app/services/auth_session.dart';
 import 'package:flutter_app/theme/meloop_theme_controller.dart';
 import 'package:flutter_app/theme/meloop_typography.dart';
 import 'package:flutter_app/widgets/desktop_app_header.dart';
@@ -331,18 +332,16 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     if (_sendingRequests.contains(user.id)) return;
     setState(() => _sendingRequests.add(user.id));
     try {
-      await _apiClient.sendFriendRequest(user.id);
+      final resp = await _apiClient.sendFriendRequest(user.id);
+      final createdId = resp.data?['id_amistad']?.toString().trim();
       if (!mounted) return;
       setState(() {
         _users = _users
             .map(
               (result) => result.id == user.id
-                  ? SearchUser(
-                      id: result.id,
-                      name: result.name,
-                      avatarUrl: result.avatarUrl,
-                      level: result.level,
-                      friendStatus: 'pending',
+                  ? result.copyWith(
+                      friendStatus: 'pending_sent',
+                      friendshipId: createdId,
                     )
                   : result,
             )
@@ -363,6 +362,100 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
         icon: Icons.error_outline_rounded,
       );
     }
+  }
+
+  Future<void> _cancelFriendRequest(SearchUser user) async {
+    final requestId = user.friendshipId;
+    if (requestId == null ||
+        requestId.isEmpty ||
+        _sendingRequests.contains(user.id)) {
+      return;
+    }
+    setState(() => _sendingRequests.add(user.id));
+    try {
+      await _apiClient.cancelFriendRequest(requestId);
+      if (!mounted) return;
+      setState(() {
+        _users = _users
+            .map(
+              (result) => result.id == user.id
+                  ? result.copyWith(
+                      friendStatus: 'none',
+                      clearFriendshipId: true,
+                    )
+                  : result,
+            )
+            .toList();
+        _sendingRequests.remove(user.id);
+      });
+      showMeloopToastPill(
+        context,
+        message: 'Solicitud a ${user.name} cancelada',
+        icon: Icons.undo_rounded,
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _sendingRequests.remove(user.id));
+      showMeloopToastPill(
+        context,
+        message: error.message,
+        icon: Icons.error_outline_rounded,
+      );
+    }
+  }
+
+  Future<void> _acceptFriendRequest(SearchUser user) async {
+    final requestId = user.friendshipId;
+    if (requestId == null ||
+        requestId.isEmpty ||
+        _sendingRequests.contains(user.id)) {
+      return;
+    }
+    setState(() => _sendingRequests.add(user.id));
+    try {
+      await _apiClient.acceptFriendRequest(requestId);
+      if (!mounted) return;
+      setState(() {
+        _users = _users
+            .map(
+              (result) => result.id == user.id
+                  ? result.copyWith(friendStatus: 'friends')
+                  : result,
+            )
+            .toList();
+        _sendingRequests.remove(user.id);
+      });
+      showMeloopToastPill(
+        context,
+        message: 'Ahora tú y ${user.name} son amigos',
+        icon: Icons.check_rounded,
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _sendingRequests.remove(user.id));
+      showMeloopToastPill(
+        context,
+        message: error.message,
+        icon: Icons.error_outline_rounded,
+      );
+    }
+  }
+
+  void _openUserProfile(SearchUser user) {
+    final desktopShell = DesktopShellScope.maybeOf(context);
+    if (desktopShell != null) {
+      desktopShell.openProfile(username: user.name, userId: user.id);
+      return;
+    }
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ProfileScreen(
+          username: user.name,
+          userId: user.id,
+          apiClient: _apiClient,
+        ),
+      ),
+    );
   }
 
   void _openMusicBrowser(String? query) {
@@ -395,7 +488,8 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     }
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => FriendsScreen(initialQuery: normalized),
+        builder: (_) =>
+            FriendsScreen(initialQuery: normalized, apiClient: _apiClient),
       ),
     );
   }
@@ -1206,14 +1300,53 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
 
   Widget _buildUserCard(SearchUser user) {
     final status = user.friendStatus.toLowerCase();
+    final currentUserId =
+        _apiClient.currentUserId ?? AuthSession.shared.user?.id;
+    final isSelf = currentUserId != null && user.id == currentUserId;
     final isFriend = status == 'friends' || status == 'accepted';
-    final isPending = status == 'pending' || status == 'pendiente';
+    final isPendingSent =
+        status == 'pending_sent' ||
+        status == 'pending' ||
+        status == 'pendiente';
+    final isPendingReceived = status == 'pending_received';
+    final canCancel =
+        isPendingSent &&
+        user.friendshipId != null &&
+        user.friendshipId!.isNotEmpty;
+    final canAccept =
+        isPendingReceived &&
+        user.friendshipId != null &&
+        user.friendshipId!.isNotEmpty;
     final isSending = _sendingRequests.contains(user.id);
+
+    VoidCallback? actionHandler;
+    String actionLabel;
+    if (isFriend) {
+      actionLabel = 'Amigos';
+      actionHandler = null;
+    } else if (canCancel) {
+      actionLabel = 'Cancelar';
+      actionHandler = () => _cancelFriendRequest(user);
+    } else if (isPendingSent) {
+      actionLabel = 'Pendiente';
+      actionHandler = null;
+    } else if (canAccept) {
+      actionLabel = 'Aceptar';
+      actionHandler = () => _acceptFriendRequest(user);
+    } else if (isPendingReceived) {
+      actionLabel = 'Ver solicitud';
+      actionHandler = () => _openUserProfile(user);
+    } else {
+      actionLabel = 'Agregar';
+      actionHandler = () => _sendFriendRequest(user);
+    }
+
+    final isMutedButton = isFriend || isPendingSent;
 
     return Material(
       color: _themeCtrl.innerTileColor,
       child: InkWell(
-        onTap: () => _openInFriendsTab(user.name),
+        onTap: () => _openUserProfile(user),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
@@ -1221,7 +1354,10 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
           ),
           child: Row(
             children: [
-              if (user.avatarUrl != null && user.avatarUrl!.isNotEmpty)
+              if (user.avatarUrl != null &&
+                  user.avatarUrl!.isNotEmpty &&
+                  (user.avatarUrl!.startsWith('http://') ||
+                      user.avatarUrl!.startsWith('https://')))
                 Container(
                   width: 44,
                   height: 44,
@@ -1278,7 +1414,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                         const SizedBox(width: 4),
                         Flexible(
                           child: Text(
-                            'Nivel ${user.level}',
+                            'Nivel ${user.level > 0 ? user.level : 1}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: MeloopTypography.lexend(
@@ -1292,56 +1428,52 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: isFriend || isPending
-                      ? _inkMuted
-                      : _themeCtrl.softBadgeFgColor,
-                  backgroundColor: isFriend || isPending
-                      ? _themeCtrl.inputFillColor
-                      : _themeCtrl.softBadgeBgColor,
-                  side: BorderSide(
-                    color: isFriend || isPending
-                        ? _themeCtrl.inputBorderColor
-                        : (_themeCtrl.isDarkCardStyle
-                              ? _themeCtrl.colorTheme.headerTop.withValues(
-                                  alpha: 0.45,
-                                )
-                              : _gridBorder),
+              if (!isSelf) ...[
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: isMutedButton
+                        ? _inkMuted
+                        : _themeCtrl.softBadgeFgColor,
+                    backgroundColor: isMutedButton
+                        ? _themeCtrl.inputFillColor
+                        : _themeCtrl.softBadgeBgColor,
+                    side: BorderSide(
+                      color: isMutedButton
+                          ? _themeCtrl.inputBorderColor
+                          : (_themeCtrl.isDarkCardStyle
+                                ? _themeCtrl.colorTheme.headerTop.withValues(
+                                    alpha: 0.45,
+                                  )
+                                : _gridBorder),
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    minimumSize: const Size(86, 34),
                   ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  minimumSize: const Size(86, 34),
-                ),
-                onPressed: isFriend || isPending || isSending
-                    ? null
-                    : () => _sendFriendRequest(user),
-                child: isSending
-                    ? const SizedBox(
-                        width: 15,
-                        height: 15,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(
-                        isFriend
-                            ? 'Amigos'
-                            : isPending
-                            ? 'Pendiente'
-                            : 'Agregar',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: MeloopTypography.lexend(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
+                  onPressed: isSending ? null : actionHandler,
+                  child: isSending
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(
+                          actionLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: MeloopTypography.lexend(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-              ),
+                ),
+              ],
             ],
           ),
         ),
