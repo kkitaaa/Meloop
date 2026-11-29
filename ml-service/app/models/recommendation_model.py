@@ -207,11 +207,15 @@ class RecommendationModel:
 
             first_category = first[:, indices]
             second_category = second[:, indices]
-            first_has_values = bool(first_category.nnz) if issparse(first_category) else bool(
-                np.any(first_category)
+            first_has_values = (
+                bool(first_category.nnz)
+                if issparse(first_category)
+                else bool(np.any(first_category))
             )
-            second_has_values = bool(second_category.nnz) if issparse(second_category) else bool(
-                np.any(second_category)
+            second_has_values = (
+                bool(second_category.nnz)
+                if issparse(second_category)
+                else bool(np.any(second_category))
             )
             if not first_has_values and not second_has_values:
                 continue
