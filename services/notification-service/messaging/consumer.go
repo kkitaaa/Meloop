@@ -34,7 +34,6 @@ var eventRoutingKeys = []string{
 	"comment.replied",
 	"friend.requested",
 	"friend.accepted",
-	"message.sent",
 	"report.created",
 	"report.resolved",
 	"report.escalated",

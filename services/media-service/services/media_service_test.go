@@ -11,9 +11,28 @@ import (
 )
 
 type mockStorageRepository struct {
-	presignedUploadURLFunc func(ctx context.Context, objectKey, contentType string, expires time.Duration) (string, error)
-	objectExistsFunc       func(ctx context.Context, objectKey string) (bool, int64, string, error)
-	deleteObjectFunc       func(ctx context.Context, objectKey string) error
+	presignedUploadURLFunc   func(ctx context.Context, objectKey, contentType string, expires time.Duration) (string, error)
+	presignedDownloadURLFunc func(ctx context.Context, objectKey string, expires time.Duration) (string, error)
+	objectExistsFunc         func(ctx context.Context, objectKey string) (bool, int64, string, error)
+	deleteObjectFunc         func(ctx context.Context, objectKey string) error
+}
+
+type mockMediaAccessAuthorizer struct {
+	profileAllowed bool
+	postAllowed    bool
+	err            error
+	profileCalls   int
+	postCalls      int
+}
+
+func (m *mockMediaAccessAuthorizer) CanAccessProfileMedia(_ context.Context, _, _, _, _, _ string) (bool, error) {
+	m.profileCalls++
+	return m.profileAllowed, m.err
+}
+
+func (m *mockMediaAccessAuthorizer) CanAccessPostMedia(_ context.Context, _, _, _ string) (bool, error) {
+	m.postCalls++
+	return m.postAllowed, m.err
 }
 
 func (m *mockStorageRepository) GeneratePresignedUploadURL(ctx context.Context, objectKey, contentType string, expires time.Duration) (string, error) {
@@ -21,6 +40,13 @@ func (m *mockStorageRepository) GeneratePresignedUploadURL(ctx context.Context, 
 		return m.presignedUploadURLFunc(ctx, objectKey, contentType, expires)
 	}
 	return "http://localhost:9000/meloop-media/" + objectKey + "?signature=test", nil
+}
+
+func (m *mockStorageRepository) GeneratePresignedDownloadURL(ctx context.Context, objectKey string, expires time.Duration) (string, error) {
+	if m.presignedDownloadURLFunc != nil {
+		return m.presignedDownloadURLFunc(ctx, objectKey, expires)
+	}
+	return "http://localhost:9000/meloop-media/" + objectKey + "?signature=download-test", nil
 }
 
 func (m *mockStorageRepository) ObjectExists(ctx context.Context, objectKey string) (bool, int64, string, error) {
@@ -96,6 +122,24 @@ func TestCreatePresignedUpload_Exitoso_Banner(t *testing.T) {
 
 	if !strings.HasSuffix(resp.ObjectKey, ".jpg") {
 		t.Errorf("extensión de objeto incorrecta: %s, esperaba sufijo '.jpg'", resp.ObjectKey)
+	}
+}
+
+func TestCreatePresignedUpload_Exitoso_AdjuntoPublicacion(t *testing.T) {
+	repo := &mockStorageRepository{}
+	srv := NewMediaService(repo)
+
+	resp, err := srv.CreatePresignedUpload(context.Background(), "usr-789", &models.PresignedUploadRequest{
+		ResourceType: models.ResourceTypePostAttachment,
+		ContentType:  "image/jpeg",
+		FileName:     "adjunto.jpg",
+		FileSize:     1024,
+	})
+	if err != nil {
+		t.Fatalf("se esperaba éxito pero ocurrió error: %v", err)
+	}
+	if !strings.HasPrefix(resp.ObjectKey, "posts/usr-789/") || !strings.HasSuffix(resp.ObjectKey, ".jpg") {
+		t.Errorf("clave de adjunto inesperada: %s", resp.ObjectKey)
 	}
 }
 
@@ -200,6 +244,7 @@ func TestVerifyMedia(t *testing.T) {
 				return true, 2048, "image/jpeg", nil
 			},
 		}
+
 		srv := NewMediaService(repo)
 
 		resp, err := srv.VerifyMedia(context.Background(), "profiles/usr-1/abc.jpg")
@@ -236,6 +281,104 @@ func TestVerifyMedia(t *testing.T) {
 		_, err := srv.VerifyMedia(context.Background(), "profiles/usr-1/abc.jpg")
 		if !errors.Is(err, ErrStorageUnreachable) {
 			t.Fatalf("se esperaba ErrStorageUnreachable, se obtuvo: %v", err)
+		}
+	})
+}
+
+func TestVerifyMediaRejectsInvalidDetectedSizeAndMIME(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size int64
+		mime string
+	}{
+		{name: "oversized", size: models.MaxImageSizeBytes + 1, mime: "image/png"},
+		{name: "invalid bytes", size: 100, mime: ""},
+		{name: "unsupported format", size: 100, mime: "application/pdf"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &mockStorageRepository{objectExistsFunc: func(context.Context, string) (bool, int64, string, error) {
+				return true, tc.size, tc.mime, nil
+			}}
+			_, err := NewMediaService(repo).VerifyMedia(context.Background(), "posts/usr-1/photo.png")
+			var validationErr *ValidationError
+			if !errors.As(err, &validationErr) {
+				t.Fatalf("se esperaba rechazo de validación; error: %v", err)
+			}
+		})
+	}
+}
+
+func TestCreatePresignedDownload(t *testing.T) {
+	t.Run("Genera enlace para objeto existente", func(t *testing.T) {
+		repo := &mockStorageRepository{}
+		authorizer := &mockMediaAccessAuthorizer{profileAllowed: true}
+		srv := NewMediaService(repo, authorizer)
+		resp, err := srv.CreatePresignedDownload(context.Background(), "usr-1", "profiles/usr-1/avatar.png", "Bearer valid")
+		if err != nil {
+			t.Fatalf("error inesperado: %v", err)
+		}
+		if resp.ObjectKey != "profiles/usr-1/avatar.png" || resp.DownloadURL == "" || resp.ExpiresIn != 900 {
+			t.Fatalf("respuesta de descarga inesperada: %+v", resp)
+		}
+	})
+
+	t.Run("Rechaza claves fuera de los prefijos multimedia", func(t *testing.T) {
+		srv := NewMediaService(&mockStorageRepository{}, &mockMediaAccessAuthorizer{})
+		for _, key := range []string{
+			"private/secrets.txt",
+			"profiles/usr-1/../private.txt",
+			`profiles\usr-1\avatar.png`,
+			"profiles/usr-1/",
+		} {
+			_, err := srv.CreatePresignedDownload(context.Background(), "usr-1", key, "Bearer valid")
+			var validationErr *ValidationError
+			if !errors.As(err, &validationErr) || validationErr.Issue != "invalid_path" {
+				t.Errorf("clave %q: se esperaba invalid_path, se obtuvo: %v", key, err)
+			}
+		}
+	})
+
+	t.Run("No genera enlace para objeto inexistente", func(t *testing.T) {
+		repo := &mockStorageRepository{
+			objectExistsFunc: func(context.Context, string) (bool, int64, string, error) {
+				return false, 0, "", nil
+			},
+		}
+		srv := NewMediaService(repo, &mockMediaAccessAuthorizer{postAllowed: true})
+		_, err := srv.CreatePresignedDownload(context.Background(), "usr-1", "posts/usr-1/missing.png", "Bearer valid")
+		if !errors.Is(err, ErrObjectNotFound) {
+			t.Fatalf("se esperaba ErrObjectNotFound, se obtuvo: %v", err)
+		}
+	})
+
+	t.Run("Rechaza archivo ajeno antes de consultar MinIO", func(t *testing.T) {
+		existenceChecks := 0
+		repo := &mockStorageRepository{
+			objectExistsFunc: func(context.Context, string) (bool, int64, string, error) {
+				existenceChecks++
+				return true, 1, "image/png", nil
+			},
+		}
+		authorizer := &mockMediaAccessAuthorizer{}
+		srv := NewMediaService(repo, authorizer)
+		_, err := srv.CreatePresignedDownload(context.Background(), "usr-2", "profiles/usr-1/avatar.png", "Bearer valid")
+		if !errors.Is(err, ErrAccessDenied) {
+			t.Fatalf("se esperaba ErrAccessDenied, se obtuvo: %v", err)
+		}
+		if existenceChecks != 0 {
+			t.Fatal("no se debía consultar MinIO para un objeto no autorizado")
+		}
+	})
+
+	t.Run("Verifica permisos de publicaciones y falla cerrado si el servicio no responde", func(t *testing.T) {
+		authorizer := &mockMediaAccessAuthorizer{err: errors.New("post-service unavailable")}
+		srv := NewMediaService(&mockStorageRepository{}, authorizer)
+		_, err := srv.CreatePresignedDownload(context.Background(), "usr-2", "posts/usr-1/post.png", "Bearer valid")
+		if !errors.Is(err, ErrAuthorizationUnavailable) {
+			t.Fatalf("se esperaba ErrAuthorizationUnavailable, se obtuvo: %v", err)
+		}
+		if authorizer.postCalls != 1 || authorizer.profileCalls != 0 {
+			t.Fatalf("se consultó el autorizador incorrecto: %+v", authorizer)
 		}
 	})
 }

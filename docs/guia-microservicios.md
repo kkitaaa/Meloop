@@ -395,15 +395,62 @@ conexión y credenciales válidas.
 ### Post — `services/post-service`
 
 - **Puerto:** `8084`.
-- **Dependencias:** PostgreSQL, MinIO y RabbitMQ. Configura `DATABASE_URL`
-  (acepta `DB_URL` como alternativa), `MINIO_*` y `RABBITMQ_URL`. El servicio
-  puede continuar aunque falle la publicación de un evento a RabbitMQ; registra
-  una advertencia.
-- **Rutas:** `GET /health`, operaciones de publicaciones, likes y comentarios
-  bajo `/api/v1/posts`.
+- **Dependencias:** PostgreSQL, Redis, MinIO y RabbitMQ; `social-service` para
+  exclusión bidireccional de bloqueos y `auth-service` para verificar la sesión
+  del feed. `recommendation-service` es opcional. Configura `DATABASE_URL`
+  (acepta `DB_URL` como alternativa), `REDIS_URL` (o `REDIS_PASSWORD`),
+  `AUTH_SERVICE_URL`, `SOCIAL_SERVICE_URL`, `RECOMMENDATION_SERVICE_URL`,
+  `FEED_REQUEST_TIMEOUT`, `AUTH_SERVICE_TIMEOUT`, `FEED_RECOMMENDATION_TIMEOUT`,
+  `FEED_POSTGRES_TIMEOUT`, `SOCIAL_BLOCKS_TIMEOUT`, `FEED_REDIS_TIMEOUT`,
+  `MINIO_*` y `RABBITMQ_URL`. Los timeout del feed aceptan duraciones Go como
+  `80ms`; sus valores predeterminados son 480, 60, 50, 220, 100 y 50 ms,
+  respectivamente. El servicio puede continuar aunque falle la publicación de
+  un evento a RabbitMQ; registra una advertencia.
+- **Rutas:** `GET /health`, operaciones de publicaciones, likes, comentarios y
+  guardados/compartidos bajo `/api/v1/posts`, `GET /api/v1/users/me/saved`, además
+  de los alias compatibles `POST|DELETE /v1/posts/:id/save` y `GET /v1/me/saved`, y
+  `GET /v1/feed?limit=20&cursor=`. El feed mezcla
+  publicaciones propias, públicas y de amigos aceptados de los últimos siete
+  días; aplica privacidad y moderación, limita la consulta PostgreSQL a 200
+  candidatos, deduplica y conserva hasta 200 IDs
+  ordenados en Redis como `feed:{userID}:{snapshotID}` durante dos minutos. El middleware
+  valida el token Bearer con `auth-service` y establece la identidad autenticada
+  en el contexto; las rutas de producto consumen esa identidad y no confían en
+  IDs de usuario enviados por el cliente.
+
+  El manifiesto `k8s/universidad/post-service.yaml` referencia `meloop-social`
+  en `student-acofre`. Compartir publicaciones responde
+  `503 SHARING_UNAVAILABLE`: `chat-service` fue dado de baja y esta ruta se
+  conserva temporalmente por compatibilidad.
+
+  Los bloqueos se consultan primero en `social-service` por
+  `/internal/blocks/exclude`; si falla, el servicio consulta PostgreSQL con la
+  misma semántica bidireccional. Si fallan ambas fuentes, el feed falla cerrado
+  y no devuelve publicaciones. Redis es best-effort: si no está disponible, se
+  conserva la instantánea en memoria local durante dos minutos; esa paginación
+  de respaldo solo es compartida por solicitudes que lleguen a la misma
+  instancia. Los posts eliminados o cuya visibilidad cambió después de la
+  instantánea se omiten al leer cada página. Si el cursor expiró o su instantánea
+  no está disponible en esta instancia, responde `410 Gone`.
+
+  La llamada a recomendaciones tiene un timeout breve y es best-effort: si el
+  servicio falla, se omite esa fuente. El servicio de recomendaciones actual
+  devuelve `item_key`/`item_id`; solo los IDs que coincidan con publicaciones
+  elegibles pueden influir en el ranking y nunca eluden privacidad o bloqueos.
+  Ese endpoint solo acepta IDs de usuario numéricos; con IDs no numéricos se
+  omiten las recomendaciones.
+  Como P-08 no está definido en el repositorio, el ranking implementado es una
+  aproximación: recencia + `log(1 + likes + 2 * comentarios)` +
+  `recommendation_score`; desempata por fecha descendente y luego ID ascendente.
+  Cada publicación del feed incluye `author_name` (username) y
+  `comments_count`, además de los campos del detalle de publicación.
 
 ```powershell
 $env:DATABASE_URL = "postgresql://postgres:<contraseña-local>@127.0.0.1:15422/postgres?sslmode=disable"
+$env:REDIS_URL = "redis://:<contraseña-local-de-redis>@127.0.0.1:6379"
+$env:AUTH_SERVICE_URL = "http://localhost:8083"
+$env:SOCIAL_SERVICE_URL = "http://localhost:8086"
+$env:RECOMMENDATION_SERVICE_URL = "http://localhost:8087"
 $env:RABBITMQ_URL = "amqp://<usuario>:<contraseña>@localhost:5672/"
 $env:MINIO_ENDPOINT = "localhost:9000"
 Set-Location services\post-service
@@ -412,7 +459,16 @@ go test ./...
 go run .
 ```
 
-En otra terminal, verifica `http://localhost:8084/health`.
+Para comprobar la forma de las consultas contra una base Supabase migrada,
+define opcionalmente `TEST_DATABASE_URL` al ejecutar `go test ./...`. Las pruebas
+de integración ejercitan las consultas del feed sin modificar registros. Para
+comprobar la escritura y lectura de snapshots contra Redis, define
+`TEST_REDIS_URL` (por ejemplo, `redis://localhost:6379/0`); esa prueba borra su
+clave al terminar.
+
+En otra terminal, verifica `http://localhost:8084/health`. Para probar el feed,
+envía `X-User-ID` y solicita por ejemplo
+`http://localhost:8084/v1/feed?limit=20&cursor=`.
 
 ### Social — `services/social-service`
 
@@ -503,22 +559,22 @@ válido (por ejemplo `user.level_up`) y confirma la fila resultante en Supabase
 Studio. El README del servicio describe el payload y los criterios de
 idempotencia.
 
-### Chat, Moderation y Music
+### Moderation y Music
 
-Los directorios `services/chat-service`, `services/moderation-service` y
-`services/music-service` contienen actualmente un `main.go` mínimo que registra
-que el proceso inició y termina. No levantan servidor HTTP ni tienen pruebas de
-servicio configuradas; por tanto, no hay puerto ni endpoint que probar todavía.
-Puedes comprobar que cada módulo compila con:
+Los directorios `services/moderation-service` y `services/music-service`
+contienen actualmente un `main.go` mínimo que registra que el proceso inició y
+termina. No levantan servidor HTTP ni tienen pruebas de servicio configuradas;
+por tanto, no hay puerto ni endpoint que probar todavía. Puedes comprobar que
+ambos módulos compilan con:
 
 ```powershell
-Set-Location services\chat-service
+Set-Location services\moderation-service
 go mod download
 go test ./...
 go run .
 ```
 
-Repite cambiando `chat-service` por `moderation-service` y `music-service`.
+Repite cambiando `moderation-service` por `music-service`.
 `go run .` finalizará enseguida; esto es el comportamiento actual del código,
 no un servicio que quede escuchando.
 
@@ -765,7 +821,7 @@ infraestructura, también detiene Redis, RabbitMQ y MinIO.
 | Social | `8086` | No | API Go; DB y RabbitMQ |
 | Recommendation | `8087` | No | API Go; Redis y ML |
 | Gamification | No verificado | No | Actualmente no compila; ver el bloqueo en su sección |
-| Chat, Moderation, Music | — | No | Esqueletos; no escuchan HTTP |
+| Moderation, Music | — | No | Esqueletos; no escuchan HTTP |
 | Notification | — | No | Worker; no escucha HTTP |
 | ML | `8001` | Sí | FastAPI |
 | Backend NestJS | `3000` | No | API Node.js |

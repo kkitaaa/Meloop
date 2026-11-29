@@ -114,8 +114,7 @@ VALIDACIÓN
 │        │ Go Services    │     │ NestJS Backend│   │       │
 │        │ - Auth         │     │ (:3000)       │   │       │
 │        │ - User         │     │               │   │       │
-│        │ - Chat         │     └────────────────┘   │       │
-│        │ - Media        │                          │       │
+│        │ - Media        │     └────────────────┘   │       │
 │        │ - Post, Music..│                          │       │
 │        └────────────────┘                          │       │
 │                │                                   │       │

@@ -83,7 +83,7 @@ Recomendaciones:
 
 - Reutilizar una conexión por proceso.
 - Definir tiempos de expiración para datos temporales y caché.
-- Usar nombres de clave consistentes, por ejemplo `chat:presence:<userId>`.
+- Usar nombres de clave consistentes y con un espacio de nombres propio del servicio.
 - No guardar contraseñas, tokens ni información sensible sin una justificación y protección adecuadas.
 - Manejar errores de conexión y reconexión en servicios que dependan de Redis.
 - No usar Redis como almacenamiento permanente de información de dominio.
@@ -92,8 +92,6 @@ Recomendaciones:
 
 | Caso de uso | Servicio principal |
 | --- | --- |
-| Usuarios conectados y conexiones activas | `chat-service` |
-| Estado temporal de chats | `chat-service` |
 | Sesiones, si se habilitan posteriormente | `auth-service` |
 | Caché de respuestas frecuentes | Servicio que sea dueño del dato |
 

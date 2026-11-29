@@ -129,6 +129,7 @@ func setupProfileTestRouter(srv services.ProfileService) *gin.Engine {
 		protected.GET("/:id/profile", ctrl.GetUserProfile)
 		protected.GET("/:id/perfil", ctrl.GetUserProfile)
 		protected.PUT("/me/profile", ctrl.UpdateProfile)
+		protected.PUT("/me/perfil", ctrl.UpdateProfile)
 	}
 
 	v1Protected := r.Group("/v1/users")
@@ -139,9 +140,51 @@ func setupProfileTestRouter(srv services.ProfileService) *gin.Engine {
 		v1Protected.GET("/:id/profile", ctrl.GetUserProfile)
 		v1Protected.GET("/:id/perfil", ctrl.GetUserProfile)
 		v1Protected.PUT("/me/profile", ctrl.UpdateProfile)
+		v1Protected.PUT("/me/perfil", ctrl.UpdateProfile)
 	}
 
 	return r
+}
+
+func TestProfileController_UpdateProfileAliasesReachOwnershipValidation(t *testing.T) {
+	foreignPhoto := "profiles/usr-other/photo.png"
+	cases := []string{
+		"/users/me/profile",
+		"/users/me/perfil",
+		"/v1/users/me/profile",
+		"/v1/users/me/perfil",
+	}
+	for _, route := range cases {
+		t.Run(route, func(t *testing.T) {
+			srv := &mockProfileService{
+				updateProfileFunc: func(_ context.Context, userID string, req *models.UpdateProfileRequest) (*models.ProfileResponse, error) {
+					if userID != "usr-123" || req.GetFotoPerfil() == nil || *req.GetFotoPerfil() != foreignPhoto {
+						t.Errorf("no se preservó identidad/solicitud al actualizar: userID=%q req=%+v", userID, req)
+					}
+					return nil, &services.ValidationError{
+						Field:   "foto_perfil",
+						Issue:   "not_owned",
+						Message: "La foto debe pertenecer al usuario autenticado",
+					}
+				},
+			}
+			router := setupProfileTestRouter(srv)
+			body, err := json.Marshal(models.UpdateProfileRequest{AvatarURL: &foreignPhoto})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPut, route, bytes.NewBuffer(body))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("X-User-ID", "usr-123")
+			response := httptest.NewRecorder()
+
+			router.ServeHTTP(response, request)
+
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("la ruta %s debe aplicar validación de propiedad, respondió %d", route, response.Code)
+			}
+		})
+	}
 }
 
 func TestProfileController_UpdateProfile_PUT_V1_200(t *testing.T) {

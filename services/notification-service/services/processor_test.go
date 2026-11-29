@@ -138,7 +138,6 @@ func TestPreferenceTypeMapsAllSupportedEvents(t *testing.T) {
 		eventCommentReplied:          "RESPUESTA",
 		eventFriendRequested:         "SOLICITUD_AMISTAD",
 		eventFriendAccepted:          "SOLICITUD_AMISTAD_ACEPTADA",
-		eventMessageSent:             "MENSAJE",
 		eventReportCreated:           "ACCION_MODERACION",
 		eventModerationAction:        "ACCION_MODERACION",
 		eventModerationActionApplied: "ACCION_MODERACION",
@@ -352,8 +351,9 @@ func TestProcessUsesExplicitRecipientAndPreservesSystemEvent(t *testing.T) {
 func TestProcessRejectsMalformedAndUnsupportedEvents(t *testing.T) {
 	processor := NewProcessor(&fakeRepository{})
 	for name, body := range map[string][]byte{
-		"malformed":   []byte(`{`),
-		"unsupported": []byte(`{"event":"post.deleted"}`),
+		"malformed":                []byte(`{`),
+		"unsupported":              []byte(`{"event":"post.deleted"}`),
+		"unsupported legacy event": []byte(`{"event":"message.sent","senderId":"sender","receiverId":"receiver"}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := processor.Process(context.Background(), "", "", body)

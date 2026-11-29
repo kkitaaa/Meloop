@@ -13,7 +13,6 @@ En este documento se explica cómo configurar e instalar los servicios backend e
 | **API Gateway** | Go | 8080 | Enrutador central |
 | **Auth Service** | Go | 8083 | Autenticación y autorización |
 | **User Service** | Go | 8082 | Gestión de usuarios |
-| **Chat Service** | Go | 8084 | Mensajería |
 | **Media Service** | Go | 8085 | Gestión de archivos |
 | **Backend NestJS** | TypeScript/Node | 3000 | Servicio monolítico |
 
@@ -39,7 +38,6 @@ go work use ./services/common
 go work use ./services/api-gateway
 go work use ./services/auth-service
 go work use ./services/user-service
-go work use ./services/chat-service
 go work use ./services/media-service
 ```
 
