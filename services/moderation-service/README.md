@@ -1,13 +1,17 @@
-# moderation-service
+﻿# moderation-service
 
-Servicio HTTP para la cola, el detalle y la gestión de estados de reportes de moderación. Requiere aplicar las migraciones `20261128010000_moderation_report_read_model.sql` y `20261128020000_moderation_report_status_workflow.sql`, y configurar `DATABASE_URL`, `AUTH_SERVICE_URL` y, opcionalmente, `PORT` (por defecto `8089`).
+Servicio HTTP y consumidor asíncrono de moderación. Requiere aplicar las migraciones `20261128010000_moderation_report_read_model.sql`, `20261128020000_moderation_report_status_workflow.sql` y `20261129020000_moderation_report_escalation.sql`, y configurar `DATABASE_URL`, `AUTH_SERVICE_URL`, `RABBITMQ_URL` y, opcionalmente, `PORT` (por defecto `8089`).
 
 Los endpoints requieren una sesión válida con rol `moderador` o `admin`, verificada contra `auth-service`.
 
-- `GET /v1/moderation/reports`: filtros opcionales `status`, `target_type` y `reason`; paginación con `limit` (20 por defecto, máximo 100) y `cursor`; orden `due_at` ascendente por defecto mediante `sort=due_asc`.
-- `GET /v1/moderation/reports/{id}`: snapshot, datos públicos del reportante, cantidad de reportes del mismo contenido e historiales de sanciones y de estado.
-- `PATCH /v1/moderation/reports/{id}/status`: actualiza el estado usando `{"status":"...","note":"...","resolution":"..."}`. Solo permite `pendiente -> en_revision`, `en_revision -> pendiente|resuelto` y `pendiente|en_revision -> escalado`; un reporte resuelto es terminal. Para resolver, `resolution` debe ser `accion_aplicada` o `descartado` y `note` no puede estar vacía. Tomar y resolver reportes propios responde `403 CONFLICT_OF_INTEREST`; las asignaciones concurrentes responden `409 ALREADY_ASSIGNED`.
+- `GET /v1/moderation/reports`: filtros `status`, `target_type` y `reason`; paginación con `limit` y `cursor`.
+- `GET /v1/moderation/reports/{id}`: snapshot, datos del reportante, cantidad de reportes del mismo contenido e historiales.
+- `PATCH /v1/moderation/reports/{id}/status`: actualiza estado de acuerdo al flujo `pendiente -> en_revision -> pendiente|resuelto`; `pendiente|en_revision -> escalado`.
 
-Los reportes nuevos deben indicar `tipo_objetivo` (`post` o `comment`) y guardar el contenido en `snapshot` al crearse para conservar la versión denunciada. Moderadores no reciben reportes cuyo contenido les pertenece; los administradores sí.
+El consumidor enlaza `post.created` y `comment.created` en `meloop.events` sin frenar la publicación. Lee el contenido actual, lo analiza y, si detecta un término, crea un reporte `auto_detected` pendiente con `reporter_id` nulo y `details` igual a la categoría. Los términos se configuran por categoría en `config/banned_terms.yml`; `BANNED_TERMS_PATH` permite cambiar la ruta. La normalización convierte a minúsculas, quita tildes, reduce letras repetidas y sustituye `4` por `a` y `0` por `o`.
 
-El scheduler escala reportes pendientes o en revisi�n con m�s de 48 horas; corre cada 15 minutos por defecto. REPORT_ESCALATION_INTERVAL acepta duraciones Go, por ejemplo 5m. Configura RABBITMQ_URL para publicar eport.escalated en el exchange meloop.events. Aplica tambi�n la migraci�n 20261129020000_moderation_report_escalation.sql.
+Los reportes automáticos no ocultan, borran ni sancionan contenido. Un humano debe revisar y decidir cualquier acción. Se evita crear un reporte adicional cuando ya existe uno abierto para el mismo contenido.
+
+La interfaz `Detector` es el punto de extensión donde se conectará un modelo de ML en el futuro; actualmente se usa `TermDetector`, basado en la lista YAML.
+
+El scheduler escala reportes pendientes o en revisión con más de 48 horas; corre cada 15 minutos por defecto. `REPORT_ESCALATION_INTERVAL` acepta duraciones Go, por ejemplo `5m`.

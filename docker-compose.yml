@@ -208,6 +208,31 @@ services:
     networks:
       - meloop-network
 
+  moderation-service:
+    build:
+      context: .
+      dockerfile: services/moderation-service/Dockerfile
+    container_name: meloop-moderation-service
+    ports:
+      - "8089:8089"
+    environment:
+      PORT: 8089
+      AUTH_SERVICE_URL: http://auth-service:8083
+      USER_SERVICE_URL: http://user-service:8082
+      POST_SERVICE_URL: http://post-service:8084
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@host.docker.internal:5432/postgres?sslmode=disable}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      MODERATION_INTERNAL_TOKEN: ${MODERATION_INTERNAL_TOKEN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      auth-service:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - meloop-network
+
   redis:
     image: redis:7.2
     container_name: redis_server

@@ -15,6 +15,7 @@ type Config struct {
 	Port                    string
 	RabbitMQURL             string
 	EscalationInterval      time.Duration
+	BannedTermsPath         string
 }
 
 func Load() Config {
@@ -57,5 +58,9 @@ func Load() Config {
 			duration = parsed
 		}
 	}
-	return Config{DatabaseURL: databaseURL, AuthServiceURL: authServiceURL, UserServiceURL: userServiceURL, PostServiceURL: postServiceURL, InternalServiceToken: os.Getenv("MODERATION_INTERNAL_TOKEN"), TempRestrictionDuration: duration, Port: port, RabbitMQURL: rabbitMQURL, EscalationInterval: escalationInterval}
+	bannedTermsPath := os.Getenv("BANNED_TERMS_PATH")
+	if bannedTermsPath == "" {
+		bannedTermsPath = "config/banned_terms.yml"
+	}
+	return Config{DatabaseURL: databaseURL, AuthServiceURL: authServiceURL, UserServiceURL: userServiceURL, PostServiceURL: postServiceURL, InternalServiceToken: os.Getenv("MODERATION_INTERNAL_TOKEN"), TempRestrictionDuration: duration, Port: port, RabbitMQURL: rabbitMQURL, EscalationInterval: escalationInterval, BannedTermsPath: bannedTermsPath}
 }

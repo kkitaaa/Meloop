@@ -47,6 +47,16 @@ func run(logger interface {
 	reportRepository := repositories.NewReportRepository(db)
 	escalationService := services.NewReportEscalationService(reportRepository, messaging.NewPublisher(cfg.RabbitMQURL), nil)
 	go escalationService.Run(ctx, cfg.EscalationInterval, func(err error) { logger.Error("escalate_overdue_reports_failed", "error", err) })
+	detector, err := services.NewTermDetector(cfg.BannedTermsPath)
+	if err != nil {
+		return fmt.Errorf("load banned terms: %w", err)
+	}
+	automaticReports := services.NewAutomaticReportService(db, detector)
+	go func() {
+		if err := messaging.Run(ctx, cfg.RabbitMQURL, automaticReports); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("moderation_content_consumer_stopped", "error", err)
+		}
+	}()
 	reportService := services.NewReportActionService(reportRepository, reportRepository, client.NewActionEffects(cfg.PostServiceURL, cfg.UserServiceURL, cfg.InternalServiceToken))
 	controller := controllers.NewReportController(reportService)
 	sanctionRepository := repositories.NewSanctionRepository(db)

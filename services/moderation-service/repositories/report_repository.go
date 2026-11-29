@@ -297,6 +297,7 @@ func (r *ReportRepository) Detail(ctx context.Context, reportID, userID, role st
 	var report models.ReportDetail
 	var snapshot string
 	var reporterDetails *string
+	var reporterID, reporterUsername *string
 	var assignedID, assignedUsername, reportedUserID *string
 	err := r.pool.QueryRow(ctx, `
 		SELECT r.id_reporte, COALESCE(r.motivo, ''), COALESCE(r.detalle, ''),
@@ -315,7 +316,7 @@ func (r *ReportRepository) Detail(ctx context.Context, reportID, userID, role st
 					AND LOWER(other.tipo_objetivo) = LOWER(r.tipo_objetivo)
 					AND other.id_objetivo = r.id_objetivo)
 		FROM reporte r
-		JOIN usuario rp ON rp.id_usuario = r.id_usuario
+		LEFT JOIN usuario rp ON rp.id_usuario = r.id_usuario
 		LEFT JOIN publicacion p
 			ON LOWER(r.tipo_objetivo) IN ('post', 'publicacion')
 			AND p.id_publicacion::TEXT = r.id_objetivo
@@ -331,7 +332,7 @@ func (r *ReportRepository) Detail(ctx context.Context, reportID, userID, role st
 	`, reportID, role, userID).Scan(
 		&report.ID, &report.Reason, &reporterDetails, &report.Status, &report.Resolution, &report.TargetType,
 		&snapshot, &report.CreatedAt, &report.DueAt,
-		&report.Reporter.ID, &report.Reporter.Username,
+		&reporterID, &reporterUsername,
 		&assignedID, &assignedUsername, &reportedUserID, &report.OtherReportsCount,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -341,6 +342,7 @@ func (r *ReportRepository) Detail(ctx context.Context, reportID, userID, role st
 		return models.ReportDetail{}, fmt.Errorf("get moderation report: %w", err)
 	}
 	report.ReporterDetails = valueOrEmpty(reporterDetails)
+	report.Reporter.ID, report.Reporter.Username = valueOrEmpty(reporterID), valueOrEmpty(reporterUsername)
 	report.Snapshot = json.RawMessage(snapshot)
 	if !json.Valid(report.Snapshot) {
 		return models.ReportDetail{}, errors.New("moderation report snapshot is invalid JSON")
