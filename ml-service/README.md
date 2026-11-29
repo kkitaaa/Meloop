@@ -13,7 +13,7 @@ Servicio independiente de machine learning para Meloop.
 cd ml-service
 python -m venv .venv
 source .venv/bin/activate  # Linux/macOS
-.venv\\Scripts\\activate     # Windows PowerShell
+.venv\Scripts\activate     # Windows PowerShell
 ```
 
 ## Instalar dependencias
