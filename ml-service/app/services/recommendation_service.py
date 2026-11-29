@@ -51,7 +51,9 @@ class RecommendationService:
         processed_user = self.preferences_pipeline.transform(user_data)
         if not processed_user.preference_features and not request.interactions:
             return self._empty_response(
-                request, "El usuario no tiene historial musical suficiente"
+                request,
+                "El usuario no tiene historial musical suficiente",
+                model_name="music_content_similarity",
             )
 
         processed_catalog = [
@@ -180,7 +182,7 @@ class RecommendationService:
         return RecommendationResponse(
             user_id=request.user_id,
             recommendations=ranked[: request.limit],
-            model=self.model_name,
+            model=model_name or self.model_name,
             model_version=self.model.version,
             interaction_count=len(request.interactions),
             meta=self._metadata(),
@@ -242,7 +244,10 @@ class RecommendationService:
         }
 
     def _empty_response(
-        self, request: RecommendationRequest | MusicRecommendationRequest, reason: str
+        self,
+        request: RecommendationRequest | MusicRecommendationRequest,
+        reason: str,
+        model_name: str | None = None,
     ) -> RecommendationResponse:
         return RecommendationResponse(
             user_id=request.user_id,
