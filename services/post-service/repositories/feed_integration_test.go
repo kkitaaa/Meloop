@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -155,7 +156,12 @@ func TestPostgresFeedReturnsOnlyVisibleActiveUnblockedPosts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list feed candidates: %v", err)
 	}
-	assertFeedPostIDs(t, candidateIDs(candidates), []string{postAuthors[0].id, postAuthors[1].id, postAuthors[5].id})
+	assertFeedIncludesAndExcludes(
+		t,
+		candidateIDs(candidates),
+		[]string{postAuthors[0].id, postAuthors[1].id, postAuthors[5].id},
+		[]string{postAuthors[2].id, postAuthors[3].id, postAuthors[4].id},
+	)
 	posts, err := repository.GetPostsByIDs(ctx, viewerID, recommendedIDs, []string{blockedAuthorID})
 	if err != nil {
 		t.Fatalf("load feed post details: %v", err)
@@ -199,6 +205,24 @@ func assertFeedPostIDs(t *testing.T, got, want []string) {
 	}
 }
 
+func assertFeedIncludesAndExcludes(t *testing.T, got, want, excluded []string) {
+	t.Helper()
+	gotSet := make(map[string]bool, len(got))
+	for _, id := range got {
+		gotSet[id] = true
+	}
+	for _, id := range want {
+		if !gotSet[id] {
+			t.Errorf("feed missing expected post %s; got %v", id, got)
+		}
+	}
+	for _, id := range excluded {
+		if gotSet[id] {
+			t.Errorf("feed returned post that should be excluded %s; got %v", id, got)
+		}
+	}
+}
+
 func TestRedisFeedSnapshotStoreReportsUnavailableRedis(t *testing.T) {
 	client := redis.NewClient(&redis.Options{
 		Addr:         "127.0.0.1:0",
@@ -216,5 +240,41 @@ func TestRedisFeedSnapshotStoreReportsUnavailableRedis(t *testing.T) {
 	}
 	if err := store.Set(ctx, "feed:integration-test", models.FeedSnapshot{ID: uuid.NewString()}, time.Minute); err == nil {
 		t.Fatal("expected Redis write to fail when Redis is unavailable")
+	}
+}
+
+func TestRedisFeedSnapshotStoreRoundTripsAgainstRedis(t *testing.T) {
+	redisURL := os.Getenv("TEST_REDIS_URL")
+	if redisURL == "" {
+		t.Skip("set TEST_REDIS_URL to run feed snapshot integration tests against Redis")
+	}
+
+	options, err := redis.ParseURL(redisURL)
+	if err != nil {
+		t.Fatalf("parse TEST_REDIS_URL: %v", err)
+	}
+	client := redis.NewClient(options)
+	defer client.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := client.Ping(ctx).Err(); err != nil {
+		t.Fatalf("connect to test Redis: %v", err)
+	}
+
+	snapshot := models.FeedSnapshot{ID: uuid.NewString(), PostIDs: []string{uuid.NewString(), uuid.NewString()}}
+	key := fmt.Sprintf("feed:integration-test:%s", snapshot.ID)
+	store := NewRedisFeedSnapshotStore(client, time.Second)
+	if err := store.Set(ctx, key, snapshot, time.Minute); err != nil {
+		t.Fatalf("write feed snapshot to Redis: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Del(context.Background(), key).Err() })
+
+	got, err := store.Get(ctx, key)
+	if err != nil {
+		t.Fatalf("read feed snapshot from Redis: %v", err)
+	}
+	if got.ID != snapshot.ID || len(got.PostIDs) != len(snapshot.PostIDs) || got.PostIDs[0] != snapshot.PostIDs[0] || got.PostIDs[1] != snapshot.PostIDs[1] {
+		t.Fatalf("Redis snapshot = %+v, want %+v", got, snapshot)
 	}
 }

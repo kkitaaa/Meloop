@@ -25,6 +25,8 @@ type postRepositoryFake struct {
 	getAuthorErr error
 	getSavedErr  error
 	deleteErr    error
+	mediaAllowed bool
+	mediaErr     error
 	createArgs   []any
 	updateArgs   []any
 	authorArgs   []any
@@ -37,6 +39,10 @@ type postRepositoryFake struct {
 	savedArgs    []any
 	deletedArgs  []any
 }
+
+type mediaVerifierFake struct{ err error }
+
+func (v mediaVerifierFake) VerifyMedia(context.Context, string) error { return v.err }
 
 func (repo *postRepositoryFake) CreatePost(_ context.Context, authorID, content string, mediaURL *string) (*repositories.Post, error) {
 	repo.createArgs = []any{authorID, content, mediaURL}
@@ -58,7 +64,13 @@ func (repo *postRepositoryFake) DeletePost(_ context.Context, postID, authorID s
 
 func (repo *postRepositoryFake) GetPostByIDExcluding(_ context.Context, postID, requesterID string, excluded []string) (*repositories.Post, error) {
 	repo.getPostArgs = []any{postID, requesterID, excluded}
-	return repo.post, repo.getPostErr
+	if repo.getPostErr != nil {
+		return nil, repo.getPostErr
+	}
+	if repo.post != nil {
+		return repo.post, nil
+	}
+	return &repositories.Post{ID: postID, AuthorID: repo.authorID}, nil
 }
 
 func (repo *postRepositoryFake) GetPostsByAuthorExcluding(_ context.Context, authorID, requesterID string, limit, offset int, excluded []string) ([]repositories.Post, error) {
@@ -69,6 +81,14 @@ func (repo *postRepositoryFake) GetPostsByAuthorExcluding(_ context.Context, aut
 func (repo *postRepositoryFake) SearchPostsExcluding(_ context.Context, query, requesterID string, limit, offset int, excluded []string) ([]repositories.Post, error) {
 	repo.searchArgs = []any{query, requesterID, limit, offset, excluded}
 	return repo.posts, nil
+}
+
+func (*postRepositoryFake) ListSearchPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
+func (*postRepositoryFake) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
 }
 
 func (repo *postRepositoryFake) AddLike(_ context.Context, postID, userID string) error {
@@ -100,6 +120,11 @@ func (repo *postRepositoryFake) GetSavedPosts(_ context.Context, userID string, 
 	return posts, repo.getSavedErr
 }
 
+func (repo *postRepositoryFake) CanAccessMedia(_ context.Context, requesterID, authorID, objectKey string, excluded []string) (bool, error) {
+	repo.getPostArgs = []any{requesterID, authorID, objectKey, excluded}
+	return repo.mediaAllowed, repo.mediaErr
+}
+
 func (repo *postRepositoryFake) RemoveLike(_ context.Context, postID, userID string) error {
 	repo.removeArgs = []any{postID, userID}
 	return repo.removeErr
@@ -110,7 +135,7 @@ type blockedUsersFake struct {
 	err error
 }
 
-func (provider blockedUsersFake) BlockedWith(context.Context, string) ([]string, error) {
+func (provider blockedUsersFake) BlockedWith(context.Context, string, []string) ([]string, error) {
 	return provider.ids, provider.err
 }
 
@@ -120,26 +145,57 @@ type freshBlockedUsersFake struct {
 	calls     int
 }
 
-func (provider *freshBlockedUsersFake) BlockedWith(context.Context, string) ([]string, error) {
-	return provider.cachedIDs, nil
+type friendshipValidatorFake struct {
+	args []any
+	err  error
 }
 
-func (provider *freshBlockedUsersFake) BlockedWithFresh(context.Context, string) ([]string, error) {
+func (validator *friendshipValidatorFake) ValidateFriendship(_ context.Context, userID, friendID, authorization string) error {
+	validator.args = []any{userID, friendID, authorization}
+	return validator.err
+}
+
+type postShareSenderFake struct {
+	args      []any
+	messageID string
+	err       error
+}
+
+func (sender *postShareSenderFake) SendPostShare(_ context.Context, senderID, friendID, postID string) (string, error) {
+	sender.args = []any{senderID, friendID, postID}
+	return sender.messageID, sender.err
+}
+
+func (provider *freshBlockedUsersFake) BlockedWith(context.Context, string, []string) ([]string, error) {
 	provider.calls++
 	return provider.freshIDs, nil
 }
-
 func TestCreatePostPersistsContentAndMediaURL(t *testing.T) {
-	mediaURL := "https://cdn.example/post.png"
+	mediaURL := "posts/author-1/post.png"
 	wantPost := &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", UrlMultimedia: &mediaURL}
 	repo := &postRepositoryFake{post: wantPost}
 	service := NewPostService(repo)
+	service.SetMediaVerifier(mediaVerifierFake{})
 
 	post, err := service.CreatePost(context.Background(), "author-1", "hello", []string{mediaURL})
 
 	require.NoError(t, err)
 	assert.Equal(t, wantPost, post)
 	assert.Equal(t, []any{"author-1", "hello", &mediaURL}, repo.createArgs)
+}
+
+func TestCreatePostRejectsForeignOrUnverifiedMedia(t *testing.T) {
+	repo := &postRepositoryFake{}
+	service := NewPostService(repo)
+	service.SetMediaVerifier(mediaVerifierFake{})
+	_, err := service.CreatePost(context.Background(), "author-1", "hello", []string{"posts/author-2/photo.png"})
+	assert.ErrorIs(t, err, ErrPostMediaNotOwned)
+	assert.Nil(t, repo.createArgs)
+
+	service.SetMediaVerifier(mediaVerifierFake{err: errors.New("not found")})
+	_, err = service.CreatePost(context.Background(), "author-1", "hello", []string{"posts/author-1/photo.png"})
+	assert.ErrorIs(t, err, ErrPostMediaInvalid)
+	assert.Nil(t, repo.createArgs)
 }
 
 func TestCreatePostRejectsEmptyContentAndPropagatesRepositoryError(t *testing.T) {
@@ -171,7 +227,7 @@ func TestEditPostValidatesAndUpdatesContent(t *testing.T) {
 }
 
 func TestLikeSaveAndShareRespectBlockedIdentity(t *testing.T) {
-	repo := &postRepositoryFake{authorID: "author-1"}
+	repo := &postRepositoryFake{authorID: "author-1", post: &repositories.Post{ID: "post-1", AuthorID: "author-1"}}
 	service := NewPostService(repo, blockedUsersFake{ids: []string{"author-1"}})
 	ctx := context.Background()
 
@@ -179,27 +235,59 @@ func TestLikeSaveAndShareRespectBlockedIdentity(t *testing.T) {
 	assert.Nil(t, repo.likeArgs)
 	assert.ErrorIs(t, service.SavePost(ctx, "reader-1", "post-1"), ErrBlocked)
 	assert.Nil(t, repo.saveArgs)
-	assert.ErrorIs(t, service.SharePost(ctx, "reader-1", "post-1"), ErrBlocked)
+	_, err := service.SharePost(ctx, "reader-1", "post-1", "friend-1", "Bearer token")
+	assert.ErrorIs(t, err, ErrBlocked)
 
-	service = NewPostService(repo, blockedUsersFake{})
+	validator := &friendshipValidatorFake{}
+	sender := &postShareSenderFake{messageID: "message-1"}
+	service = NewPostServiceWithSharing(repo, blockedUsersFake{}, validator, sender)
 	require.NoError(t, service.AddLike(ctx, "post-1", "reader-1"))
 	require.NoError(t, service.SavePost(ctx, "reader-1", "post-1"))
-	require.NoError(t, service.SharePost(ctx, "reader-1", "post-1"))
+	messageID, err := service.SharePost(ctx, "reader-1", "post-1", "friend-1", "Bearer token")
+	require.NoError(t, err)
+	assert.Equal(t, "message-1", messageID)
+	assert.Equal(t, []any{"reader-1", "friend-1", "Bearer token"}, validator.args)
+	assert.Equal(t, []any{"reader-1", "friend-1", "post-1"}, sender.args)
 	assert.Equal(t, []any{"post-1", "reader-1"}, repo.likeArgs)
 	assert.Equal(t, []any{"reader-1", "post-1"}, repo.saveArgs)
 }
 
 func TestInteractionsUseFreshBlockStatusInsteadOfCachedStatus(t *testing.T) {
-	repo := &postRepositoryFake{authorID: "author-1"}
+	repo := &postRepositoryFake{authorID: "author-1", post: &repositories.Post{ID: "post-1", AuthorID: "author-1"}}
 	provider := &freshBlockedUsersFake{cachedIDs: []string{}, freshIDs: []string{"author-1"}}
 	service := NewPostService(repo, provider)
 
 	assert.ErrorIs(t, service.AddLike(context.Background(), "post-1", "reader-1"), ErrBlocked)
 	assert.ErrorIs(t, service.SavePost(context.Background(), "reader-1", "post-1"), ErrBlocked)
-	assert.ErrorIs(t, service.SharePost(context.Background(), "reader-1", "post-1"), ErrBlocked)
+	_, err := service.SharePost(context.Background(), "reader-1", "post-1", "friend-1", "Bearer token")
+	assert.ErrorIs(t, err, ErrBlocked)
 	assert.Equal(t, 3, provider.calls)
 	assert.Nil(t, repo.likeArgs)
 	assert.Nil(t, repo.saveArgs)
+}
+
+func TestSaveAndShareRequirePostVisibility(t *testing.T) {
+	repo := &postRepositoryFake{
+		authorID:   "author-1",
+		getPostErr: repositories.ErrPostNotFound,
+	}
+	validator := &friendshipValidatorFake{}
+	sender := &postShareSenderFake{}
+	service := NewPostServiceWithSharing(repo, blockedUsersFake{}, validator, sender)
+	ctx := context.Background()
+
+	assert.ErrorIs(t, service.SavePost(ctx, "reader-1", "private-post"), repositories.ErrPostNotFound)
+	_, err := service.SharePost(ctx, "reader-1", "private-post", "friend-1", "Bearer token")
+	assert.ErrorIs(t, err, repositories.ErrPostNotFound)
+	assert.Nil(t, repo.saveArgs)
+	assert.Nil(t, validator.args)
+	assert.Nil(t, sender.args)
+}
+
+func TestEnsureCanInteractWithUserRejectsTargetWhoBlockedRequester(t *testing.T) {
+	service := NewPostService(&postRepositoryFake{}, blockedUsersFake{ids: []string{"target-1"}})
+
+	assert.ErrorIs(t, service.EnsureCanInteractWithUser(context.Background(), "requester-1", "target-1"), ErrBlocked)
 }
 
 func TestGetSavedPostsAddsLookaheadAndNormalizesPagination(t *testing.T) {
@@ -226,6 +314,23 @@ func TestGetSavedPostsAddsLookaheadAndNormalizesPagination(t *testing.T) {
 	assert.True(t, hasMore)
 	assert.Equal(t, []repositories.Post{{ID: "one"}, {ID: "two"}}, posts)
 	assert.Equal(t, []any{"reader-1", []string{"blocked-author"}, 3, 0}, repo.savedArgs)
+}
+
+func TestCanAccessMediaValidatesPathAndFreshBlocks(t *testing.T) {
+	repo := &postRepositoryFake{mediaAllowed: true}
+	blocked := &freshBlockedUsersFake{cachedIDs: []string{}, freshIDs: []string{"blocked-author"}}
+	service := NewPostService(repo, blocked)
+
+	allowed, err := service.CanAccessMedia(context.Background(), "reader-1", "posts/author-1/image.png")
+	require.NoError(t, err)
+	assert.True(t, allowed)
+	assert.Equal(t, 1, blocked.calls)
+	assert.Equal(t, []any{"reader-1", "author-1", "posts/author-1/image.png", []string{"blocked-author"}}, repo.getPostArgs)
+
+	allowed, err = service.CanAccessMedia(context.Background(), "reader-1", "posts/author-1/../secret.png")
+	require.NoError(t, err)
+	assert.False(t, allowed)
+	assert.Equal(t, 1, blocked.calls, "una clave no canónica no debe consultar permisos")
 }
 
 func TestPostQueriesApplySafePaginationAndBlockedUsers(t *testing.T) {

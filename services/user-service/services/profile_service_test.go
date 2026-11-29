@@ -353,6 +353,69 @@ func TestProfileService_ConsistenciaAnteFallos_CU03(t *testing.T) {
 	})
 }
 
+func TestProfileService_UpdateProfile_RejectsMediaOwnedByAnotherUser(t *testing.T) {
+	userRepo := &mockUserRepository{
+		users: map[string]*models.Usuario{
+			"usr-2": {IDUsuario: "usr-2", Username: "user2", Correo: "u2@test.com"},
+		},
+	}
+	profileRepo := &mockProfileRepository{}
+	mediaVerifier := &mockMediaVerifier{}
+	srv := services.NewProfileService(profileRepo, userRepo, mediaVerifier)
+
+	otherUsersPhoto := "profiles/usr-1/photo.png"
+	_, err := srv.UpdateProfile(context.Background(), "usr-2", &models.UpdateProfileRequest{
+		FotoPerfil: &otherUsersPhoto,
+	})
+	var validationErr *services.ValidationError
+	if !errors.As(err, &validationErr) || validationErr.Issue != "not_owned" {
+		t.Fatalf("se esperaba el rechazo not_owned, se obtuvo: %v", err)
+	}
+	if profileRepo.updatedRecord != nil {
+		t.Fatal("no se debía persistir una foto perteneciente a otro usuario")
+	}
+	if len(mediaVerifier.verifiedKeys) != 0 {
+		t.Fatalf("no se debe consultar MinIO para una clave ajena: %v", mediaVerifier.verifiedKeys)
+	}
+}
+
+func TestProfileService_UpdateProfile_RejectsForeignMediaAliases(t *testing.T) {
+	foreignPhoto := "profiles/usr-1/photo.png"
+	foreignBanner := "banners/usr-1/banner.png"
+	cases := []struct {
+		name string
+		req  *models.UpdateProfileRequest
+	}{
+		{name: "foto_perfil", req: &models.UpdateProfileRequest{FotoPerfil: &foreignPhoto}},
+		{name: "avatar", req: &models.UpdateProfileRequest{Avatar: &foreignPhoto}},
+		{name: "avatar_url", req: &models.UpdateProfileRequest{AvatarURL: &foreignPhoto}},
+		{name: "banner", req: &models.UpdateProfileRequest{Banner: &foreignBanner}},
+		{name: "banner_url", req: &models.UpdateProfileRequest{BannerURL: &foreignBanner}},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			userRepo := &mockUserRepository{
+				users: map[string]*models.Usuario{
+					"usr-2": {IDUsuario: "usr-2", Username: "user2", Correo: "u2@test.com"},
+				},
+			}
+			profileRepo := &mockProfileRepository{}
+			mediaVerifier := &mockMediaVerifier{}
+			srv := services.NewProfileService(profileRepo, userRepo, mediaVerifier)
+
+			_, err := srv.UpdateProfile(context.Background(), "usr-2", testCase.req)
+			var validationErr *services.ValidationError
+			if !errors.As(err, &validationErr) || validationErr.Issue != "not_owned" {
+				t.Fatalf("se esperaba el rechazo not_owned, se obtuvo: %v", err)
+			}
+			if profileRepo.updatedRecord != nil || len(mediaVerifier.verifiedKeys) != 0 {
+				t.Fatal("no se debía guardar ni comprobar una referencia multimedia ajena")
+			}
+		})
+	}
+}
+
 // =========================================================================
 // Tests exhaustivos para Consulta de Perfiles (RF-06 / RN-09 / RF-55 / RNF-11)
 // =========================================================================

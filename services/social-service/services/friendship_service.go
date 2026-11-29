@@ -36,7 +36,6 @@ var (
 const MaxMutualFriendsLimit = 100
 
 type EventPublisher interface {
-	PublishFriendAccepted(ctx context.Context, request *models.FriendRequest) error
 	PublishFriendRequestCancelled(ctx context.Context, request *models.FriendRequest) error
 }
 
@@ -92,7 +91,10 @@ func (s *friendshipService) SendRequest(ctx context.Context, senderID, receiverI
 		return nil, ErrSelfRequest
 	}
 	request, err := s.repo.CreatePending(ctx, senderID, receiverID)
-	return request, mapRepositoryError(err)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return request, nil
 }
 
 func (s *friendshipService) ReceivedRequests(ctx context.Context, userID string) ([]models.FriendRequest, error) {
@@ -113,15 +115,6 @@ func (s *friendshipService) AcceptRequest(ctx context.Context, requestID string,
 	request, err := s.repo.Accept(ctx, requestID, receiverID)
 	if err != nil {
 		return nil, mapRepositoryError(err)
-	}
-	if s.publisher != nil {
-		if err := s.publisher.PublishFriendAccepted(ctx, request); err != nil {
-			if s.logger != nil {
-				s.logger.Warn("event_publish_failed", "event", "friend.accepted", "error_type", fmt.Sprintf("%T", err), "delivery", "best_effort")
-			} else {
-				slog.Warn("event_publish_failed", "event", "friend.accepted", "error_type", fmt.Sprintf("%T", err), "delivery", "best_effort")
-			}
-		}
 	}
 	return request, nil
 }
@@ -286,6 +279,26 @@ func (s *friendshipService) ValidateInteraction(ctx context.Context, user1ID, us
 	return mapRepositoryError(err)
 }
 
+type friendshipValidationRepository interface {
+	ValidateFriendship(context.Context, string, string) error
+}
+
+func (s *friendshipService) ValidateFriendship(ctx context.Context, user1ID, user2ID string) error {
+	user1ID = strings.TrimSpace(user1ID)
+	user2ID = strings.TrimSpace(user2ID)
+	if user1ID == "" || user2ID == "" {
+		return ErrInvalidUser
+	}
+	if user1ID == user2ID {
+		return ErrNotFriends
+	}
+	repository, ok := s.repo.(friendshipValidationRepository)
+	if !ok {
+		return errors.New("friendship repository does not support friendship validation")
+	}
+	return mapRepositoryError(repository.ValidateFriendship(ctx, user1ID, user2ID))
+}
+
 // ExcludeBlocked filtra candidateIDs retornando los candidatos sin relación de bloqueo
 // bidireccional con el usuario de referencia. No modifica el slice original y gestiona listas vacías.
 func (s *friendshipService) ExcludeBlocked(ctx context.Context, userID string, candidateIDs []string) ([]string, error) {
@@ -314,10 +327,6 @@ func (s *friendshipService) GetBlockedCandidateIDs(ctx context.Context, userID s
 	if userID == "" {
 		return nil, ErrInvalidUser
 	}
-	if len(candidateIDs) == 0 {
-		return []string{}, nil
-	}
-
 	result, err := s.repo.GetBlockedCandidateIDs(ctx, userID, candidateIDs)
 	if err != nil {
 		return nil, mapRepositoryError(err)

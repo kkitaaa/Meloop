@@ -7,6 +7,45 @@ on:
     branches: [main, develop]
 
 jobs:
+  media-upload-integration:
+    name: Media upload integration (configured environment)
+    if: ${{ vars.MEDIA_INTEGRATION_ENABLED == 'true' }}
+    runs-on: windows-latest
+    env:
+      GATEWAY_URL: ${{ vars.MEDIA_INTEGRATION_GATEWAY_URL }}
+      POST_API_URL: ${{ vars.MEDIA_INTEGRATION_POST_API_URL }}
+      PUBLIC_MEDIA_ENDPOINT: ${{ vars.MEDIA_INTEGRATION_PUBLIC_MINIO_URL }}
+      OWNER_TOKEN: ${{ secrets.MEDIA_INTEGRATION_OWNER_TOKEN }}
+      OWNER_ID: ${{ secrets.MEDIA_INTEGRATION_OWNER_ID }}
+      OTHER_TOKEN: ${{ secrets.MEDIA_INTEGRATION_OTHER_TOKEN }}
+      OTHER_ID: ${{ secrets.MEDIA_INTEGRATION_OTHER_ID }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Run Media, User, Post and MinIO integration
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:GATEWAY_URL) -or
+              [string]::IsNullOrWhiteSpace($env:PUBLIC_MEDIA_ENDPOINT) -or
+              [string]::IsNullOrWhiteSpace($env:OWNER_TOKEN) -or
+              [string]::IsNullOrWhiteSpace($env:OWNER_ID) -or
+              [string]::IsNullOrWhiteSpace($env:OTHER_TOKEN) -or
+              [string]::IsNullOrWhiteSpace($env:OTHER_ID)) {
+            throw "Configure the media integration URLs and both test-user credentials."
+          }
+          $scriptArgs = @{
+            GatewayUrl = $env:GATEWAY_URL
+            PublicMediaEndpoint = $env:PUBLIC_MEDIA_ENDPOINT
+            BearerToken = $env:OWNER_TOKEN
+            UserID = $env:OWNER_ID
+            OtherUserBearerToken = $env:OTHER_TOKEN
+            OtherUserID = $env:OTHER_ID
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:POST_API_URL)) {
+            $scriptArgs.PostApiUrl = $env:POST_API_URL
+          }
+          ./services/media-service/tests/media_upload_integration.ps1 @scriptArgs
+
   post-service-postgres:
     name: Post-service PostgreSQL integration tests
     runs-on: ubuntu-latest
@@ -60,6 +99,12 @@ jobs:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/post_service_test?sslmode=disable
           REQUIRE_TEST_DATABASE_URL: "1"
         run: go test ./... -count=1
+      - name: Run chat-service PostgreSQL integration tests
+        working-directory: services/chat-service
+        env:
+          CHAT_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/post_service_test?sslmode=disable
+          REQUIRE_CHAT_TEST_DATABASE_URL: "1"
+        run: go test ./... -count=1
 
   go:
     name: Go tests (all modules)
@@ -75,6 +120,8 @@ jobs:
           cache-dependency-path: |
             **/go.mod
             **/go.sum
+      - name: Enforce post-service coverage threshold (60%)
+        run: COVERAGE_THRESHOLD=60 make test-post
       - name: Check formatting and run tests for every module
         shell: bash
         run: |

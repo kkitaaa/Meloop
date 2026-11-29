@@ -15,17 +15,23 @@ spec:
     spec:
       containers:
         - name: media-service
-          image: ghcr.io/kkitaaa/meloop/media-service:a923a1e820ac419bed36a4330e8bf41bc78019c1
-          imagePullPolicy: IfNotPresent
+          image: ghcr.io/kkitaaa/meloop/media-service:latest
+          imagePullPolicy: Always
           ports:
             - containerPort: 8085
           env:
             - name: PORT
               value: "8085"
+            - name: AUTH_SERVICE_URL
+              value: "http://auth-service.meloop.svc.cluster.local:8083"
+            - name: USER_SERVICE_URL
+              value: "http://meloop-user.student-acofre.svc.cluster.local:8082"
+            - name: POST_SERVICE_URL
+              value: "http://post-service.student-mcrisosto.svc.cluster.local:8084"
             - name: MINIO_ENDPOINT
               value: "minio:9000"
             - name: MINIO_PUBLIC_ENDPOINT
-              value: "http://minio:9000"
+              value: "http://minio.meloop.local"
             - name: MINIO_MEDIA_BUCKET
               value: "meloop-media"
             - name: MINIO_USE_SSL
