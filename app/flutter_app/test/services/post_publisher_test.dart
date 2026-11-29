@@ -73,31 +73,41 @@ void main() {
     },
   );
 
-  test('envía la canción seleccionada en la misma solicitud de publicación', () async {
-    final adapter = _ResponseAdapter(
-      statusCode: 201,
-      responseBody: {
-        'id': 'post-song',
-        'content': 'Texto con música',
-        'music_id': 'spotify-track-1',
-      },
-    );
-    final apiClient = ApiClient(dio: Dio()..httpClientAdapter = adapter);
+  test(
+    'envía la canción seleccionada en la misma solicitud de publicación',
+    () async {
+      final adapter = _ResponseAdapter(
+        statusCode: 201,
+        responseBody: {
+          'id': 'post-song',
+          'content': 'Texto con música',
+          'music_id': 'spotify-track-1',
+        },
+      );
+      final apiClient = ApiClient(dio: Dio()..httpClientAdapter = adapter);
 
-    final result = await apiClient.publishPost(
-      content: 'Texto con música',
-      images: const [],
-      song: const MusicTrack(id: 'spotify-track-1', title: 'Canción', artist: 'Artista'),
-      cancelToken: CancelToken(),
-      onSendProgress: (_, _) {},
-    );
+      final result = await apiClient.publishPost(
+        content: 'Texto con música',
+        images: const [],
+        song: const MusicTrack(
+          id: 'spotify-track-1',
+          title: 'Canción',
+          artist: 'Artista',
+        ),
+        cancelToken: CancelToken(),
+        onSendProgress: (_, _) {},
+      );
 
-    expect(adapter.requestOptions?.path, '/api/v1/posts');
-    expect(adapter.requestOptions?.contentType, startsWith(Headers.multipartFormDataContentType));
-    expect(adapter.requestBody, contains('name="music_id"'));
-    expect(adapter.requestBody, contains('spotify-track-1'));
-    expect(result.post['music_id'], 'spotify-track-1');
-  });
+      expect(adapter.requestOptions?.path, '/api/v1/posts');
+      expect(
+        adapter.requestOptions?.contentType,
+        startsWith(Headers.multipartFormDataContentType),
+      );
+      expect(adapter.requestBody, contains('name="music_id"'));
+      expect(adapter.requestBody, contains('spotify-track-1'));
+      expect(result.post['music_id'], 'spotify-track-1');
+    },
+  );
 
   test('expone status y error del servidor en HTTP 400', () async {
     final dio = Dio()
