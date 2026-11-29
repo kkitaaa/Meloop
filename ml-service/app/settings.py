@@ -1,6 +1,6 @@
 from functools import lru_cache
-from pathlib import Path
 from math import fsum
+from pathlib import Path
 from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
