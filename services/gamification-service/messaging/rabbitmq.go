@@ -3,10 +3,13 @@ package messaging
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/meloop/gamification-service/models"
+	"github.com/meloop/gamification-service/repositories"
 	"github.com/meloop/services/common/logging"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -18,16 +21,28 @@ const (
 	queueName                = "gamification.events"
 	RoutingKeyLevelUp        = "level.up"
 	RoutingKeyRewardUnlocked = "reward.unlocked"
+	deadLetterExchange       = "meloop.gamification.dead"
+	deadLetterQueue          = "gamification.events.dead"
+	deadLetterRoutingKey     = "gamification.dead"
 )
 
 var consumerRoutingKeys = []string{
+	"like.created",
 	"post.liked",
+	"comment.liked",
 	"comment.created",
 }
 
 // ExperienceProcessor es la interfaz utilizada por el consumidor para procesar XP
 type ExperienceProcessor interface {
 	ProcessExperience(ctx context.Context, userID string, amount int) (*models.ExperienceResult, error)
+
+	ProcessExperienceEvent(
+		ctx context.Context,
+		eventID string,
+		userID string,
+		amount int,
+	) (*models.ExperienceResult, bool, error)
 }
 
 // Publisher maneja la publicación de eventos RabbitMQ
@@ -155,14 +170,55 @@ func StartConsumer(ctx context.Context, rabbitURL string, processor ExperiencePr
 		return fmt.Errorf("error declarando exchange: %w", err)
 	}
 
-	queue, err := ch.QueueDeclare(
-		queueName,
+	if err := ch.ExchangeDeclare(
+		deadLetterExchange,
+		"direct",
+		true,
+		false,
+		false,
+		false,
+		nil,
+	); err != nil {
+		return fmt.Errorf("error declarando dead-letter exchange: %w", err)
+	}
+
+	deadQueue, err := ch.QueueDeclare(
+		deadLetterQueue,
 		true,
 		false,
 		false,
 		false,
 		nil,
 	)
+	if err != nil {
+		return fmt.Errorf("error declarando dead-letter queue: %w", err)
+	}
+
+	if err := ch.QueueBind(
+		deadQueue.Name,
+		deadLetterRoutingKey,
+		deadLetterExchange,
+		false,
+		nil,
+	); err != nil {
+		return fmt.Errorf("error vinculando dead-letter queue: %w", err)
+	}
+
+	queue, err := ch.QueueDeclare(
+		queueName,
+		true,
+		false,
+		false,
+		false,
+		amqp.Table{
+			"x-dead-letter-exchange":    deadLetterExchange,
+			"x-dead-letter-routing-key": deadLetterRoutingKey,
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("error declarando cola: %w", err)
+	}
+
 	if err != nil {
 		return fmt.Errorf("error declarando cola: %w", err)
 	}
@@ -198,24 +254,147 @@ func StartConsumer(ctx context.Context, rabbitURL string, processor ExperiencePr
 			}
 			logger.Info("event_consumed", "event", msg.RoutingKey, "payload_bytes", len(msg.Body))
 
-			if processor != nil {
-				var payload struct {
-					UserID string `json:"userId"`
-					IDUser string `json:"user_id"`
+			if processor == nil {
+				return fmt.Errorf("experience processor is not initialized")
+			}
+
+			var payload struct {
+				EventID         string `json:"event_id"`
+				LikerID         string `json:"liker_id"`
+				UserID          string `json:"userId"`
+				IDUser          string `json:"user_id"`
+				CommentAuthorID string `json:"comment_author_id"`
+				AuthorID        string `json:"author_id"`
+			}
+
+			if err := json.Unmarshal(msg.Body, &payload); err != nil {
+				logger.Error(
+					"invalid_experience_event",
+					"event", msg.RoutingKey,
+					"error", err,
+				)
+
+				if err := msg.Reject(false); err != nil {
+					return fmt.Errorf("reject invalid experience event: %w", err)
 				}
-				if err := json.Unmarshal(msg.Body, &payload); err == nil {
-					targetUser := payload.UserID
-					if targetUser == "" {
-						targetUser = payload.IDUser
-					}
-					if targetUser != "" {
-						xpToAdd := 10 // Experiencia base por interacción
-						_, _ = processor.ProcessExperience(ctx, targetUser, xpToAdd)
-					}
+
+				continue
+			}
+
+			eventID := strings.TrimSpace(msg.MessageId)
+			if eventID == "" {
+				eventID = strings.TrimSpace(payload.EventID)
+			}
+
+			var targetUser string
+
+			switch msg.RoutingKey {
+			case "like.created":
+				// Nuevo contrato común de likes.
+				targetUser = payload.LikerID
+
+			case "post.liked", "comment.liked":
+				// Compatibilidad con productores antiguos.
+				targetUser = payload.UserID
+				if targetUser == "" {
+					targetUser = payload.IDUser
+				}
+
+			case "comment.created":
+				// La experiencia se otorga a quien creó el comentario.
+				targetUser = payload.CommentAuthorID
+				if targetUser == "" {
+					targetUser = payload.AuthorID
+				}
+				if targetUser == "" {
+					targetUser = payload.UserID
 				}
 			}
 
-			_ = msg.Ack(false)
+			targetUser = strings.TrimSpace(targetUser)
+
+			if eventID == "" || targetUser == "" {
+				logger.Error(
+					"incomplete_experience_event",
+					"event", msg.RoutingKey,
+					"event_id", eventID,
+					"user_id", targetUser,
+				)
+
+				if err := msg.Reject(false); err != nil {
+					return fmt.Errorf("reject incomplete experience event: %w", err)
+				}
+
+				continue
+			}
+
+			xpToAdd := 10
+
+			_, processed, err := processor.ProcessExperienceEvent(
+				ctx,
+				eventID,
+				targetUser,
+				xpToAdd,
+			)
+
+			if err != nil {
+				logger.Error(
+					"experience_processing_failed",
+					"event", msg.RoutingKey,
+					"event_id", eventID,
+					"user_id", targetUser,
+					"error", err,
+				)
+
+				// Un usuario inexistente no se resolverá mediante un reintento.
+				if errors.Is(err, repositories.ErrUserNotFound) {
+					if rejectErr := msg.Reject(false); rejectErr != nil {
+						return fmt.Errorf("reject experience event for unknown user: %w", rejectErr)
+					}
+					continue
+				}
+
+				// Esperar antes de reencolar para no generar un ciclo infinito
+				// de consultas consecutivas ante una caída de PostgreSQL.
+				timer := time.NewTimer(2 * time.Second)
+
+				select {
+				case <-ctx.Done():
+					if !timer.Stop() {
+						<-timer.C
+					}
+					return ctx.Err()
+
+				case <-timer.C:
+				}
+
+				if nackErr := msg.Nack(false, true); nackErr != nil {
+					return fmt.Errorf("requeue failed experience event: %w", nackErr)
+				}
+
+				continue
+			}
+
+			if !processed {
+				logger.Info(
+					"duplicate_experience_event_ignored",
+					"event_id", eventID,
+					"user_id", targetUser,
+				)
+			}
+
+			if err := msg.Ack(false); err != nil {
+				return fmt.Errorf("acknowledge experience event: %w", err)
+			}
+
+			logger.Info(
+				"experience_event_processed",
+				"event", msg.RoutingKey,
+				"event_id", eventID,
+				"user_id", targetUser,
+				"xp", xpToAdd,
+				"duplicate", !processed,
+			)
 		}
 	}
 }

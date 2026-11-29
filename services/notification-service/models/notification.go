@@ -24,6 +24,7 @@ type Event struct {
 	TargetAuthorID  string
 	TargetType      string
 	TargetID        string
+	LikerID         string
 }
 
 type Notification struct {

@@ -15,6 +15,10 @@ func NewCommentLikeService(repository repositories.CommentLikeRepository) *Comme
 	return &CommentLikeService{repository: repository}
 }
 
+func (s *CommentLikeService) CountLikes(commentID string) int {
+	return s.repository.CountLikes(commentID)
+}
+
 func (s *CommentLikeService) AddLike(commentID, userID string) (*models.CommentLike, int, error) {
 	like := models.CommentLike{
 		CommentID: commentID,

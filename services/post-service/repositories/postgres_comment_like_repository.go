@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/meloop/post-service/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
@@ -31,28 +32,35 @@ func NewPostgresCommentLikeRepository(db *gorm.DB) *PostgresCommentLikeRepositor
 
 func (r *PostgresCommentLikeRepository) AddLike(like models.CommentLike) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		var existing models.CommentLike
-		err := tx.Where("id_comentario = ? AND id_usuario = ?", like.CommentID, like.UserID).First(&existing).Error
-		if err == nil {
+		result := tx.Clauses(clause.OnConflict{
+			DoNothing: true,
+		}).Create(&like)
+
+		if result.Error != nil {
+			return result.Error
+		}
+
+		if result.RowsAffected == 0 {
 			return ErrLikeAlreadyExists
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		if err := tx.Create(&like).Error; err != nil {
-			return err
-		}
-		eventID := uuid.NewString()
-		payload, err := json.Marshal(struct {
-			Event     string `json:"event"`
-			EventID   string `json:"event_id"`
-			UserID    string `json:"userId"`
-			CommentID string `json:"commentId"`
-		}{"CommentLiked", eventID, like.UserID, like.CommentID})
+
+		targetAuthorID, err := resolveLikeTargetAuthor(
+			tx,
+			"comment",
+			like.CommentID,
+		)
 		if err != nil {
 			return err
 		}
-		return insertGormOutbox(tx, "comment.liked", eventID, payload)
+
+		return insertLikeCreatedOutbox(
+			tx,
+			uuid.NewString(),
+			like.UserID,
+			"comment",
+			like.CommentID,
+			targetAuthorID,
+		)
 	})
 }
 

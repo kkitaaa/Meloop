@@ -57,7 +57,18 @@ func (processor *ActivityProcessor) ProcessActivity(ctx context.Context, routing
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return &InvalidActivityError{reason: fmt.Sprintf("decode activity event: %v", err)}
 	}
-	userID := firstIdentifier(payload, "userId", "user_id", "actorId", "actor_id", "authorId", "author_id", "creatorId", "creator_id", "id_usuario")
+	userID := firstIdentifier(payload,
+		"liker_id",
+		"userId",
+		"user_id",
+		"actorId",
+		"actor_id",
+		"authorId",
+		"author_id",
+		"creatorId",
+		"creator_id",
+		"id_usuario",
+	)
 	postID := firstIdentifier(payload, "postId", "post_id", "publicationId", "publication_id", "id_publicacion", "target_id")
 	if postID == "" && routingKey == "post.created" {
 		postID = firstIdentifier(payload, "id")

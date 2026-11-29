@@ -28,6 +28,7 @@ var retryDelays = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second
 var eventRoutingKeys = []string{
 	"post.liked",
 	"comment.liked",
+	"like.created",
 	"comment.created",
 	"comment.commented",
 	"comment.replied",

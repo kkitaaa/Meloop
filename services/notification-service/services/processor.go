@@ -37,6 +37,7 @@ const (
 	eventModerationAction = "moderation.action"
 	eventUserLevelUp      = "user.level_up"
 	eventRewardUnlocked   = "reward.unlocked"
+	eventLikeCreated      = "like.created"
 )
 
 type notificationFields struct {
@@ -107,10 +108,21 @@ func (p *Processor) Process(ctx context.Context, routingKey, messageID string, b
 		eventID = hex.EncodeToString(digest[:])
 	}
 
+	notificationType := typeName
+
+	if typeName == eventLikeCreated {
+		switch event.TargetType {
+		case "post":
+			notificationType = eventPostLiked
+		case "comment":
+			notificationType = eventCommentLiked
+		}
+	}
+
 	notification := models.Notification{
 		EventID:        eventID,
 		Recipient:      fields.recipient,
-		Type:           typeName,
+		Type:           notificationType,
 		PreferenceType: preference,
 		Data:           body,
 	}
@@ -125,7 +137,7 @@ func (p *Processor) Process(ctx context.Context, routingKey, messageID string, b
 
 func preferenceType(eventType string) string {
 	switch eventType {
-	case eventPostLiked, eventCommentLiked:
+	case eventPostLiked, eventCommentLiked, eventLikeCreated:
 		return "LIKE"
 	case eventCommentCreated, eventCommentCommented:
 		return "COMENTARIO"
@@ -157,13 +169,70 @@ func (p *Processor) resolveFields(ctx context.Context, typeName string, event mo
 	case eventPostLiked, eventCommentCreated, eventCommentCommented:
 		fields.actor = firstNonEmpty(event.ActorID, event.CommentAuthorID, event.UserID)
 		fields.recipient = firstNonEmpty(fields.recipient, validTargetAuthor(event.TargetAuthorID))
+
 		objectID := firstNonEmpty(event.PostID, event.TargetID)
 		fields.targetID = objectID
+
 		if typeName == eventCommentCreated && event.TargetType == "comment" {
 			fields.targetID = firstNonEmpty(event.TargetID, event.CommentID)
-			return p.resolveOwner(ctx, fields, event.TargetID, p.repository.ResolveInteractionOwner, "comment")
+			return p.resolveOwner(
+				ctx,
+				fields,
+				event.TargetID,
+				p.repository.ResolveInteractionOwner,
+				"comment",
+			)
 		}
-		return p.resolveOwner(ctx, fields, objectID, p.repository.ResolvePostOwner, "post")
+
+		return p.resolveOwner(
+			ctx,
+			fields,
+			objectID,
+			p.repository.ResolvePostOwner,
+			"post",
+		)
+	case eventLikeCreated:
+		fields.actor = firstNonEmpty(
+			event.LikerID,
+			event.UserID,
+			event.ActorID,
+		)
+
+		fields.recipient = firstNonEmpty(
+			fields.recipient,
+			validTargetAuthor(event.TargetAuthorID),
+		)
+
+		fields.targetID = event.TargetID
+
+		if event.TargetType != "post" && event.TargetType != "comment" {
+			return notificationFields{}, permanentError{
+				fmt.Errorf(
+					"like.created has unsupported target type %q",
+					event.TargetType,
+				),
+			}
+		}
+
+		if fields.actor == "" {
+			return notificationFields{}, permanentError{
+				errors.New("like.created is missing liker_id"),
+			}
+		}
+
+		if fields.recipient == "" {
+			return notificationFields{}, permanentError{
+				errors.New("like.created is missing target_author_id"),
+			}
+		}
+
+		if fields.targetID == "" {
+			return notificationFields{}, permanentError{
+				errors.New("like.created is missing target_id"),
+			}
+		}
+		return fields, nil
+
 	case eventCommentLiked:
 		fields.actor = firstNonEmpty(event.ActorID, event.UserID)
 		fields.recipient = firstNonEmpty(fields.recipient, validTargetAuthor(event.TargetAuthorID))
@@ -237,6 +306,7 @@ var supportedEvents = map[string]bool{
 	eventModerationAction: true,
 	eventUserLevelUp:      true,
 	eventRewardUnlocked:   true,
+	eventLikeCreated:      true,
 }
 
 func normalizeEventName(value string) string {

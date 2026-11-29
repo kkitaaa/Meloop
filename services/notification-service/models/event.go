@@ -30,6 +30,7 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 	e.Name = get("event", "eventType", "type")
 	e.ID = get("eventId", "id")
 	e.UserID = get("userId")
+	e.LikerID = get("likerId", "userId")
 	e.ActorID = get("actorId")
 	e.RecipientID = get("recipientId")
 	e.ReceiverID = get("receiverId")

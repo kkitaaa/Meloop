@@ -70,6 +70,84 @@ func TestProcessCommentLikedResolvesCommentOwner(t *testing.T) {
 	}
 }
 
+func TestProcessLikeCreatedNotifiesPostAuthor(t *testing.T) {
+	repository := &fakeRepository{}
+	processor := NewProcessor(repository)
+
+	body := []byte(`{
+        "event_id": "like-event-1",
+        "event": "like.created",
+        "liker_id": "liker",
+        "target_type": "post",
+        "target_id": "post-103",
+        "target_author_id": "post-owner"
+    }`)
+
+	if err := processor.Process(
+		context.Background(),
+		"like.created",
+		"like-event-1",
+		body,
+	); err != nil {
+		t.Fatalf("Process() error = %v", err)
+	}
+
+	if len(repository.notifications) != 1 {
+		t.Fatalf("notification count = %d, want 1", len(repository.notifications))
+	}
+
+	notification := repository.notifications[0]
+
+	if notification.Recipient != "post-owner" ||
+		notification.Actor == nil ||
+		*notification.Actor != "liker" ||
+		notification.Type != eventPostLiked ||
+		notification.PreferenceType != "LIKE" ||
+		notification.TargetID == nil ||
+		*notification.TargetID != "post-103" {
+		t.Fatalf("unexpected notification: %+v", notification)
+	}
+}
+
+func TestProcessLikeCreatedNotifiesCommentAuthor(t *testing.T) {
+	repository := &fakeRepository{}
+	processor := NewProcessor(repository)
+
+	body := []byte(`{
+        "event_id": "like-event-2",
+        "event": "like.created",
+        "liker_id": "liker",
+        "target_type": "comment",
+        "target_id": "comment-103",
+        "target_author_id": "comment-owner"
+    }`)
+
+	if err := processor.Process(
+		context.Background(),
+		"like.created",
+		"like-event-2",
+		body,
+	); err != nil {
+		t.Fatalf("Process() error = %v", err)
+	}
+
+	if len(repository.notifications) != 1 {
+		t.Fatalf("notification count = %d, want 1", len(repository.notifications))
+	}
+
+	notification := repository.notifications[0]
+
+	if notification.Recipient != "comment-owner" ||
+		notification.Actor == nil ||
+		*notification.Actor != "liker" ||
+		notification.Type != eventCommentLiked ||
+		notification.PreferenceType != "LIKE" ||
+		notification.TargetID == nil ||
+		*notification.TargetID != "comment-103" {
+		t.Fatalf("unexpected notification: %+v", notification)
+	}
+}
+
 func TestPreferenceTypeMapsAllSupportedEvents(t *testing.T) {
 	tests := map[string]string{
 		eventPostLiked:        "LIKE",
@@ -84,6 +162,7 @@ func TestPreferenceTypeMapsAllSupportedEvents(t *testing.T) {
 		eventModerationAction: "ACCION_MODERACION",
 		eventUserLevelUp:      "SUBIDA_NIVEL",
 		eventRewardUnlocked:   "RECOMPENSA_DESBLOQUEADA",
+		eventLikeCreated:      "LIKE",
 	}
 	for eventType, want := range tests {
 		if got := preferenceType(eventType); got != want {
