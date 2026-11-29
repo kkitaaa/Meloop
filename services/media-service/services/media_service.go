@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -19,7 +20,9 @@ var (
 	// ErrStorageUnreachable indica falla de comunicación con el almacenamiento de objetos
 	ErrStorageUnreachable = errors.New("STORAGE_UNREACHABLE")
 	// ErrUnauthorized indica que no se proporcionó una sesión de usuario válida
-	ErrUnauthorized = errors.New("UNAUTHORIZED")
+	ErrUnauthorized             = errors.New("UNAUTHORIZED")
+	ErrAccessDenied             = errors.New("MEDIA_ACCESS_DENIED")
+	ErrAuthorizationUnavailable = errors.New("MEDIA_AUTHORIZATION_UNAVAILABLE")
 )
 
 // ValidationError representa un error de validación en los parámetros multimedia
@@ -33,22 +36,33 @@ func (e *ValidationError) Error() string {
 	return e.Message
 }
 
-// MediaService define la interfaz de operaciones de negocio para multimedia de perfil (REI-03 / CU-03)
+// MediaService define la interfaz de operaciones de negocio para multimedia de perfiles y publicaciones.
 type MediaService interface {
 	CreatePresignedUpload(ctx context.Context, userID string, req *models.PresignedUploadRequest) (*models.PresignedUploadResponse, error)
+	CreatePresignedDownload(ctx context.Context, userID, objectKey, authorization string) (*models.PresignedDownloadResponse, error)
 	VerifyMedia(ctx context.Context, objectKey string) (*models.VerifyMediaResponse, error)
 }
 
+type MediaAccessAuthorizer interface {
+	CanAccessProfileMedia(ctx context.Context, userID, ownerID, resourceType, objectKey, authorization string) (bool, error)
+	CanAccessPostMedia(ctx context.Context, userID, objectKey, authorization string) (bool, error)
+}
+
 type mediaService struct {
-	storageRepo repositories.StorageRepository
+	storageRepo      repositories.StorageRepository
+	accessAuthorizer MediaAccessAuthorizer
 }
 
 // NewMediaService crea una nueva instancia del servicio multimedia
-func NewMediaService(storageRepo repositories.StorageRepository) MediaService {
-	return &mediaService{storageRepo: storageRepo}
+func NewMediaService(storageRepo repositories.StorageRepository, accessAuthorizer ...MediaAccessAuthorizer) MediaService {
+	var authorizer MediaAccessAuthorizer
+	if len(accessAuthorizer) > 0 {
+		authorizer = accessAuthorizer[0]
+	}
+	return &mediaService{storageRepo: storageRepo, accessAuthorizer: authorizer}
 }
 
-// CreatePresignedUpload valida el archivo y genera la URL prefirmada de subida para foto de perfil o banner (REI-03 / CU-03)
+// CreatePresignedUpload valida el archivo y genera la URL prefirmada de subida para perfiles o publicaciones.
 func (s *mediaService) CreatePresignedUpload(ctx context.Context, userID string, req *models.PresignedUploadRequest) (*models.PresignedUploadResponse, error) {
 	ownerID := strings.TrimSpace(userID)
 	if ownerID == "" {
@@ -68,15 +82,17 @@ func (s *mediaService) CreatePresignedUpload(ctx context.Context, userID string,
 		return nil, &ValidationError{
 			Field:   "resource_type",
 			Issue:   "required",
-			Message: "El tipo de recurso es obligatorio ('profile_photo' o 'banner')",
+			Message: "El tipo de recurso es obligatorio ('profile_photo', 'banner' o 'post_attachment')",
 		}
 	}
 
-	if resourceType != models.ResourceTypeProfilePhoto && resourceType != models.ResourceTypeBanner {
+	if resourceType != models.ResourceTypeProfilePhoto &&
+		resourceType != models.ResourceTypeBanner &&
+		resourceType != models.ResourceTypePostAttachment {
 		return nil, &ValidationError{
 			Field:   "resource_type",
 			Issue:   "unsupported_type",
-			Message: fmt.Sprintf("Tipo de recurso no soportado para esta operación: '%s'. Solo se permite 'profile_photo' o 'banner'", resourceType),
+			Message: fmt.Sprintf("Tipo de recurso no soportado para esta operación: '%s'.", resourceType),
 		}
 	}
 
@@ -110,7 +126,7 @@ func (s *mediaService) CreatePresignedUpload(ctx context.Context, userID string,
 		return nil, &ValidationError{
 			Field:   "file_size",
 			Issue:   "size_exceeded",
-			Message: "El archivo supera el tamaño máximo permitido de 5 MB para imágenes de perfil/banner",
+			Message: "El archivo supera el tamaño máximo permitido de 5 MB",
 		}
 	}
 
@@ -124,6 +140,8 @@ func (s *mediaService) CreatePresignedUpload(ctx context.Context, userID string,
 		objectKey = fmt.Sprintf("profiles/%s/%s%s", ownerID, mediaID, ext)
 	case models.ResourceTypeBanner:
 		objectKey = fmt.Sprintf("banners/%s/%s%s", ownerID, mediaID, ext)
+	case models.ResourceTypePostAttachment:
+		objectKey = fmt.Sprintf("posts/%s/%s%s", ownerID, mediaID, ext)
 	}
 
 	// Generar URL prefirmada de subida (validez 15 minutos)
@@ -163,6 +181,12 @@ func (s *mediaService) VerifyMedia(ctx context.Context, objectKey string) (*mode
 			ObjectKey: key,
 		}, ErrObjectNotFound
 	}
+	if size <= 0 || size > models.MaxImageSizeBytes {
+		return nil, &ValidationError{Field: "file_size", Issue: "size_exceeded", Message: "El archivo subido está vacío o supera el tamaño máximo permitido de 5 MB"}
+	}
+	if !isValidImageContentType(contentType) {
+		return nil, &ValidationError{Field: "content_type", Issue: "invalid_format", Message: "El contenido real del archivo no es una imagen JPEG o PNG válida"}
+	}
 
 	return &models.VerifyMediaResponse{
 		Exists:      true,
@@ -170,6 +194,90 @@ func (s *mediaService) VerifyMedia(ctx context.Context, objectKey string) (*mode
 		ContentType: contentType,
 		SizeBytes:   size,
 	}, nil
+}
+
+// CreatePresignedDownload genera una URL GET temporal para un objeto multimedia existente.
+func (s *mediaService) CreatePresignedDownload(ctx context.Context, userID, objectKey, authorization string) (*models.PresignedDownloadResponse, error) {
+	if strings.TrimSpace(userID) == "" {
+		return nil, ErrUnauthorized
+	}
+	if strings.TrimSpace(authorization) == "" {
+		return nil, ErrUnauthorized
+	}
+
+	key := strings.TrimSpace(objectKey)
+	if key == "" {
+		return nil, &ValidationError{
+			Field:   "object_key",
+			Issue:   "required",
+			Message: "La clave del objeto es obligatoria para generar la URL de descarga",
+		}
+	}
+	if len(key) > 255 || strings.Contains(key, "\\") || path.Clean(key) != key {
+		return nil, &ValidationError{
+			Field:   "object_key",
+			Issue:   "invalid_path",
+			Message: "La clave no pertenece a una ruta multimedia permitida",
+		}
+	}
+
+	parts := strings.Split(key, "/")
+	if len(parts) != 3 || parts[1] == "" || parts[2] == "" {
+		return nil, invalidObjectKey()
+	}
+
+	if s.accessAuthorizer == nil {
+		return nil, ErrAuthorizationUnavailable
+	}
+	var allowed bool
+	var err error
+	switch parts[0] {
+	case "profiles", "banners":
+		resourceType := parts[0]
+		if parts[0] == "profiles" {
+			resourceType = "profile_photo"
+		}
+		allowed, err = s.accessAuthorizer.CanAccessProfileMedia(ctx, userID, parts[1], resourceType, key, authorization)
+	case "posts":
+		allowed, err = s.accessAuthorizer.CanAccessPostMedia(ctx, userID, key, authorization)
+	default:
+		return nil, invalidObjectKey()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrAuthorizationUnavailable, err)
+	}
+	if !allowed {
+		return nil, ErrAccessDenied
+	}
+
+	exists, _, _, err := s.storageRepo.ObjectExists(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrStorageUnreachable, err)
+	}
+
+	if !exists {
+		return nil, ErrObjectNotFound
+	}
+
+	const expiresIn = 900
+	downloadURL, err := s.storageRepo.GeneratePresignedDownloadURL(ctx, key, time.Duration(expiresIn)*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("error al generar URL de descarga: %w", err)
+	}
+
+	return &models.PresignedDownloadResponse{
+		DownloadURL: downloadURL,
+		ObjectKey:   key,
+		ExpiresIn:   expiresIn,
+	}, nil
+}
+
+func invalidObjectKey() *ValidationError {
+	return &ValidationError{
+		Field:   "object_key",
+		Issue:   "invalid_path",
+		Message: "La clave no pertenece a una ruta multimedia permitida",
+	}
 }
 
 func isValidImageContentType(ct string) bool {

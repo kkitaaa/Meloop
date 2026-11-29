@@ -39,7 +39,16 @@ func (*createPostConnection) Prepare(string) (driver.Stmt, error) {
 
 func (*createPostConnection) Close() error { return nil }
 func (*createPostConnection) Begin() (driver.Tx, error) {
-	return nil, errors.New("transactions are not used in this test")
+	return &createPostTransaction{}, nil
+}
+
+type createPostTransaction struct{}
+
+func (*createPostTransaction) Commit() error   { return nil }
+func (*createPostTransaction) Rollback() error { return nil }
+
+func (*createPostConnection) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+	return driver.RowsAffected(1), nil
 }
 
 func (connection *createPostConnection) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {

@@ -2,10 +2,12 @@ package repositories
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -153,6 +155,9 @@ func (r *postgresFriendshipRepository) CreatePending(ctx context.Context, sender
 	if err != nil {
 		return nil, err
 	}
+	if err := insertFriendshipOutbox(ctx, tx, "friend.requested", &request); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -245,6 +250,11 @@ func (r *postgresFriendshipRepository) process(ctx context.Context, requestID st
 	if err != nil {
 		return nil, err
 	}
+	if newStatus == models.FriendshipAccepted {
+		if err := insertFriendshipOutbox(ctx, tx, "friend.accepted", &request); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -252,6 +262,27 @@ func (r *postgresFriendshipRepository) process(ctx context.Context, requestID st
 		r.invalidateSocialCountCache(ctx, request.SenderID, request.ReceiverID)
 	}
 	return &request, nil
+}
+
+func insertFriendshipOutbox(ctx context.Context, tx pgx.Tx, routingKey string, request *models.FriendRequest) error {
+	var eventID string
+	if err := tx.QueryRow(ctx, `SELECT gen_random_uuid()::text`).Scan(&eventID); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(struct {
+		EventID    string              `json:"event_id"`
+		Event      string              `json:"event"`
+		RequestID  models.FriendshipID `json:"request_id"`
+		SenderID   string              `json:"sender_id"`
+		ReceiverID string              `json:"receiver_id"`
+	}{eventID, routingKey, request.ID, request.SenderID, request.ReceiverID})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO event_outbox (id_evento, productor, routing_key, payload, proximo_intento)
+		VALUES ($1, 'social-service', $2, $3::jsonb, NOW())`, eventID, routingKey, payload)
+	return err
 }
 
 func (r *postgresFriendshipRepository) GetAcceptedFriendsCount(ctx context.Context, userID string) (int, error) {
@@ -905,6 +936,37 @@ func (r *postgresFriendshipRepository) ValidateInteraction(ctx context.Context, 
 	return nil
 }
 
+func (r *postgresFriendshipRepository) ValidateFriendship(ctx context.Context, user1ID, user2ID string) error {
+	if r.pool == nil {
+		return errors.New("database connection pool is not initialized")
+	}
+
+	var blocked, friends bool
+	err := r.pool.QueryRow(ctx, `
+		SELECT
+			EXISTS (
+				SELECT 1 FROM bloqueo
+				WHERE (id_usuario_bloqueador::text = $1 AND id_usuario_bloqueado::text = $2)
+				   OR (id_usuario_bloqueador::text = $2 AND id_usuario_bloqueado::text = $1)
+			),
+			EXISTS (
+				SELECT 1 FROM amistad
+				WHERE ((id_usuario_1::text = $1 AND id_usuario_2::text = $2)
+				    OR (id_usuario_1::text = $2 AND id_usuario_2::text = $1))
+				  AND estado = 'ACEPTADA'
+			)`, user1ID, user2ID).Scan(&blocked, &friends)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		return ErrBlocked
+	}
+	if !friends {
+		return ErrNotFriends
+	}
+	return nil
+}
+
 func (r *postgresFriendshipRepository) GetFriendProfile(ctx context.Context, userID, friendID string) (*models.FriendProfile, error) {
 	if r.pool == nil {
 		return nil, errors.New("database connection pool is not initialized")
@@ -1118,8 +1180,23 @@ func (r *postgresFriendshipRepository) findBlockedCandidateIDs(ctx context.Conte
 
 	blockedMap := make(map[string]struct{})
 	userID = strings.TrimSpace(userID)
-	if userID == "" || len(candidateIDs) == 0 {
+	if userID == "" {
 		return blockedMap, nil
+	}
+	if len(candidateIDs) == 0 {
+		rows, err := r.pool.Query(ctx, `SELECT DISTINCT CASE WHEN id_usuario_bloqueador::text = $1 THEN id_usuario_bloqueado::text ELSE id_usuario_bloqueador::text END FROM bloqueo WHERE id_usuario_bloqueador::text = $1 OR id_usuario_bloqueado::text = $1`, userID)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return nil, err
+			}
+			blockedMap[id] = struct{}{}
+		}
+		return blockedMap, rows.Err()
 	}
 
 	cleanCandidates := make([]string, 0, len(candidateIDs))
@@ -1205,6 +1282,13 @@ func (r *postgresFriendshipRepository) GetBlockedCandidateIDs(ctx context.Contex
 	}
 
 	result := make([]string, 0, len(blockedMap))
+	if len(candidateIDs) == 0 {
+		for id := range blockedMap {
+			result = append(result, id)
+		}
+		sort.Strings(result)
+		return result, nil
+	}
 	seen := make(map[string]struct{}, len(candidateIDs))
 	for _, id := range candidateIDs {
 		trimmed := strings.TrimSpace(id)

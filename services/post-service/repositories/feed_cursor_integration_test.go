@@ -13,10 +13,10 @@ import (
 	"gorm.io/gorm"
 )
 
-type integrationBlockedUsers struct{}
+type integrationBlockedUsers struct{ ids []string }
 
-func (integrationBlockedUsers) BlockedWith(context.Context, string) ([]string, error) {
-	return []string{}, nil
+func (p integrationBlockedUsers) BlockedWith(context.Context, string, []string) ([]string, error) {
+	return p.ids, nil
 }
 
 func TestPostgresFeedCursorReturnsExpectedPages(t *testing.T) {
@@ -60,13 +60,18 @@ func TestPostgresFeedCursorReturnsExpectedPages(t *testing.T) {
 	}
 
 	newerID, olderID := uuid.NewString(), uuid.NewString()
+	t.Cleanup(func() {
+		if err := db.Exec(`DELETE FROM publicacion WHERE id_publicacion IN ?`, []string{newerID, olderID}).Error; err != nil {
+			t.Errorf("delete feed cursor test posts: %v", err)
+		}
+	})
 	for _, post := range []struct {
 		id        string
 		content   string
 		createdAt time.Time
 	}{
-		{id: newerID, content: "newer cursor post", createdAt: time.Now().Add(-time.Minute)},
-		{id: olderID, content: "older cursor post", createdAt: time.Now().Add(-2 * time.Minute)},
+		{id: newerID, content: "newer cursor post", createdAt: time.Now().Add(time.Hour)},
+		{id: olderID, content: "older cursor post", createdAt: time.Now().Add(30 * time.Minute)},
 	} {
 		if err := db.WithContext(ctx).Exec(`
 			INSERT INTO publicacion (id_publicacion, id_usuario, texto, fecha_creacion)
@@ -75,9 +80,17 @@ func TestPostgresFeedCursorReturnsExpectedPages(t *testing.T) {
 			t.Fatalf("insert feed cursor post %s: %v", post.content, err)
 		}
 	}
+	var unrelatedAuthorIDs []string
+	if err := db.WithContext(ctx).Raw(`
+		SELECT DISTINCT id_usuario::text
+		FROM publicacion
+		WHERE id_usuario::text <> ?
+	`, authorID).Scan(&unrelatedAuthorIDs).Error; err != nil {
+		t.Fatalf("list unrelated feed authors: %v", err)
+	}
 
 	repository := repositories.NewPostgresFeedRepository(db, 2*time.Second)
-	service := services.NewFeedService(repository, nil, integrationBlockedUsers{}, nil)
+	service := services.NewFeedService(repository, nil, integrationBlockedUsers{ids: unrelatedAuthorIDs}, nil)
 	firstPage, err := service.GetFeed(ctx, viewerID, 1, "")
 	if err != nil {
 		t.Fatalf("get first feed page: %v", err)

@@ -98,9 +98,12 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 
 	var likeCount, saveCount int
 	require.NoError(t, db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FILTER (WHERE tipo = 'like'), COUNT(*) FILTER (WHERE tipo = 'save')
-		FROM interaccion WHERE id_publicacion = $1 AND id_usuario = $2
-	`, post.ID, readerID).Scan(&likeCount, &saveCount))
+		SELECT COUNT(*) FROM interaccion
+		WHERE id_publicacion = $1 AND id_usuario = $2 AND tipo = 'like'
+	`, post.ID, readerID).Scan(&likeCount))
+	require.NoError(t, db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM saved_posts WHERE post_id = $1 AND user_id = $2
+	`, post.ID, readerID).Scan(&saveCount))
 	require.Equal(t, 1, likeCount)
 	require.Equal(t, 1, saveCount)
 
@@ -111,16 +114,45 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 
 	require.Error(t, repository.AddLike(ctx, missingPostID, readerID))
 	require.Error(t, repository.SavePost(ctx, readerID, missingPostID))
+	privacyID := uuid.NewString()
+	_, err = db.ExecContext(ctx, `
+		INSERT INTO configuracion_privacidad (id_privacidad, id_usuario, visibilidad_publicaciones)
+		VALUES ($1, $2, 'PRIVADO')
+	`, privacyID, authorID)
+	require.NoError(t, err)
+	_, err = repository.GetPostByIDExcluding(ctx, post.ID, readerID, nil)
+	require.ErrorIs(t, err, repositories.ErrPostNotFound)
+	_, err = repository.GetPostByIDExcluding(ctx, post.ID, authorID, nil)
+	require.NoError(t, err)
+	savedPosts, err = repository.GetSavedPosts(ctx, readerID, nil, 10, 0)
+	require.NoError(t, err)
+	require.Empty(t, savedPosts)
+
+	_, err = db.ExecContext(ctx, `
+		UPDATE configuracion_privacidad
+		SET visibilidad_publicaciones = 'AMIGOS'
+		WHERE id_privacidad = $1
+	`, privacyID)
+	require.NoError(t, err)
+	_, err = repository.GetPostByIDExcluding(ctx, post.ID, readerID, nil)
+	require.ErrorIs(t, err, repositories.ErrPostNotFound)
+	_, err = db.ExecContext(ctx, `
+		INSERT INTO amistad (id_amistad, id_usuario_1, id_usuario_2, estado)
+		VALUES ($1, $2, $3, 'ACEPTADA')
+	`, uuid.NewString(), authorID, readerID)
+	require.NoError(t, err)
+	_, err = repository.GetPostByIDExcluding(ctx, post.ID, readerID, nil)
+	require.NoError(t, err)
+	savedPosts, err = repository.GetSavedPosts(ctx, readerID, nil, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, savedPosts, 1)
 
 	require.NoError(t, repository.UnsavePost(ctx, readerID, post.ID))
-	require.NoError(t, repository.UnsavePost(ctx, readerID, post.ID))
-	require.NoError(t, repository.RemoveLike(ctx, post.ID, readerID))
-	require.NoError(t, db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FILTER (WHERE tipo = 'like'), COUNT(*) FILTER (WHERE tipo = 'save')
-		FROM interaccion WHERE id_publicacion = $1 AND id_usuario = $2
-	`, post.ID, readerID).Scan(&likeCount, &saveCount))
-	require.Zero(t, likeCount)
-	require.Zero(t, saveCount)
+	require.ErrorIs(t, repository.UnsavePost(ctx, readerID, post.ID), repositories.ErrSavedPostNotFound)
+	require.ErrorIs(t, repository.UnsavePost(ctx, readerID, uuid.NewString()), repositories.ErrPostNotFound)
+	savedPosts, err = repository.GetSavedPosts(ctx, readerID, nil, 10, 0)
+	require.NoError(t, err)
+	require.Empty(t, savedPosts)
 
 	require.NoError(t, repository.UpdatePost(ctx, post.ID, authorID, "edited post"))
 	err = db.QueryRowContext(ctx, `SELECT texto FROM publicacion WHERE id_publicacion = $1`, post.ID).Scan(&persistedContent)

@@ -26,6 +26,10 @@ spec:
           env:
             - name: GIN_MODE
               value: "release"
+            - name: AUTH_SERVICE_URL
+              value: http://meloop-auth-service.student-acofre.svc.cluster.local:8083
+            - name: SOCIAL_SERVICE_URL
+              value: http://meloop-social.student-acofre.svc.cluster.local:8086
             - name: MINIO_ENDPOINT
               value: "minio.student-amanda-garcia-4679dc667f08.svc.cluster.local:9000"
             - name: MINIO_PUBLIC_ENDPOINT
@@ -37,6 +41,8 @@ spec:
                 secretKeyRef:
                   name: post-service-secrets
                   key: DATABASE_URL
+            - name: AUTH_SERVICE_URL
+              value: "http://auth-service.meloop.svc.cluster.local:8083"
             - name: RABBITMQ_URL
               valueFrom:
                 secretKeyRef:
