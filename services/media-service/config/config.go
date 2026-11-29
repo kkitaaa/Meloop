@@ -9,6 +9,9 @@ import (
 type Config struct {
 	Port                string
 	DatabaseURL         string
+	AuthServiceURL      string
+	UserServiceURL      string
+	PostServiceURL      string
 	MinIOEndpoint       string
 	MinIOPublicEndpoint string
 	MinIOAccessKey      string
@@ -29,6 +32,10 @@ func Load() *Config {
 	if dbURL == "" {
 		dbURL = "postgres://postgres:postgres@localhost:5432/meloop?sslmode=disable"
 	}
+
+	authServiceURL := serviceURL("AUTH_SERVICE_URL", "http://localhost:8083")
+	userServiceURL := serviceURL("USER_SERVICE_URL", "http://localhost:8082")
+	postServiceURL := serviceURL("POST_SERVICE_URL", "http://localhost:8084")
 
 	minioEndpoint := os.Getenv("MINIO_ENDPOINT")
 	if minioEndpoint == "" {
@@ -86,6 +93,9 @@ func Load() *Config {
 	return &Config{
 		Port:                port,
 		DatabaseURL:         dbURL,
+		AuthServiceURL:      authServiceURL,
+		UserServiceURL:      userServiceURL,
+		PostServiceURL:      postServiceURL,
 		MinIOEndpoint:       minioEndpoint,
 		MinIOPublicEndpoint: minioPublicEndpoint,
 		MinIOAccessKey:      accessKey,
@@ -94,4 +104,12 @@ func Load() *Config {
 		UseSSL:              useSSL,
 		Region:              region,
 	}
+}
+
+func serviceURL(name, fallback string) string {
+	value := strings.TrimRight(strings.TrimSpace(os.Getenv(name)), "/")
+	if value == "" {
+		return fallback
+	}
+	return value
 }

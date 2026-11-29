@@ -34,8 +34,10 @@ func main() {
 		logger.Info("storage_connected", "endpoint", cfg.MinIOEndpoint, "bucket", cfg.BucketName)
 	}
 
-	mediaSrv := services.NewMediaService(storageRepo)
-	mediaCtrl := controllers.NewMediaController(mediaSrv)
+	mediaAccessAuthorizer := services.NewHTTPMediaAccessAuthorizer(cfg.UserServiceURL, cfg.PostServiceURL)
+	mediaSrv := services.NewMediaService(storageRepo, mediaAccessAuthorizer)
+	sessionVerifier := controllers.NewHTTPAuthSessionVerifier(cfg.AuthServiceURL)
+	mediaCtrl := controllers.NewMediaController(mediaSrv, sessionVerifier)
 
 	router := gin.New()
 	router.Use(logging.GinMiddleware(logger))

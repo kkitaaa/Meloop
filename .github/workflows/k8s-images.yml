@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'services/api-gateway/**'
+      - 'services/media-service/**'
       - 'services/recommendation-service/**'
       - 'services/notification-service/**'
       - 'services/test-service/**'
@@ -16,6 +17,7 @@ on:
     branches: [main]
     paths:
       - 'services/api-gateway/**'
+      - 'services/media-service/**'
       - 'services/recommendation-service/**'
       - 'services/notification-service/**'
       - 'services/test-service/**'
@@ -39,6 +41,9 @@ jobs:
           - name: api-gateway
             context: .
             file: services/api-gateway/Dockerfile
+          - name: media-service
+            context: .
+            file: services/media-service/Dockerfile
           - name: recommendation-service
             context: .
             file: services/recommendation-service/Dockerfile

@@ -21,18 +21,20 @@ func SetupRoutes(router *gin.Engine, mediaCtrl *controllers.MediaController) {
 	// Rutas bajo /media
 	mediaGroup := router.Group("/media")
 	{
-		mediaGroup.POST("/upload", mediaCtrl.GeneratePresignedUpload)
-		mediaGroup.POST("/presigned-upload-url", mediaCtrl.GeneratePresignedUpload)
+		mediaGroup.POST("/upload", mediaCtrl.RequireAuthenticatedSession, mediaCtrl.GeneratePresignedUpload)
+		mediaGroup.POST("/presigned-upload-url", mediaCtrl.RequireAuthenticatedSession, mediaCtrl.GeneratePresignedUpload)
 		mediaGroup.POST("/verify", mediaCtrl.VerifyMedia)
 		mediaGroup.GET("/verify", mediaCtrl.VerifyMedia)
+		mediaGroup.GET("/download-url", mediaCtrl.RequireAuthenticatedSession, mediaCtrl.GeneratePresignedDownload)
 	}
 
 	// Rutas versionadas v1 bajo /v1/media
 	v1MediaGroup := router.Group("/v1/media")
 	{
-		v1MediaGroup.POST("/upload", mediaCtrl.GeneratePresignedUpload)
-		v1MediaGroup.POST("/presigned-upload-url", mediaCtrl.GeneratePresignedUpload)
+		v1MediaGroup.POST("/upload", mediaCtrl.RequireAuthenticatedSession, mediaCtrl.GeneratePresignedUpload)
+		v1MediaGroup.POST("/presigned-upload-url", mediaCtrl.RequireAuthenticatedSession, mediaCtrl.GeneratePresignedUpload)
 		v1MediaGroup.POST("/verify", mediaCtrl.VerifyMedia)
 		v1MediaGroup.GET("/verify", mediaCtrl.VerifyMedia)
+		v1MediaGroup.GET("/download-url", mediaCtrl.RequireAuthenticatedSession, mediaCtrl.GeneratePresignedDownload)
 	}
 }
