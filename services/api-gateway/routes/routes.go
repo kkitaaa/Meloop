@@ -65,6 +65,23 @@ func SetupRoutes(router *gin.Engine) {
 		)
 	}
 
+	// Enrutar peticiones de Music Service
+	musicServiceDefault := "http://localhost:8091"
+	for _, prefix := range []string{
+		"/api/v1/music",
+		"/v1/music",
+		"/music",
+	} {
+		router.Any(prefix,
+			controllers.SessionAuth(),
+			controllers.ProxyToService("MUSIC_SERVICE_URL", musicServiceDefault, ""),
+		)
+		router.Any(prefix+"/*any",
+			controllers.SessionAuth(),
+			controllers.ProxyToService("MUSIC_SERVICE_URL", musicServiceDefault, ""),
+		)
+	}
+
 	// Enrutar peticiones de gamificación. Solo el subárbol /admin exige sesión
 	// y rol de administrador; el resto permanece tal como estaba.
 	router.Any("/api/v1/gamification",
