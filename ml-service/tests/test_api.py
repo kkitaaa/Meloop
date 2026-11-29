@@ -120,7 +120,7 @@ def test_friend_recommendations_rank_candidates_and_explain_matches():
 
     assert response.status_code == 200
     assert response.json()["recommendations"] == [
-        {"item_id": 7, "score": 0.5, "reason": "Ambos escuchan a Rock"},
+        {"item_id": 7, "score": 1.0, "reason": "Ambos escuchan a Rock"},
         {
             "item_id": 8,
             "score": 0.0,
@@ -183,6 +183,32 @@ def test_music_recommendations_keep_music_model_for_empty_profile():
     assert body["recommendations"] == []
     assert body["model"] == "music_content_similarity"
     assert body["model_version"] == "1.1.0"
+
+
+def test_music_recommendations_explain_interactions_separately():
+    response = client.post(
+        "/recommendations/music",
+        json={
+            "user_id": 42,
+            "profile": {"genres": ["rock"]},
+            "interactions": [{"type": "like", "target_id": 7}],
+            "catalog": [
+                {
+                    "item_id": 101,
+                    "profile": {"genres": ["rock"]},
+                    "interactions": [{"type": "like", "target_id": 7}],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    reason = response.json()["recommendations"][0]["reason"]
+    assert reason == (
+        "Coincide con tus preferencias: Rock. "
+        "También comparten interacciones: like"
+    )
+    assert "Like:7" not in reason
 
 
 def test_music_recommendations_require_catalog():
