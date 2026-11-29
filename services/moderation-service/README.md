@@ -9,3 +9,5 @@ Los endpoints requieren una sesiÃ³n vÃ¡lida con rol `moderador` o `admin`, verif
 - `PATCH /v1/moderation/reports/{id}/status`: actualiza el estado usando `{"status":"...","note":"...","resolution":"..."}`. Solo permite `pendiente -> en_revision`, `en_revision -> pendiente|resuelto` y `pendiente|en_revision -> escalado`; un reporte resuelto es terminal. Para resolver, `resolution` debe ser `accion_aplicada` o `descartado` y `note` no puede estar vacÃ­a. Tomar y resolver reportes propios responde `403 CONFLICT_OF_INTEREST`; las asignaciones concurrentes responden `409 ALREADY_ASSIGNED`.
 
 Los reportes nuevos deben indicar `tipo_objetivo` (`post` o `comment`) y guardar el contenido en `snapshot` al crearse para conservar la versiÃ³n denunciada. Moderadores no reciben reportes cuyo contenido les pertenece; los administradores sÃ­.
+
+El scheduler escala reportes pendientes o en revisión con más de 48 horas; corre cada 15 minutos por defecto. REPORT_ESCALATION_INTERVAL acepta duraciones Go, por ejemplo 5m. Configura RABBITMQ_URL para publicar eport.escalated en el exchange meloop.events. Aplica también la migración 20261129020000_moderation_report_escalation.sql.

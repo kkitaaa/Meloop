@@ -14,6 +14,7 @@ import (
 	"github.com/meloop/moderation-service/client"
 	"github.com/meloop/moderation-service/config"
 	"github.com/meloop/moderation-service/controllers"
+	"github.com/meloop/moderation-service/messaging"
 	"github.com/meloop/moderation-service/repositories"
 	"github.com/meloop/moderation-service/routes"
 	"github.com/meloop/moderation-service/services"
@@ -44,6 +45,8 @@ func run(logger interface {
 	defer db.Close()
 
 	reportRepository := repositories.NewReportRepository(db)
+	escalationService := services.NewReportEscalationService(reportRepository, messaging.NewPublisher(cfg.RabbitMQURL), nil)
+	go escalationService.Run(ctx, cfg.EscalationInterval, func(err error) { logger.Error("escalate_overdue_reports_failed", "error", err) })
 	reportService := services.NewReportActionService(reportRepository, reportRepository, client.NewActionEffects(cfg.PostServiceURL, cfg.UserServiceURL, cfg.InternalServiceToken))
 	controller := controllers.NewReportController(reportService)
 	sanctionRepository := repositories.NewSanctionRepository(db)

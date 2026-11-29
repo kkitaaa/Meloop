@@ -73,6 +73,10 @@ type ReportStatusResult struct {
 	Resolution *string `json:"resolution,omitempty"`
 }
 
+type EscalatedReport struct {
+	ID string `json:"report_id"`
+}
+
 type ModerationAction struct {
 	ID          string    `json:"id"`
 	ReportID    string    `json:"report_id"`

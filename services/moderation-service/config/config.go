@@ -13,6 +13,8 @@ type Config struct {
 	InternalServiceToken    string
 	TempRestrictionDuration time.Duration
 	Port                    string
+	RabbitMQURL             string
+	EscalationInterval      time.Duration
 }
 
 func Load() Config {
@@ -30,6 +32,16 @@ func Load() Config {
 	if port == "" {
 		port = "8089"
 	}
+	rabbitMQURL := os.Getenv("RABBITMQ_URL")
+	if rabbitMQURL == "" {
+		rabbitMQURL = "amqp://guest:guest@localhost:5672/"
+	}
+	escalationInterval := 15 * time.Minute
+	if value := os.Getenv("REPORT_ESCALATION_INTERVAL"); value != "" {
+		if parsed, err := time.ParseDuration(value); err == nil && parsed > 0 {
+			escalationInterval = parsed
+		}
+	}
 
 	userServiceURL := os.Getenv("USER_SERVICE_URL")
 	if userServiceURL == "" {
@@ -45,5 +57,5 @@ func Load() Config {
 			duration = parsed
 		}
 	}
-	return Config{DatabaseURL: databaseURL, AuthServiceURL: authServiceURL, UserServiceURL: userServiceURL, PostServiceURL: postServiceURL, InternalServiceToken: os.Getenv("MODERATION_INTERNAL_TOKEN"), TempRestrictionDuration: duration, Port: port}
+	return Config{DatabaseURL: databaseURL, AuthServiceURL: authServiceURL, UserServiceURL: userServiceURL, PostServiceURL: postServiceURL, InternalServiceToken: os.Getenv("MODERATION_INTERNAL_TOKEN"), TempRestrictionDuration: duration, Port: port, RabbitMQURL: rabbitMQURL, EscalationInterval: escalationInterval}
 }

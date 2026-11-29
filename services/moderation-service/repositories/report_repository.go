@@ -39,6 +39,53 @@ func NewReportRepository(pool *pgxpool.Pool) *ReportRepository {
 	return &ReportRepository{pool: pool}
 }
 
+// EscalateOverdue atomically updates reports and records system history. SKIP LOCKED
+// lets multiple service replicas safely claim disjoint rows.
+func (r *ReportRepository) EscalateOverdue(ctx context.Context, cutoff, escalatedAt time.Time) ([]models.EscalatedReport, error) {
+	if r.pool == nil {
+		return nil, errors.New("database pool is not initialized")
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin report escalation: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `
+		WITH overdue AS (
+			SELECT id_reporte, LOWER(estado) AS from_status FROM reporte
+			WHERE LOWER(estado) IN ('pendiente','en_revision') AND fecha_creacion < $1
+			FOR UPDATE SKIP LOCKED
+		), escalated AS (
+			UPDATE reporte r SET estado='ESCALADO', escalated_at=$2,
+				previous_moderator_id=r.id_moderador_asignado, version=r.version+1
+			FROM overdue o WHERE r.id_reporte=o.id_reporte
+			RETURNING r.id_reporte, o.from_status
+		)
+		INSERT INTO report_history(report_id, actor_id, from_status, to_status, note, created_at)
+		SELECT e.id_reporte, 'sistema', e.from_status, 'escalado', 'Escalado automáticamente por antigüedad', $2
+		FROM escalated e
+		RETURNING report_id`, cutoff, escalatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("escalate overdue reports: %w", err)
+	}
+	defer rows.Close()
+	result := make([]models.EscalatedReport, 0)
+	for rows.Next() {
+		var report models.EscalatedReport
+		if err := rows.Scan(&report.ID); err != nil {
+			return nil, err
+		}
+		result = append(result, report)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit report escalation: %w", err)
+	}
+	return result, nil
+}
+
 func (r *ReportRepository) ActionTarget(ctx context.Context, reportID, moderatorID, action string, duration int) (string, string, error) {
 	if r.pool == nil {
 		return "", "", errors.New("database pool is not initialized")
