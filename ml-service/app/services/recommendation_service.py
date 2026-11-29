@@ -49,7 +49,7 @@ class RecommendationService:
         )
         user_data["user_id"] = request.user_id
         processed_user = self.preferences_pipeline.transform(user_data)
-        if not processed_user.preference_features:
+        if not processed_user.preference_features and not request.interactions:
             return self._empty_response(
                 request, "El usuario no tiene historial musical suficiente"
             )
