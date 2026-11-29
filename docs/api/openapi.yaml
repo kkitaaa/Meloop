@@ -28,8 +28,6 @@ tags:
     description: "Pendiente: el Gateway aún no enruta publicaciones, comentarios ni likes."
   - name: Música
     description: "Pendiente: no hay rutas de catálogo o reproducción musical en el Gateway."
-  - name: Chat
-    description: "Pendiente: no hay rutas REST de chat en el Gateway; el WebSocket se documentará aparte."
   - name: Notificaciones
     description: Solo están disponibles las preferencias de notificación del usuario.
   - name: Gamificación
@@ -789,7 +787,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [SOLICITUD_AMISTAD, SOLICITUD_AMISTAD_ACEPTADA, LIKE, COMENTARIO, RESPUESTA, MENSAJE, SUBIDA_NIVEL, RECOMPENSA_DESBLOQUEADA, ACCION_MODERACION]
+            enum: [SOLICITUD_AMISTAD, SOLICITUD_AMISTAD_ACEPTADA, LIKE, COMENTARIO, RESPUESTA, SUBIDA_NIVEL, RECOMPENSA_DESBLOQUEADA, ACCION_MODERACION]
       requestBody:
         required: true
         content:
@@ -2540,7 +2538,7 @@ components:
       properties:
         tipo_notificacion:
           type: string
-          enum: [SOLICITUD_AMISTAD, SOLICITUD_AMISTAD_ACEPTADA, LIKE, COMENTARIO, RESPUESTA, MENSAJE, SUBIDA_NIVEL, RECOMPENSA_DESBLOQUEADA, ACCION_MODERACION]
+          enum: [SOLICITUD_AMISTAD, SOLICITUD_AMISTAD_ACEPTADA, LIKE, COMENTARIO, RESPUESTA, SUBIDA_NIVEL, RECOMPENSA_DESBLOQUEADA, ACCION_MODERACION]
         habilitada:
           type: boolean
     UserModerationRequest:
