@@ -51,6 +51,10 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 	// 3. ENVIAR A GUARDAR
 	post, err := ctrl.postService.CreatePost(c.Request.Context(), authorID, req.Content, req.MusicID, req.MediaURLs)
 	if err != nil {
+		if errors.Is(err, repositories.ErrPostingRestricted) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "cuenta temporalmente restringida para publicar"})
+			return
+		}
 		println("ERROR AL GUARDAR POST:", err.Error())
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo guardar la publicación en la base de datos"})
 		return

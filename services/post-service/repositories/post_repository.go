@@ -11,9 +11,10 @@ import (
 )
 
 var (
-	ErrAlreadyLiked = errors.New("el usuario ya dio me gusta a esta publicación")
-	ErrPostNotFound = errors.New("publicación no encontrada")
-	ErrUnauthorized = errors.New("no tienes permisos para modificar esta publicación")
+	ErrAlreadyLiked      = errors.New("el usuario ya dio me gusta a esta publicación")
+	ErrPostNotFound      = errors.New("publicación no encontrada")
+	ErrUnauthorized      = errors.New("no tienes permisos para modificar esta publicación")
+	ErrPostingRestricted = errors.New("posting is temporarily restricted")
 )
 
 // Post representa una publicación basada estrictamente en el MER
@@ -400,7 +401,11 @@ func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID, content st
 
 	query := `
 		INSERT INTO publicacion (id_publicacion, id_usuario, texto, id_cancion, url_multimedia, fecha_creacion)
-		VALUES ($1, $2, $3, $4, $5, NOW())
+		SELECT $1, $2, $3, $4, $5, NOW()
+	WHERE NOT EXISTS (
+		SELECT 1 FROM usuario
+		WHERE id_usuario = $2 AND posting_restricted_until > NOW()
+	)
 		RETURNING id_publicacion, id_usuario, texto, id_cancion, url_multimedia, fecha_creacion
 	`
 	var post Post
@@ -409,6 +414,9 @@ func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID, content st
 	)
 
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrPostingRestricted
+		}
 		return nil, fmt.Errorf("error insertando publicación: %w", err)
 	}
 

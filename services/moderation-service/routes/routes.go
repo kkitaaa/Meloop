@@ -8,7 +8,7 @@ import (
 	"github.com/meloop/services/common/httpresponse"
 )
 
-func SetupRoutes(router *gin.Engine, controller *controllers.ReportController, validator controllers.SessionValidator) {
+func SetupRoutes(router *gin.Engine, controller *controllers.ReportController, sanctions *controllers.SanctionController, validator controllers.SessionValidator) {
 	router.GET("/health", func(c *gin.Context) {
 		httpresponse.SuccessGin(c, http.StatusOK, gin.H{"status": "ok"})
 	})
@@ -19,5 +19,12 @@ func SetupRoutes(router *gin.Engine, controller *controllers.ReportController, v
 		reports.GET("", controller.List)
 		reports.GET("/:id", controller.Detail)
 		reports.PATCH("/:id/status", controller.UpdateStatus)
+	}
+	users := router.Group("/v1/moderation/users/:id")
+	users.Use(controllers.ModerationRequired(validator))
+	{
+		users.GET("/sanctions", sanctions.History)
+		users.GET("/suggested-sanction", sanctions.Suggested)
+		users.POST("/sanctions", sanctions.Apply)
 	}
 }

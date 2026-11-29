@@ -1,11 +1,16 @@
 package config
 
-import "os"
+import (
+	"os"
+	"time"
+)
 
 type Config struct {
-	DatabaseURL    string
-	AuthServiceURL string
-	Port           string
+	DatabaseURL             string
+	AuthServiceURL          string
+	UserServiceURL          string
+	TempRestrictionDuration time.Duration
+	Port                    string
 }
 
 func Load() Config {
@@ -24,5 +29,15 @@ func Load() Config {
 		port = "8089"
 	}
 
-	return Config{DatabaseURL: databaseURL, AuthServiceURL: authServiceURL, Port: port}
+	userServiceURL := os.Getenv("USER_SERVICE_URL")
+	if userServiceURL == "" {
+		userServiceURL = "http://localhost:8082"
+	}
+	duration := 7 * 24 * time.Hour
+	if value := os.Getenv("TEMP_RESTRICTION_DURATION"); value != "" {
+		if parsed, err := time.ParseDuration(value); err == nil && parsed > 0 {
+			duration = parsed
+		}
+	}
+	return Config{DatabaseURL: databaseURL, AuthServiceURL: authServiceURL, UserServiceURL: userServiceURL, TempRestrictionDuration: duration, Port: port}
 }
