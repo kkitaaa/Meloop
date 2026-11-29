@@ -30,7 +30,9 @@ jobs:
             if [ -f "${module}go.mod" ]; then
               module_count=$((module_count + 1))
               echo "::group::${module%/}"
-              unformatted=$(gofmt -l "$module")
+              # Pass Go source files explicitly so gofmt checks files rather than
+              # depending on how a Go toolchain handles directory arguments.
+              unformatted=$(find "$module" -type f -name '*.go' -print0 | xargs -0 -r gofmt -l)
               if [ -n "$unformatted" ]; then
                 echo "$unformatted"
                 failed=1
