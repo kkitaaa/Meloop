@@ -2,7 +2,6 @@ package repositories
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -10,16 +9,12 @@ import (
 	"gorm.io/gorm"
 )
 
-const (
-	maxFeedSnapshotPosts  = 200
-	maxFeedRecommendedIDs = 200
-)
+const maxFeedCandidates = 200
 const postgresMaxParameters = 65535
 
 type FeedRepository interface {
-	ListCandidates(ctx context.Context, userID string, recommendedIDs []string) ([]FeedCandidate, error)
-	GetPostsByIDs(ctx context.Context, userID string, postIDs []string) ([]Post, error)
-	ExcludeBlockedAuthors(ctx context.Context, userID string, authorIDs []string) ([]string, error)
+	ListCandidates(ctx context.Context, userID string, recommendedIDs, blockedAuthorIDs []string, limit int) ([]FeedCandidate, error)
+	GetPostsByIDs(ctx context.Context, userID string, postIDs, blockedAuthorIDs []string) ([]Post, error)
 }
 
 type FeedCandidate struct {
@@ -40,9 +35,12 @@ func NewPostgresFeedRepository(db *gorm.DB, timeouts ...time.Duration) *Postgres
 	return &PostgresFeedRepository{db: db, timeout: timeout}
 }
 
-func (r *PostgresFeedRepository) ListCandidates(ctx context.Context, userID string, recommendedIDs []string) ([]FeedCandidate, error) {
-	if len(recommendedIDs) > maxFeedRecommendedIDs {
-		recommendedIDs = recommendedIDs[:maxFeedRecommendedIDs]
+func (r *PostgresFeedRepository) ListCandidates(ctx context.Context, userID string, recommendedIDs, blockedAuthorIDs []string, limit int) ([]FeedCandidate, error) {
+	if len(recommendedIDs) > maxFeedCandidates {
+		recommendedIDs = recommendedIDs[:maxFeedCandidates]
+	}
+	if limit < 1 || limit > maxFeedCandidates {
+		limit = maxFeedCandidates
 	}
 
 	query := `
@@ -85,12 +83,39 @@ func (r *PostgresFeedRepository) ListCandidates(ctx context.Context, userID stri
 				OR (%s)
 			)
 			AND COALESCE(u.suspendido, FALSE) = FALSE
+			AND p.id_usuario::text <> ALL(?::text[])
+			AND NOT EXISTS (
+				SELECT 1 FROM accion_moderacion am
+				WHERE am.id_usuario_afectado = p.id_usuario
+					AND UPPER(TRIM(am.tipo_accion)) IN ('BAN', 'SUSPENSION', 'INACTIVO', 'DESACTIVADO')
+			)
+			AND (
+				(u.fecha_creacion IS NOT NULL AND u.fecha_creacion >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months')
+				OR (u.fecha_ultimo_login IS NOT NULL AND u.fecha_ultimo_login >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months')
+				OR EXISTS (
+					SELECT 1 FROM publicacion active_post
+					WHERE active_post.id_usuario = p.id_usuario
+						AND active_post.fecha_creacion >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months'
+				)
+				OR EXISTS (
+					SELECT 1 FROM interaccion active_interaction
+					WHERE active_interaction.id_usuario = p.id_usuario
+						AND active_interaction.fecha_creacion >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months'
+				)
+				OR (
+					u.fecha_creacion IS NULL
+					AND u.fecha_ultimo_login IS NULL
+					AND NOT EXISTS (SELECT 1 FROM publicacion old_post WHERE old_post.id_usuario = p.id_usuario)
+					AND NOT EXISTS (SELECT 1 FROM interaccion old_interaction WHERE old_interaction.id_usuario = p.id_usuario)
+				)
+			)
 		ORDER BY (%s) DESC, p.fecha_creacion DESC, p.id_publicacion
+		LIMIT ?
 	`
 
 	recommendedClause := "FALSE"
 	recommendedOrder := "FALSE"
-	args := []any{userID, userID, userID, userID}
+	args := []any{userID, userID, userID, userID, postgresTextArray(blockedAuthorIDs)}
 	if len(recommendedIDs) > 0 {
 		idPlaceholders := strings.TrimSuffix(strings.Repeat("?,", len(recommendedIDs)), ",")
 		recommendedClause = fmt.Sprintf(`
@@ -116,6 +141,7 @@ func (r *PostgresFeedRepository) ListCandidates(ctx context.Context, userID stri
 		args = append(args, stringArgsToAny(recommendedIDs)...)
 	}
 	query = fmt.Sprintf(query, recommendedClause, recommendedOrder)
+	args = append(args, limit)
 
 	if len(args) > postgresMaxParameters {
 		return nil, fmt.Errorf("feed candidate query has %d parameters, maximum is %d", len(args), postgresMaxParameters)
@@ -133,12 +159,12 @@ func (r *PostgresFeedRepository) ListCandidates(ctx context.Context, userID stri
 	return candidates, nil
 }
 
-func (r *PostgresFeedRepository) GetPostsByIDs(ctx context.Context, userID string, postIDs []string) ([]Post, error) {
+func (r *PostgresFeedRepository) GetPostsByIDs(ctx context.Context, userID string, postIDs, blockedAuthorIDs []string) ([]Post, error) {
 	if len(postIDs) == 0 {
 		return []Post{}, nil
 	}
-	if len(postIDs) > maxFeedSnapshotPosts {
-		return nil, fmt.Errorf("feed detail query has %d IDs, maximum is %d", len(postIDs), maxFeedSnapshotPosts)
+	if len(postIDs) > maxFeedCandidates {
+		return nil, fmt.Errorf("feed detail query has %d IDs, maximum is %d", len(postIDs), maxFeedCandidates)
 	}
 
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(postIDs)), ",")
@@ -176,6 +202,32 @@ func (r *PostgresFeedRepository) GetPostsByIDs(ctx context.Context, userID strin
 				)
 			)
 			AND COALESCE(u.suspendido, FALSE) = FALSE
+			AND p.id_usuario::text <> ALL(?::text[])
+			AND NOT EXISTS (
+				SELECT 1 FROM accion_moderacion am
+				WHERE am.id_usuario_afectado = p.id_usuario
+					AND UPPER(TRIM(am.tipo_accion)) IN ('BAN', 'SUSPENSION', 'INACTIVO', 'DESACTIVADO')
+			)
+			AND (
+				(u.fecha_creacion IS NOT NULL AND u.fecha_creacion >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months')
+				OR (u.fecha_ultimo_login IS NOT NULL AND u.fecha_ultimo_login >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months')
+				OR EXISTS (
+					SELECT 1 FROM publicacion active_post
+					WHERE active_post.id_usuario = p.id_usuario
+						AND active_post.fecha_creacion >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months'
+				)
+				OR EXISTS (
+					SELECT 1 FROM interaccion active_interaction
+					WHERE active_interaction.id_usuario = p.id_usuario
+						AND active_interaction.fecha_creacion >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months'
+				)
+				OR (
+					u.fecha_creacion IS NULL
+					AND u.fecha_ultimo_login IS NULL
+					AND NOT EXISTS (SELECT 1 FROM publicacion old_post WHERE old_post.id_usuario = p.id_usuario)
+					AND NOT EXISTS (SELECT 1 FROM interaccion old_interaction WHERE old_interaction.id_usuario = p.id_usuario)
+				)
+			)
 	`, placeholders)
 
 	args := make([]any, 0, len(postIDs)+4)
@@ -183,7 +235,7 @@ func (r *PostgresFeedRepository) GetPostsByIDs(ctx context.Context, userID strin
 	for _, postID := range postIDs {
 		args = append(args, postID)
 	}
-	args = append(args, userID, userID, userID)
+	args = append(args, userID, userID, userID, postgresTextArray(blockedAuthorIDs))
 	if len(args) > postgresMaxParameters {
 		return nil, fmt.Errorf("feed detail query has %d parameters, maximum is %d", len(args), postgresMaxParameters)
 	}
@@ -198,50 +250,6 @@ func (r *PostgresFeedRepository) GetPostsByIDs(ctx context.Context, userID strin
 		posts = []Post{}
 	}
 	return posts, nil
-}
-
-func (r *PostgresFeedRepository) ExcludeBlockedAuthors(ctx context.Context, userID string, authorIDs []string) ([]string, error) {
-	uniqueIDs := uniqueStrings(authorIDs)
-	if len(uniqueIDs) == 0 {
-		return []string{}, nil
-	}
-	if len(uniqueIDs)*2+2 > postgresMaxParameters {
-		return nil, errors.New("block fallback query exceeds PostgreSQL parameter limit")
-	}
-
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(uniqueIDs)), ",")
-	query := fmt.Sprintf(`
-		SELECT id_usuario_bloqueado AS author_id
-		FROM bloqueo
-		WHERE id_usuario_bloqueador = ? AND id_usuario_bloqueado IN (%s)
-		UNION
-		SELECT id_usuario_bloqueador AS author_id
-		FROM bloqueo
-		WHERE id_usuario_bloqueado = ? AND id_usuario_bloqueador IN (%s)
-	`, placeholders, placeholders)
-	args := make([]any, 0, len(uniqueIDs)*2+2)
-	args = append(args, userID)
-	args = append(args, stringArgsToAny(uniqueIDs)...)
-	args = append(args, userID)
-	args = append(args, stringArgsToAny(uniqueIDs)...)
-
-	queryCtx, cancel := context.WithTimeout(ctx, r.timeout)
-	defer cancel()
-	var blockedIDs []string
-	if err := r.db.WithContext(queryCtx).Raw(query, args...).Scan(&blockedIDs).Error; err != nil {
-		return nil, fmt.Errorf("query blocked feed authors: %w", err)
-	}
-	blockedSet := make(map[string]struct{}, len(blockedIDs))
-	for _, id := range blockedIDs {
-		blockedSet[id] = struct{}{}
-	}
-	allowed := make([]string, 0, len(uniqueIDs))
-	for _, id := range uniqueIDs {
-		if _, blocked := blockedSet[id]; !blocked {
-			allowed = append(allowed, id)
-		}
-	}
-	return allowed, nil
 }
 
 func stringArgsToAny(values []string) []any {

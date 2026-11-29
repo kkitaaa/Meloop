@@ -11,7 +11,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/services"
-	"github.com/meloop/services/common/authz"
 )
 
 type FeedController struct {
@@ -30,8 +29,8 @@ func (c *FeedController) GetMainFeed(ctx *gin.Context) {
 	requestCtx, cancel := context.WithTimeout(ctx.Request.Context(), c.requestTimeout)
 	defer cancel()
 
-	userID := strings.TrimSpace(ctx.GetString(authz.ContextUserIDKey))
-	if !services.ValidateFeedUserID(userID) {
+	userID := strings.TrimSpace(ctx.GetString("userID"))
+	if userID == "" {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": services.ErrInvalidFeedIdentity.Error()})
 		return
 	}

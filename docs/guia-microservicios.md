@@ -396,34 +396,35 @@ conexión y credenciales válidas.
 
 - **Puerto:** `8084`.
 - **Dependencias:** PostgreSQL, Redis, MinIO y RabbitMQ; `social-service` para
-  exclusión bidireccional de bloqueos. El Gateway autentica la sesión y reenvía
-  al contexto del servicio la identidad autenticada; `recommendation-service`
-  es opcional. Configura `DATABASE_URL`
+  exclusión bidireccional de bloqueos y `auth-service` para verificar la sesión
+  del feed. `recommendation-service` es opcional. Configura `DATABASE_URL`
   (acepta `DB_URL` como alternativa), `REDIS_URL` (o `REDIS_PASSWORD`),
-  `SOCIAL_SERVICE_URL`, `RECOMMENDATION_SERVICE_URL`,
-  `FEED_REQUEST_TIMEOUT`, `FEED_RECOMMENDATION_TIMEOUT`,
-  `FEED_POSTGRES_TIMEOUT`, `FEED_SOCIAL_TIMEOUT`, `FEED_REDIS_TIMEOUT`,
+  `AUTH_SERVICE_URL`, `SOCIAL_SERVICE_URL`, `RECOMMENDATION_SERVICE_URL`,
+  `FEED_REQUEST_TIMEOUT`, `AUTH_SERVICE_TIMEOUT`, `FEED_RECOMMENDATION_TIMEOUT`,
+  `FEED_POSTGRES_TIMEOUT`, `SOCIAL_BLOCKS_TIMEOUT`, `FEED_REDIS_TIMEOUT`,
   `MINIO_*` y `RABBITMQ_URL`. Los timeout del feed aceptan duraciones Go como
-  `80ms`; sus valores predeterminados son 480, 50, 220, 100 y 50 ms,
+  `80ms`; sus valores predeterminados son 480, 60, 50, 220, 100 y 50 ms,
   respectivamente. El servicio puede continuar aunque falle la publicación de
   un evento a RabbitMQ; registra una advertencia.
-- **Rutas:** `GET /health`, operaciones de publicaciones, likes y comentarios
-  bajo `/api/v1/posts`, y `GET /v1/feed?limit=20&cursor=`. El feed mezcla
+- **Rutas:** `GET /health`, operaciones de publicaciones, likes, comentarios y
+  guardados/compartidos bajo `/api/v1/posts`, `GET /api/v1/users/me/saved` y
+  `GET /v1/feed?limit=20&cursor=`. El feed mezcla
   publicaciones propias, públicas y de amigos aceptados de los últimos siete
-  días; aplica privacidad, excluye cuentas suspendidas, elimina duplicados,
-  ordena el conjunto elegible y conserva sus primeros 200 IDs en Redis durante
-  dos minutos. Cada instantánea tiene una clave propia por usuario, por lo que
-  iniciar otra consulta no invalida cursores todavía vigentes.
+  días; aplica privacidad y moderación, deduplica y conserva hasta 200 IDs
+  ordenados en Redis como `feed:{userID}:{snapshotID}` durante dos minutos. El middleware
+  valida el token Bearer con `auth-service` y establece la identidad autenticada
+  en el contexto; las rutas de producto consumen esa identidad y no confían en
+  IDs de usuario enviados por el cliente.
 
   Los bloqueos se consultan primero en `social-service` por
   `/internal/blocks/exclude`; si falla, el servicio consulta PostgreSQL con la
   misma semántica bidireccional. Si fallan ambas fuentes, el feed falla cerrado
-  y no devuelve publicaciones. Redis es necesario para crear y recuperar
-  instantáneas compartidas entre réplicas: si no está disponible, el servicio
-  responde `503 Service Unavailable` en vez de aceptar una paginación que solo
-  funcionaría en la memoria de una instancia. Los posts eliminados o cuya
-  visibilidad cambió después de la instantánea se omiten al leer cada página.
-  Si el cursor expiró o no existe, responde `410 Gone`.
+  y no devuelve publicaciones. Redis es best-effort: si no está disponible, se
+  conserva la instantánea en memoria local durante dos minutos; esa paginación
+  de respaldo solo es compartida por solicitudes que lleguen a la misma
+  instancia. Los posts eliminados o cuya visibilidad cambió después de la
+  instantánea se omiten al leer cada página. Si el cursor expiró o su instantánea
+  no está disponible en esta instancia, responde `410 Gone`.
 
   La llamada a recomendaciones tiene un timeout breve y es best-effort: si el
   servicio falla, se omite esa fuente. El servicio de recomendaciones actual

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 	"time"
@@ -17,7 +18,6 @@ import (
 	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/routes"
 	"github.com/meloop/post-service/services"
-	"github.com/meloop/services/common/authz"
 	"github.com/meloop/services/common/logging"
 )
 
@@ -47,29 +47,25 @@ func main() {
 	}
 
 	// 4. Auto-migrar las tablas del módulo de likes, comentarios y publicaciones
-	err = db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.Post{})
+	err = db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.CommentLike{}, &models.Post{}, &models.OutboxEvent{})
 	if err != nil {
 		log.Fatalf("Error migrando la base de datos: %v", err)
 	}
 
-	// 5. Publicar un evento de prueba si RabbitMQ está disponible
-	if err := messaging.PublishPostLiked("user-123", "post-456"); err != nil {
-		logger.Error("event_publish_failed", "event", "post.liked", "error", err)
-		log.Printf("Advertencia: RabbitMQ falló, pero el servidor web seguirá iniciando: %v\n", err)
-	} else {
-		logger.Info("event_published", "event", "post.liked")
-	}
-
-	// 6. Inyectar dependencias de Likes y Comentarios
+	// 5. Inyectar dependencias de Likes y Comentarios
 	likeRepo := repositories.NewPostgresLikeRepository(db)
 	likeService := services.NewLikeService(likeRepo)
-	likeController := controllers.NewLikeController(likeService)
 
 	commentRepo := repositories.NewPostgresCommentRepository(db)
+	outboxContext, cancelOutbox := context.WithCancel(context.Background())
+	defer cancelOutbox()
+	go messaging.RunCommentOutbox(outboxContext, commentRepo)
 	commentService := services.NewCommentService(commentRepo)
-	commentController := controllers.NewCommentController(commentService)
+	commentLikeRepo := repositories.NewPostgresCommentLikeRepository(db)
+	commentLikeService := services.NewCommentLikeService(commentLikeRepo)
+	commentLikeController := controllers.NewCommentLikeController(commentLikeService)
 
-	// 7. Inyectar dependencias de Publicaciones (Post)
+	// 6. Inyectar dependencias de Publicaciones (Post)
 	// Extraemos la conexión base de SQL desde GORM para inyectarla en tu SQLPostRepository
 	sqlDB, err := db.DB()
 	if err != nil {
@@ -77,8 +73,6 @@ func main() {
 	}
 
 	postRepo := repositories.NewPostRepository(sqlDB)
-	postService := services.NewPostService(postRepo)
-	postController := controllers.NewPostController(postService)
 
 	// 8. Inyectar dependencias del nuevo FEED PRINCIPAL
 	redisURL := os.Getenv("REDIS_URL")
@@ -108,41 +102,48 @@ func main() {
 	if recommendationServiceURL == "" {
 		recommendationServiceURL = "http://localhost:8087"
 	}
+	authServiceURL := os.Getenv("AUTH_SERVICE_URL")
+	if authServiceURL == "" {
+		authServiceURL = "http://localhost:8083"
+	}
 	postgresTimeout := feedTimeout("FEED_POSTGRES_TIMEOUT", 220*time.Millisecond)
-	socialTimeout := feedTimeout("FEED_SOCIAL_TIMEOUT", 100*time.Millisecond)
+	socialTimeout := feedTimeout("SOCIAL_BLOCKS_TIMEOUT", 400*time.Millisecond)
 	recommendationTimeout := feedTimeout("FEED_RECOMMENDATION_TIMEOUT", 50*time.Millisecond)
+	authTimeout := feedTimeout("AUTH_SERVICE_TIMEOUT", 5*time.Second)
+	socialClient := services.NewSocialFeedClient(socialServiceURL, socialTimeout)
+	blockedUsers := services.NewSocialBlockedUsers(socialClient)
+	postService := services.NewPostService(postRepo, blockedUsers)
+	likeController := controllers.NewLikeController(likeService, postService)
+	commentController := controllers.NewCommentController(commentService, postService, blockedUsers)
+	postController := controllers.NewPostController(postService)
 	feedService := services.NewFeedService(
 		repositories.NewPostgresFeedRepository(db, postgresTimeout),
 		repositories.NewRedisFeedSnapshotStore(redisClient, redisTimeout),
-		services.NewSocialFeedClient(socialServiceURL, socialTimeout),
+		blockedUsers,
 		services.NewHTTPFeedRecommendationProvider(recommendationServiceURL, recommendationTimeout),
 	)
-	feedController := controllers.NewFeedController(
-		feedService,
-		feedTimeout("FEED_REQUEST_TIMEOUT", 480*time.Millisecond),
-	)
+	feedController := controllers.NewFeedController(feedService, feedTimeout("FEED_REQUEST_TIMEOUT", 480*time.Millisecond))
 
-	// 9. Configurar Rutas
+	// 8. Configurar Rutas
 	router := gin.Default()
-
-	// El Gateway valida el token y reenvía aquí la identidad autenticada.
-	router.Use(func(c *gin.Context) {
-		userID := c.GetHeader("X-User-ID")
-		if userID != "" {
-			c.Set(authz.ContextUserIDKey, userID)
-		}
-		c.Next()
-	})
+	authMiddleware := controllers.AuthRequired(services.NewHTTPFeedIdentityVerifier(authServiceURL, authTimeout))
 
 	// Rutas de módulos (Mezclado: con middleware de tu rama y likeController de la rama main)
-	routes.SetupRoutes(router, likeController, commentController, postController, minioClient)
+	routes.SetupRoutes(
+		router,
+		authMiddleware,
+		feedController,
+		likeController,
+		commentController,
+		postController,
+		controllers.NewInteractionController(),
+		minioClient,
+	)
 
-	// Nueva ruta del Feed (directo en el main para no modificar el archivo routes por ahora)
-	router.GET("/v1/feed", feedController.GetMainFeed)
-
-	// Nuevas rutas para el sistema de Likes (RF-20)
-	router.POST("/v1/posts/:id/like", postController.LikePost)
-	router.DELETE("/v1/posts/:id/like", postController.UnlikePost)
+	commentLikeRoutes := router.Group("")
+	commentLikeRoutes.Use(authMiddleware)
+	commentLikeRoutes.POST("/comments/:id/likes", commentLikeController.AddLike)
+	commentLikeRoutes.DELETE("/comments/:id/likes", commentLikeController.RemoveLike)
 
 	// Nota: Tu puerto actual en este archivo es 8084
 	logger.Info("http_server_started", "port", "8084")

@@ -36,7 +36,6 @@ var (
 const MaxMutualFriendsLimit = 100
 
 type EventPublisher interface {
-	PublishFriendAccepted(ctx context.Context, request *models.FriendRequest) error
 	PublishFriendRequestCancelled(ctx context.Context, request *models.FriendRequest) error
 }
 
@@ -92,7 +91,10 @@ func (s *friendshipService) SendRequest(ctx context.Context, senderID, receiverI
 		return nil, ErrSelfRequest
 	}
 	request, err := s.repo.CreatePending(ctx, senderID, receiverID)
-	return request, mapRepositoryError(err)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return request, nil
 }
 
 func (s *friendshipService) ReceivedRequests(ctx context.Context, userID string) ([]models.FriendRequest, error) {
@@ -113,15 +115,6 @@ func (s *friendshipService) AcceptRequest(ctx context.Context, requestID string,
 	request, err := s.repo.Accept(ctx, requestID, receiverID)
 	if err != nil {
 		return nil, mapRepositoryError(err)
-	}
-	if s.publisher != nil {
-		if err := s.publisher.PublishFriendAccepted(ctx, request); err != nil {
-			if s.logger != nil {
-				s.logger.Warn("event_publish_failed", "event", "friend.accepted", "error_type", fmt.Sprintf("%T", err), "delivery", "best_effort")
-			} else {
-				slog.Warn("event_publish_failed", "event", "friend.accepted", "error_type", fmt.Sprintf("%T", err), "delivery", "best_effort")
-			}
-		}
 	}
 	return request, nil
 }
@@ -314,10 +307,6 @@ func (s *friendshipService) GetBlockedCandidateIDs(ctx context.Context, userID s
 	if userID == "" {
 		return nil, ErrInvalidUser
 	}
-	if len(candidateIDs) == 0 {
-		return []string{}, nil
-	}
-
 	result, err := s.repo.GetBlockedCandidateIDs(ctx, userID, candidateIDs)
 	if err != nil {
 		return nil, mapRepositoryError(err)

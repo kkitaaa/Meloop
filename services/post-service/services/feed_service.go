@@ -21,11 +21,9 @@ import (
 )
 
 const (
-	feedSnapshotTTL        = 2 * time.Minute
-	maxFeedPageSize        = 50
-	maxFeedSnapshotPosts   = 200
-	maxFeedRecommendations = 200
-	maxBlockFilterBatch    = 200
+	feedSnapshotTTL   = 2 * time.Minute
+	maxFeedPageSize   = 50
+	maxFeedCandidates = 200
 )
 
 var (
@@ -34,10 +32,11 @@ var (
 	ErrInvalidFeedCursor       = errors.New("el cursor del feed no es válido")
 	ErrInvalidFeedLimit        = errors.New("limit debe ser un entero entre 1 y 50")
 	ErrInvalidFeedIdentity     = errors.New("la identidad del feed no es válida o no coincide con la sesión")
+	ErrSuspendedFeedAccount    = errors.New("la cuenta está suspendida")
 )
 
-type FeedBlockFilter interface {
-	ExcludeBlocked(ctx context.Context, userID string, authorIDs []string) ([]string, error)
+type FeedIdentityVerifier interface {
+	AuthenticatedUserID(ctx context.Context, authorization string) (string, error)
 }
 
 type FeedRecommendation struct {
@@ -67,7 +66,7 @@ type localFeedSnapshot struct {
 type FeedService struct {
 	repo            repositories.FeedRepository
 	snapshots       repositories.FeedSnapshotStore
-	blockFilter     FeedBlockFilter
+	blockedUsers    BlockedUsersProvider
 	recommendations FeedRecommendationProvider
 	localMu         sync.Mutex
 	localSnapshots  map[string]localFeedSnapshot
@@ -76,13 +75,13 @@ type FeedService struct {
 func NewFeedService(
 	repo repositories.FeedRepository,
 	snapshots repositories.FeedSnapshotStore,
-	blockFilter FeedBlockFilter,
+	blockedUsers BlockedUsersProvider,
 	recommendations FeedRecommendationProvider,
 ) *FeedService {
 	return &FeedService{
 		repo:            repo,
 		snapshots:       snapshots,
-		blockFilter:     blockFilter,
+		blockedUsers:    blockedUsers,
 		recommendations: recommendations,
 		localSnapshots:  make(map[string]localFeedSnapshot),
 	}
@@ -95,11 +94,13 @@ func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cur
 	if userID == "" {
 		return FeedPage{}, errors.New("el usuario es obligatorio")
 	}
-
+	if s.blockedUsers == nil {
+		return FeedPage{}, errors.New("blocked users provider is not configured")
+	}
 	var snapshot models.FeedSnapshot
+	var err error
 	offset := 0
 	if cursor == "" {
-		var err error
 		snapshot, err = s.createSnapshot(ctx, userID)
 		if err != nil {
 			return FeedPage{}, err
@@ -113,6 +114,9 @@ func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cur
 		if err != nil {
 			return FeedPage{}, err
 		}
+		if snapshot.ID != decoded.SnapshotID {
+			return FeedPage{}, ErrFeedSnapshotExpired
+		}
 		offset = decoded.Offset
 		if offset < 0 || offset > len(snapshot.PostIDs) {
 			return FeedPage{}, ErrInvalidFeedCursor
@@ -124,20 +128,27 @@ func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cur
 	}
 
 	remainingIDs := snapshot.PostIDs[offset:]
-	if len(remainingIDs) > maxFeedSnapshotPosts {
+	if len(remainingIDs) > maxFeedCandidates {
 		return FeedPage{}, ErrInvalidFeedCursor
 	}
 	pageIDs := remainingIDs
-	posts, err := s.repo.GetPostsByIDs(ctx, userID, pageIDs)
+	blockedAuthorIDs, err := s.blockedUsers.BlockedWith(ctx, userID, nil)
+	if err != nil {
+		return FeedPage{}, fmt.Errorf("get blocked feed authors: %w", err)
+	}
+	posts, err := s.repo.GetPostsByIDs(ctx, userID, pageIDs, blockedAuthorIDs)
 	if err != nil {
 		return FeedPage{}, err
+	}
+	blocked := blockedUserSet(blockedAuthorIDs)
+	filteredPosts := make([]repositories.Post, 0, len(posts))
+	for _, post := range posts {
+		if _, isBlocked := blocked[post.AuthorID]; !isBlocked {
+			filteredPosts = append(filteredPosts, post)
+		}
 	}
 
-	allowedAuthors, err := s.allowedAuthors(ctx, userID, posts)
-	if err != nil {
-		return FeedPage{}, err
-	}
-	posts, nextOffset := selectFeedPage(snapshot.PostIDs, offset, limit, posts, allowedAuthors)
+	posts, nextOffset := selectFeedPage(snapshot.PostIDs, offset, limit, filteredPosts)
 
 	page := FeedPage{Posts: posts}
 	if nextOffset < len(snapshot.PostIDs) {
@@ -154,12 +165,12 @@ func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models
 	recommendationScores := make(map[string]float64)
 	recommendedIDs := []string{}
 	if s.recommendations != nil {
-		items, err := s.recommendations.GetPostRecommendations(ctx, userID, maxFeedRecommendations)
+		items, err := s.recommendations.GetPostRecommendations(ctx, userID, maxFeedCandidates)
 		if err != nil {
 			slog.Warn("feed_recommendations_unavailable", "user_id", userID, "error", err)
 		} else {
-			if len(items) > maxFeedRecommendations {
-				items = items[:maxFeedRecommendations]
+			if len(items) > maxFeedCandidates {
+				items = items[:maxFeedCandidates]
 			}
 			recommendations = items
 			for _, item := range recommendations {
@@ -178,16 +189,22 @@ func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models
 		}
 	}
 
-	candidates, err := s.repo.ListCandidates(ctx, userID, recommendedIDs)
+	blockedAuthorIDs, err := s.blockedUsers.BlockedWith(ctx, userID, nil)
+	if err != nil {
+		return models.FeedSnapshot{}, fmt.Errorf("get blocked feed candidates: %w", err)
+	}
+	candidates, err := s.repo.ListCandidates(ctx, userID, recommendedIDs, blockedAuthorIDs, maxFeedCandidates)
 	if err != nil {
 		return models.FeedSnapshot{}, err
 	}
-	allowedAuthors, err := s.allowedAuthors(ctx, userID, candidatePosts(candidates))
-	if err != nil {
-		return models.FeedSnapshot{}, err
+	blocked := blockedUserSet(blockedAuthorIDs)
+	filteredCandidates := make([]repositories.FeedCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		if _, isBlocked := blocked[candidate.AuthorID]; !isBlocked {
+			filteredCandidates = append(filteredCandidates, candidate)
+		}
 	}
-
-	candidates = filterCandidates(candidates, allowedAuthors)
+	candidates = filteredCandidates
 	sort.SliceStable(candidates, func(i, j int) bool {
 		left := feedScore(candidates[i], recommendationScores[candidates[i].ID])
 		right := feedScore(candidates[j], recommendationScores[candidates[j].ID])
@@ -199,7 +216,11 @@ func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models
 		}
 		return candidates[i].ID < candidates[j].ID
 	})
-	postIDs := make([]string, 0, maxFeedSnapshotPosts)
+	if len(candidates) > maxFeedCandidates {
+		candidates = candidates[:maxFeedCandidates]
+	}
+
+	postIDs := make([]string, 0, len(candidates))
 	seen := make(map[string]struct{}, len(candidates))
 	for _, candidate := range candidates {
 		if candidate.ID == "" {
@@ -210,74 +231,18 @@ func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models
 		}
 		seen[candidate.ID] = struct{}{}
 		postIDs = append(postIDs, candidate.ID)
-		if len(postIDs) == maxFeedSnapshotPosts {
-			break
-		}
 	}
 
 	snapshot := models.FeedSnapshot{ID: uuid.NewString(), PostIDs: postIDs}
 	key := feedSnapshotKey(userID, snapshot.ID)
+	s.rememberSnapshot(key, snapshot)
 	if s.snapshots != nil {
 		if err := s.snapshots.Set(ctx, key, snapshot, feedSnapshotTTL); err != nil {
 			slog.Warn("feed_snapshot_redis_write_failed", "user_id", userID, "error", err)
 			return models.FeedSnapshot{}, fmt.Errorf("%w: no se pudo guardar la paginación compartida", ErrFeedSnapshotUnavailable)
 		}
-	} else {
-		s.rememberSnapshot(key, snapshot)
 	}
 	return snapshot, nil
-}
-
-func (s *FeedService) allowedAuthors(ctx context.Context, userID string, posts []repositories.Post) (map[string]struct{}, error) {
-	authorIDs := make([]string, 0, len(posts))
-	seen := make(map[string]struct{}, len(posts))
-	for _, post := range posts {
-		if post.AuthorID == "" {
-			continue
-		}
-		if _, exists := seen[post.AuthorID]; exists {
-			continue
-		}
-		seen[post.AuthorID] = struct{}{}
-		authorIDs = append(authorIDs, post.AuthorID)
-	}
-	if len(authorIDs) == 0 {
-		return map[string]struct{}{}, nil
-	}
-	allowedSet := make(map[string]struct{}, len(authorIDs))
-	for start := 0; start < len(authorIDs); start += maxBlockFilterBatch {
-		end := start + maxBlockFilterBatch
-		if end > len(authorIDs) {
-			end = len(authorIDs)
-		}
-		batch := authorIDs[start:end]
-		allowed, err := s.allowedAuthorBatch(ctx, userID, batch)
-		if err != nil {
-			return nil, err
-		}
-		for _, authorID := range allowed {
-			allowedSet[authorID] = struct{}{}
-		}
-	}
-	return allowedSet, nil
-}
-
-func (s *FeedService) allowedAuthorBatch(ctx context.Context, userID string, authorIDs []string) ([]string, error) {
-	if s.blockFilter == nil {
-		return s.repo.ExcludeBlockedAuthors(ctx, userID, authorIDs)
-	}
-	allowed, err := s.blockFilter.ExcludeBlocked(ctx, userID, authorIDs)
-	if err == nil {
-		return allowed, nil
-	}
-
-	slog.Error("feed_social_block_filter_failed", "user_id", userID, "error", err)
-	allowed, fallbackErr := s.repo.ExcludeBlockedAuthors(ctx, userID, authorIDs)
-	if fallbackErr != nil {
-		return nil, fmt.Errorf("social-service and PostgreSQL block filtering failed: %w", fallbackErr)
-	}
-	slog.Warn("feed_postgres_block_filter_fallback", "user_id", userID, "author_count", len(authorIDs))
-	return allowed, nil
 }
 
 func (s *FeedService) getSnapshot(ctx context.Context, userID, snapshotID string) (models.FeedSnapshot, error) {
@@ -288,13 +253,19 @@ func (s *FeedService) getSnapshot(ctx context.Context, userID, snapshotID string
 			if snapshot.ID != snapshotID {
 				return models.FeedSnapshot{}, ErrFeedSnapshotExpired
 			}
+			s.rememberSnapshot(key, snapshot)
 			return snapshot, nil
+		}
+		if !errors.Is(err, redis.Nil) {
+			slog.Warn("feed_snapshot_redis_read_failed", "user_id", userID, "error", err)
+		}
+		if localSnapshot, found := s.localSnapshot(key); found {
+			return localSnapshot, nil
 		}
 		if errors.Is(err, redis.Nil) {
 			return models.FeedSnapshot{}, ErrFeedSnapshotExpired
 		}
-		slog.Warn("feed_snapshot_redis_read_failed", "user_id", userID, "error", err)
-		return models.FeedSnapshot{}, fmt.Errorf("%w: no se pudo recuperar la paginación compartida", ErrFeedSnapshotUnavailable)
+		return models.FeedSnapshot{}, fmt.Errorf("%w: no local snapshot is available", ErrFeedSnapshotExpired)
 	}
 	if snapshot, found := s.localSnapshot(key); found {
 		return snapshot, nil
@@ -351,35 +322,14 @@ func feedScore(candidate repositories.FeedCandidate, recommendationScore float64
 	return recency + engagement + recommendationScore
 }
 
-func candidatePosts(candidates []repositories.FeedCandidate) []repositories.Post {
-	posts := make([]repositories.Post, len(candidates))
-	for index := range candidates {
-		posts[index] = candidates[index].Post
-	}
-	return posts
-}
-
-func filterCandidates(candidates []repositories.FeedCandidate, allowedAuthors map[string]struct{}) []repositories.FeedCandidate {
-	filtered := make([]repositories.FeedCandidate, 0, len(candidates))
-	for _, candidate := range candidates {
-		if _, ok := allowedAuthors[candidate.AuthorID]; ok {
-			filtered = append(filtered, candidate)
-		}
-	}
-	return filtered
-}
-
 func selectFeedPage(
 	snapshotIDs []string,
 	offset, limit int,
 	posts []repositories.Post,
-	allowedAuthors map[string]struct{},
 ) ([]repositories.Post, int) {
 	byID := make(map[string]repositories.Post, len(posts))
 	for _, post := range posts {
-		if _, ok := allowedAuthors[post.AuthorID]; ok {
-			byID[post.ID] = post
-		}
+		byID[post.ID] = post
 	}
 	ordered := make([]repositories.Post, 0, limit)
 	nextOffset := offset
@@ -396,8 +346,11 @@ func selectFeedPage(
 	return ordered, nextOffset
 }
 
-func feedSnapshotKey(userID, snapshotID string) string {
-	return "feed:" + userID + ":" + snapshotID
+func feedSnapshotKey(userID string, snapshotIDs ...string) string {
+	if len(snapshotIDs) == 0 {
+		return "feed:" + userID
+	}
+	return "feed:" + userID + ":" + snapshotIDs[0]
 }
 
 func ValidateFeedUserID(userID string) bool {

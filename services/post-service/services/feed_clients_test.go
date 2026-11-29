@@ -3,10 +3,12 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestSocialFeedClientUsesCentralBlockExclusionEndpoint(t *testing.T) {
@@ -36,6 +38,13 @@ func TestSocialFeedClientUsesCentralBlockExclusionEndpoint(t *testing.T) {
 	}
 	if !reflect.DeepEqual(allowed, []string{"author-a"}) {
 		t.Fatalf("allowed authors = %v, want [author-a]", allowed)
+	}
+	blocked, err := client.GetBlockedCandidateIDs(context.Background(), "viewer", []string{"author-a", "author-b"})
+	if err != nil {
+		t.Fatalf("get blocked authors: %v", err)
+	}
+	if !reflect.DeepEqual(blocked, []string{"author-b"}) {
+		t.Fatalf("blocked authors = %v, want [author-b]", blocked)
 	}
 }
 
@@ -80,6 +89,38 @@ func TestRecommendationProviderReturnsErrorWhenServiceIsDown(t *testing.T) {
 	client := &HTTPFeedRecommendationProvider{baseURL: server.URL, client: server.Client()}
 	if _, err := client.GetPostRecommendations(context.Background(), "42", 200); err == nil {
 		t.Fatal("expected an error from unavailable recommendation-service")
+	}
+}
+
+func TestFeedIdentityVerifierUsesAuthenticatedSession(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/auth/validate" || request.Header.Get("Authorization") != "Bearer valid-session" {
+			t.Errorf("validation request = %s with authorization %q", request.URL.Path, request.Header.Get("Authorization"))
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"success":true,"data":{"id":"user-42"}}`))
+	}))
+	defer server.Close()
+
+	verifier := NewHTTPFeedIdentityVerifier(server.URL, time.Second)
+	userID, err := verifier.AuthenticatedUserID(context.Background(), "Bearer valid-session")
+	if err != nil {
+		t.Fatalf("validate session: %v", err)
+	}
+	if userID != "user-42" {
+		t.Fatalf("authenticated user ID = %q, want user-42", userID)
+	}
+}
+
+func TestFeedIdentityVerifierPropagatesForbiddenAccount(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		http.Error(writer, `{"code":"ACCOUNT_SUSPENDED"}`, http.StatusForbidden)
+	}))
+	defer server.Close()
+
+	verifier := NewHTTPFeedIdentityVerifier(server.URL, time.Second)
+	if _, err := verifier.AuthenticatedUserID(context.Background(), "Bearer suspended-session"); !errors.Is(err, ErrSuspendedFeedAccount) {
+		t.Fatalf("validation error = %v, want ErrSuspendedFeedAccount", err)
 	}
 }
 
