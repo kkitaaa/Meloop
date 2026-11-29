@@ -217,15 +217,14 @@ class RecommendationModel:
                 if issparse(second_category)
                 else bool(np.any(second_category))
             )
-            if not first_has_values and not second_has_values:
+            if not first_has_values or not second_has_values:
                 continue
 
             active_weight += weight
-            if first_has_values and second_has_values:
-                component_score = float(
-                    cosine_similarity(first_category, second_category)[0, 0]
-                )
-                weighted_total += weight * component_score
+            component_score = float(
+                cosine_similarity(first_category, second_category)[0, 0]
+            )
+            weighted_total += weight * component_score
 
         if active_weight == 0:
             return 0.0
