@@ -45,6 +45,7 @@ type StatusChange struct {
 	PreviousStatus *string   `json:"previous_status"`
 	Status         string    `json:"status"`
 	ModeratorID    *string   `json:"moderator_id"`
+	Note           string    `json:"note"`
 	ChangedAt      time.Time `json:"changed_at"`
 }
 
@@ -55,6 +56,7 @@ type ReportDetail struct {
 	Reporter          Reporter             `json:"reporter"`
 	TargetType        string               `json:"target_type"`
 	Status            string               `json:"status"`
+	Resolution        *string              `json:"resolution,omitempty"`
 	Snapshot          json.RawMessage      `json:"snapshot"`
 	OtherReportsCount int                  `json:"other_reports_count"`
 	ReportedUserID    *string              `json:"reported_user_id,omitempty"`
@@ -63,4 +65,10 @@ type ReportDetail struct {
 	DueAt             time.Time            `json:"due_at"`
 	SanctionHistory   []Sanction           `json:"sanction_history"`
 	StatusHistory     []StatusChange       `json:"status_history"`
+}
+
+type ReportStatusResult struct {
+	ID         string  `json:"id"`
+	Status     string  `json:"status"`
+	Resolution *string `json:"resolution,omitempty"`
 }

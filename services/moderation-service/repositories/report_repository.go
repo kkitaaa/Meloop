@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +14,13 @@ import (
 )
 
 var ErrReportNotFound = errors.New("report not found")
+var ErrInvalidTransition = errors.New("invalid report status transition")
+var ErrAlreadyAssigned = errors.New("report was already assigned")
+var ErrReportStatusConflict = errors.New("report status changed concurrently")
+var ErrNotAssignedModerator = errors.New("report is not assigned to moderator")
+var ErrConflictOfInterest = errors.New("moderator owns reported content")
+var ErrResolutionRequired = errors.New("resolution and note are required")
+var ErrInvalidResolution = errors.New("invalid report resolution")
 
 type ReportFilter struct {
 	Status     string
@@ -36,7 +44,7 @@ func (r *ReportRepository) List(ctx context.Context, userID, role string, filter
 		return nil, errors.New("database pool is not initialized")
 	}
 	query := `
-		SELECT r.id_reporte, COALESCE(r.motivo, ''), r.tipo_objetivo, COALESCE(r.estado, ''),
+		SELECT r.id_reporte, COALESCE(r.motivo, ''), r.tipo_objetivo, LOWER(COALESCE(r.estado, '')),
 			COALESCE(NULLIF(r.snapshot, '{}'::jsonb), jsonb_build_object(
 				'text', COALESCE(p.texto, c.texto, ''),
 				'media_url', p.url_multimedia,
@@ -111,7 +119,7 @@ func (r *ReportRepository) Detail(ctx context.Context, reportID, userID, role st
 	var assignedID, assignedUsername, reportedUserID *string
 	err := r.pool.QueryRow(ctx, `
 		SELECT r.id_reporte, COALESCE(r.motivo, ''), COALESCE(r.detalle, ''),
-			COALESCE(r.estado, ''), r.tipo_objetivo,
+			LOWER(COALESCE(r.estado, '')), r.resolution, r.tipo_objetivo,
 			COALESCE(NULLIF(r.snapshot, '{}'::jsonb), jsonb_build_object(
 				'text', COALESCE(p.texto, c.texto, ''),
 				'media_url', p.url_multimedia,
@@ -140,7 +148,7 @@ func (r *ReportRepository) Detail(ctx context.Context, reportID, userID, role st
 				AND COALESCE(p.id_usuario, c.id_usuario) <> $3
 			))
 	`, reportID, role, userID).Scan(
-		&report.ID, &report.Reason, &reporterDetails, &report.Status, &report.TargetType,
+		&report.ID, &report.Reason, &reporterDetails, &report.Status, &report.Resolution, &report.TargetType,
 		&snapshot, &report.CreatedAt, &report.DueAt,
 		&report.Reporter.ID, &report.Reporter.Username,
 		&assignedID, &assignedUsername, &reportedUserID, &report.OtherReportsCount,
@@ -203,10 +211,10 @@ func (r *ReportRepository) sanctionHistory(ctx context.Context, userID *string) 
 func (r *ReportRepository) statusHistory(ctx context.Context, reportID string) ([]models.StatusChange, error) {
 	result := make([]models.StatusChange, 0)
 	rows, err := r.pool.Query(ctx, `
-		SELECT estado_anterior, estado_nuevo, id_moderador, fecha_creacion
-		FROM historial_estado_reporte
-		WHERE id_reporte = $1
-		ORDER BY fecha_creacion ASC, id_historial ASC
+		SELECT from_status, to_status, actor_id, COALESCE(note, ''), created_at
+		FROM report_history
+		WHERE report_id = $1
+		ORDER BY created_at ASC, id ASC
 	`, reportID)
 	if err != nil {
 		return nil, fmt.Errorf("list report status history: %w", err)
@@ -214,7 +222,7 @@ func (r *ReportRepository) statusHistory(ctx context.Context, reportID string) (
 	defer rows.Close()
 	for rows.Next() {
 		var entry models.StatusChange
-		if err := rows.Scan(&entry.PreviousStatus, &entry.Status, &entry.ModeratorID, &entry.ChangedAt); err != nil {
+		if err := rows.Scan(&entry.PreviousStatus, &entry.Status, &entry.ModeratorID, &entry.Note, &entry.ChangedAt); err != nil {
 			return nil, fmt.Errorf("scan report status history: %w", err)
 		}
 		result = append(result, entry)
@@ -223,6 +231,146 @@ func (r *ReportRepository) statusHistory(ctx context.Context, reportID string) (
 		return nil, fmt.Errorf("iterate report status history: %w", err)
 	}
 	return result, nil
+}
+
+func (r *ReportRepository) UpdateStatus(
+	ctx context.Context,
+	reportID, actorID, targetStatus, note, resolution string,
+) (models.ReportStatusResult, error) {
+	if r.pool == nil {
+		return models.ReportStatusResult{}, errors.New("database pool is not initialized")
+	}
+
+	targetStatus = strings.ToLower(strings.TrimSpace(targetStatus))
+	note = strings.TrimSpace(note)
+	resolution = strings.ToLower(strings.TrimSpace(resolution))
+	dbStatus, ok := map[string]string{
+		"pendiente":   "PENDIENTE",
+		"en_revision": "EN_REVISION",
+		"resuelto":    "RESUELTO",
+		"escalado":    "ESCALADO",
+	}[targetStatus]
+	if !ok {
+		return models.ReportStatusResult{}, ErrInvalidTransition
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return models.ReportStatusResult{}, fmt.Errorf("begin report status update: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var currentStatus string
+	var version int
+	var assignedModeratorID, reportedUserID *string
+	err = tx.QueryRow(ctx, `
+		SELECT r.estado, r.version, r.id_moderador_asignado,
+			COALESCE(p.id_usuario, c.id_usuario)
+		FROM reporte r
+		LEFT JOIN publicacion p
+			ON LOWER(r.tipo_objetivo) IN ('post', 'publicacion')
+			AND p.id_publicacion::TEXT = r.id_objetivo
+		LEFT JOIN comentario c
+			ON LOWER(r.tipo_objetivo) IN ('comment', 'comentario')
+			AND c.id_comentario::TEXT = r.id_objetivo
+		WHERE r.id_reporte = $1
+	`, reportID).Scan(&currentStatus, &version, &assignedModeratorID, &reportedUserID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return models.ReportStatusResult{}, ErrReportNotFound
+	}
+	if err != nil {
+		return models.ReportStatusResult{}, fmt.Errorf("read report before status update: %w", err)
+	}
+
+	fromStatus := strings.ToLower(currentStatus)
+	if err := validateStatusChange(fromStatus, targetStatus, actorID, assignedModeratorID, reportedUserID, note, resolution); err != nil {
+		return models.ReportStatusResult{}, err
+	}
+	var resultResolution *string
+	if targetStatus == "resuelto" {
+		resultResolution = &resolution
+	}
+
+	command, err := tx.Exec(ctx, `
+		UPDATE reporte
+		SET estado = $3,
+			id_moderador_asignado = CASE
+				WHEN $3 = 'EN_REVISION' THEN $4
+				WHEN $3 = 'PENDIENTE' THEN NULL
+				ELSE id_moderador_asignado
+			END,
+			resolution = CASE WHEN $3 = 'RESUELTO' THEN $6 ELSE resolution END,
+			version = version + 1
+		WHERE id_reporte = $1
+			AND version = $2
+			AND UPPER(estado) = $5
+			AND ($3 <> 'EN_REVISION' OR id_moderador_asignado IS NULL)
+	`, reportID, version, dbStatus, actorID, strings.ToUpper(fromStatus), resultResolution)
+	if err != nil {
+		return models.ReportStatusResult{}, fmt.Errorf("update report status: %w", err)
+	}
+	if command.RowsAffected() == 0 {
+		if targetStatus == "en_revision" {
+			return models.ReportStatusResult{}, ErrAlreadyAssigned
+		}
+		return models.ReportStatusResult{}, ErrReportStatusConflict
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO report_history (report_id, actor_id, from_status, to_status, note)
+		VALUES ($1, $2, $3, $4, NULLIF($5, ''))
+	`, reportID, actorID, fromStatus, targetStatus, note)
+	if err != nil {
+		return models.ReportStatusResult{}, fmt.Errorf("record report status history: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return models.ReportStatusResult{}, fmt.Errorf("commit report status update: %w", err)
+	}
+	return models.ReportStatusResult{ID: reportID, Status: targetStatus, Resolution: resultResolution}, nil
+}
+
+func validStatusTransition(fromStatus, toStatus string) bool {
+	switch toStatus {
+	case "en_revision":
+		return fromStatus == "pendiente"
+	case "pendiente", "resuelto":
+		return fromStatus == "en_revision"
+	case "escalado":
+		return fromStatus == "pendiente" || fromStatus == "en_revision"
+	default:
+		return false
+	}
+}
+
+func validateStatusChange(
+	fromStatus, toStatus, actorID string,
+	assignedModeratorID, reportedUserID *string,
+	note, resolution string,
+) error {
+	if toStatus == "en_revision" && (fromStatus == "en_revision" || assignedModeratorID != nil) {
+		return ErrAlreadyAssigned
+	}
+	if !validStatusTransition(fromStatus, toStatus) {
+		return ErrInvalidTransition
+	}
+	if (toStatus == "en_revision" || toStatus == "resuelto") &&
+		reportedUserID != nil && *reportedUserID == actorID {
+		return ErrConflictOfInterest
+	}
+	if toStatus == "pendiente" || toStatus == "resuelto" {
+		if assignedModeratorID == nil || *assignedModeratorID != actorID {
+			return ErrNotAssignedModerator
+		}
+	}
+	if toStatus == "resuelto" {
+		if resolution != "accion_aplicada" && resolution != "descartado" {
+			return ErrInvalidResolution
+		}
+		if note == "" {
+			return ErrResolutionRequired
+		}
+	}
+	return nil
 }
 
 func snapshotPreview(snapshot string, maxRunes int) (string, error) {

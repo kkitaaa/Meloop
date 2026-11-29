@@ -18,6 +18,7 @@ var ErrInvalidCursor = errors.New("invalid report cursor")
 type ReportRepository interface {
 	List(context.Context, string, string, repositories.ReportFilter) ([]models.ReportListItem, error)
 	Detail(context.Context, string, string, string) (models.ReportDetail, error)
+	UpdateStatus(context.Context, string, string, string, string, string) (models.ReportStatusResult, error)
 }
 
 type ReportService struct {
@@ -32,6 +33,14 @@ type ListReportsInput struct {
 	Reason     string
 	Limit      int
 	Cursor     string
+}
+
+type UpdateReportStatusInput struct {
+	ReportID   string
+	UserID     string
+	Status     string
+	Note       string
+	Resolution string
 }
 
 type reportCursor struct {
@@ -77,6 +86,13 @@ func (s *ReportService) List(ctx context.Context, input ListReportsInput) (model
 
 func (s *ReportService) Detail(ctx context.Context, reportID, userID, role string) (models.ReportDetail, error) {
 	return s.repository.Detail(ctx, strings.TrimSpace(reportID), userID, role)
+}
+
+func (s *ReportService) UpdateStatus(ctx context.Context, input UpdateReportStatusInput) (models.ReportStatusResult, error) {
+	return s.repository.UpdateStatus(
+		ctx, strings.TrimSpace(input.ReportID), strings.TrimSpace(input.UserID),
+		strings.TrimSpace(input.Status), strings.TrimSpace(input.Note), strings.TrimSpace(input.Resolution),
+	)
 }
 
 func encodeCursor(dueAt time.Time, id string) (string, error) {

@@ -1,7 +1,9 @@
 package controllers
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -71,4 +73,48 @@ func (ctrl *ReportController) Detail(c *gin.Context) {
 		return
 	}
 	httpresponse.SuccessGin(c, http.StatusOK, report)
+}
+
+func (ctrl *ReportController) UpdateStatus(c *gin.Context) {
+	var request struct {
+		Status     string `json:"status"`
+		Note       string `json:"note"`
+		Resolution string `json:"resolution"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(c.Request.Body, 1<<20))
+	if err := decoder.Decode(&request); err != nil {
+		httpresponse.BadRequestGin(c, "El cuerpo de la solicitud debe ser JSON válido")
+		return
+	}
+	if strings.TrimSpace(request.Status) == "" {
+		httpresponse.BadRequestGin(c, "El campo status es obligatorio")
+		return
+	}
+	result, err := ctrl.service.UpdateStatus(c.Request.Context(), services.UpdateReportStatusInput{
+		ReportID: c.Param("id"), UserID: c.GetString(ContextUserIDKey),
+		Status: request.Status, Note: request.Note, Resolution: request.Resolution,
+	})
+	switch {
+	case errors.Is(err, repositories.ErrReportNotFound):
+		httpresponse.NotFoundGin(c, "No se encontró el reporte")
+	case errors.Is(err, repositories.ErrConflictOfInterest):
+		httpresponse.ErrorGin(c, http.StatusForbidden, "CONFLICT_OF_INTEREST", "No puedes moderar contenido propio")
+	case errors.Is(err, repositories.ErrAlreadyAssigned):
+		httpresponse.ErrorGin(c, http.StatusConflict, "ALREADY_ASSIGNED", "El reporte ya fue asignado a otro moderador")
+	case errors.Is(err, repositories.ErrInvalidTransition):
+		httpresponse.ErrorGin(c, http.StatusConflict, "INVALID_TRANSITION", "La transición de estado no está permitida")
+	case errors.Is(err, repositories.ErrReportStatusConflict):
+		httpresponse.ErrorGin(c, http.StatusConflict, "STATUS_CONFLICT", "El estado del reporte cambió; vuelve a cargarlo")
+	case errors.Is(err, repositories.ErrNotAssignedModerator):
+		httpresponse.ErrorGin(c, http.StatusForbidden, "NOT_ASSIGNED", "Solo el moderador asignado puede realizar esta transición")
+	case errors.Is(err, repositories.ErrInvalidResolution):
+		httpresponse.ErrorGin(c, http.StatusBadRequest, "INVALID_RESOLUTION", "La resolución debe ser accion_aplicada o descartado")
+	case errors.Is(err, repositories.ErrResolutionRequired):
+		httpresponse.ErrorGin(c, http.StatusBadRequest, "RESOLUTION_REQUIRED", "Resolver el reporte requiere una resolución y una nota")
+	case err != nil:
+		ctrl.logger.Error("moderation_report_status_update_failed", "error", err)
+		httpresponse.InternalErrorGin(c)
+	default:
+		httpresponse.SuccessGin(c, http.StatusOK, result)
+	}
 }

@@ -18,5 +18,6 @@ func SetupRoutes(router *gin.Engine, controller *controllers.ReportController, v
 	{
 		reports.GET("", controller.List)
 		reports.GET("/:id", controller.Detail)
+		reports.PATCH("/:id/status", controller.UpdateStatus)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -16,9 +17,11 @@ import (
 )
 
 type testReportRepository struct {
-	called bool
-	role   string
-	userID string
+	called      bool
+	role        string
+	userID      string
+	statusInput services.UpdateReportStatusInput
+	updateErr   error
 }
 
 func (r *testReportRepository) List(_ context.Context, userID, role string, _ repositories.ReportFilter) ([]models.ReportListItem, error) {
@@ -28,6 +31,14 @@ func (r *testReportRepository) List(_ context.Context, userID, role string, _ re
 
 func (r *testReportRepository) Detail(context.Context, string, string, string) (models.ReportDetail, error) {
 	return models.ReportDetail{}, repositories.ErrReportNotFound
+}
+
+func (r *testReportRepository) UpdateStatus(_ context.Context, reportID, actorID, status, note, resolution string) (models.ReportStatusResult, error) {
+	r.statusInput = services.UpdateReportStatusInput{ReportID: reportID, UserID: actorID, Status: status, Note: note, Resolution: resolution}
+	if r.updateErr != nil {
+		return models.ReportStatusResult{}, r.updateErr
+	}
+	return models.ReportStatusResult{ID: reportID, Status: status}, nil
 }
 
 type testSessionValidator struct {
@@ -102,5 +113,59 @@ func TestListRejectsInvalidSortAndCursor(t *testing.T) {
 		if repository.called {
 			t.Errorf("%s reached the repository", path)
 		}
+	}
+}
+
+func TestUpdateStatusUsesValidatedIdentityAndMapsAssignmentConflict(t *testing.T) {
+	for _, testCase := range []struct {
+		name       string
+		updateErr  error
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "success", wantStatus: http.StatusOK},
+		{name: "already assigned", updateErr: repositories.ErrAlreadyAssigned, wantStatus: http.StatusConflict, wantCode: "ALREADY_ASSIGNED"},
+		{name: "conflict of interest", updateErr: repositories.ErrConflictOfInterest, wantStatus: http.StatusForbidden, wantCode: "CONFLICT_OF_INTEREST"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			repository := &testReportRepository{updateErr: testCase.updateErr}
+			router := testRouter(repository, testSessionValidator{
+				session: client.ValidatedSession{UserID: "validated-moderator", Role: "moderador"},
+			})
+			request := httptest.NewRequest(http.MethodPatch, "/v1/moderation/reports/report-1/status",
+				strings.NewReader(`{"status":"en_revision","note":"reviewing"}`))
+			request.Header.Set("Authorization", "Bearer valid-session")
+			request.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+
+			if response.Code != testCase.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", response.Code, testCase.wantStatus, response.Body.String())
+			}
+			if repository.statusInput.UserID != "validated-moderator" || repository.statusInput.ReportID != "report-1" ||
+				repository.statusInput.Status != "en_revision" || repository.statusInput.Note != "reviewing" {
+				t.Fatalf("status update input = %+v", repository.statusInput)
+			}
+			if testCase.wantCode != "" && !strings.Contains(response.Body.String(), testCase.wantCode) {
+				t.Fatalf("response does not contain error code %q: %s", testCase.wantCode, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestUpdateStatusRejectsMalformedJSON(t *testing.T) {
+	repository := &testReportRepository{}
+	router := testRouter(repository, testSessionValidator{
+		session: client.ValidatedSession{UserID: "moderator", Role: "moderador"},
+	})
+	request := httptest.NewRequest(http.MethodPatch, "/v1/moderation/reports/report-1/status", strings.NewReader("{"))
+	request.Header.Set("Authorization", "Bearer valid-session")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+	}
+	if repository.statusInput.ReportID != "" {
+		t.Fatal("malformed request reached the repository")
 	}
 }

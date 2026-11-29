@@ -25,6 +25,10 @@ func (r *fakeReportRepository) Detail(context.Context, string, string, string) (
 	return models.ReportDetail{}, nil
 }
 
+func (r *fakeReportRepository) UpdateStatus(_ context.Context, reportID, _, status, _, _ string) (models.ReportStatusResult, error) {
+	return models.ReportStatusResult{ID: reportID, Status: status}, nil
+}
+
 func TestListUsesUrgencyFiltersAndCursor(t *testing.T) {
 	dueAt := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	cursor, err := encodeCursor(dueAt, "report-1")
