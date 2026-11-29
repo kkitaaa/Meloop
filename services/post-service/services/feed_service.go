@@ -239,7 +239,7 @@ func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models
 	if s.snapshots != nil {
 		if err := s.snapshots.Set(ctx, key, snapshot, feedSnapshotTTL); err != nil {
 			slog.Warn("feed_snapshot_redis_write_failed", "user_id", userID, "error", err)
-			return models.FeedSnapshot{}, fmt.Errorf("%w: no se pudo guardar la paginación compartida", ErrFeedSnapshotUnavailable)
+			// Redis is best-effort; the snapshot is already available in the local cache.
 		}
 	}
 	return snapshot, nil
