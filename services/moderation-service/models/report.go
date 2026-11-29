@@ -87,3 +87,14 @@ type ModerationAction struct {
 	Reason      string    `json:"reason"`
 	CreatedAt   time.Time `json:"created_at"`
 }
+
+// ModerationActionEvent is the privacy-safe public event persisted in the outbox.
+type ModerationActionEvent struct {
+	AffectedUserID string     `json:"affected_user_id"`
+	Action         string     `json:"action"`
+	Severity       string     `json:"severity"`
+	Reason         string     `json:"reason"`
+	ContentRef     string     `json:"content_ref"`
+	EndsAt         *time.Time `json:"ends_at"`
+	ReportID       string     `json:"report_id"`
+}

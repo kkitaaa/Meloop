@@ -41,6 +41,32 @@ func NewReportRepository(pool *pgxpool.Pool) *ReportRepository {
 	return &ReportRepository{pool: pool}
 }
 
+type OutboxEvent struct {
+	ID, Type string
+	Payload  []byte
+}
+
+func (r *ReportRepository) PendingEvents(ctx context.Context, limit int) ([]OutboxEvent, error) {
+	rows, err := r.pool.Query(ctx, `SELECT id::text,event_type,payload FROM moderation_event_outbox WHERE published_at IS NULL ORDER BY created_at LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	events := make([]OutboxEvent, 0)
+	for rows.Next() {
+		var e OutboxEvent
+		if err := rows.Scan(&e.ID, &e.Type, &e.Payload); err != nil {
+			return nil, err
+		}
+		events = append(events, e)
+	}
+	return events, rows.Err()
+}
+func (r *ReportRepository) MarkEventPublished(ctx context.Context, id string) error {
+	_, err := r.pool.Exec(ctx, `UPDATE moderation_event_outbox SET published_at=NOW() WHERE id=$1 AND published_at IS NULL`, id)
+	return err
+}
+
 // Create serializes report submissions for the same target so simultaneous
 // requests cannot both pass the active-report check.
 func (r *ReportRepository) Create(ctx context.Context, reporterID, targetType, targetID, reason, detail string) (models.ReportStatusResult, error) {
@@ -255,7 +281,33 @@ func (r *ReportRepository) RecordAction(ctx context.Context, reportID, moderator
 			return item, err
 		}
 	}
-	payload, _ := json.Marshal(item)
+	var affectedUserID string
+	var endsAt *time.Time
+	if targetType == "user" {
+		affectedUserID = targetID
+		if action == "warn_user" {
+			item.TargetType = "user"
+		}
+		if action == "restrict_user" {
+			end := time.Now().UTC().Add(time.Duration(durationDays) * 24 * time.Hour)
+			endsAt = &end
+		}
+	} else {
+		if err = tx.QueryRow(ctx, `SELECT COALESCE(p.id_usuario,c.id_usuario) FROM reporte r LEFT JOIN publicacion p ON LOWER(r.tipo_objetivo) IN ('post','publicacion') AND p.id_publicacion::text=r.id_objetivo LEFT JOIN comentario c ON LOWER(r.tipo_objetivo) IN ('comment','comentario') AND c.id_comentario::text=r.id_objetivo WHERE r.id_reporte=$1`, reportID).Scan(&affectedUserID); err != nil {
+			return item, err
+		}
+	}
+	severity := "content_action"
+	if action == "warn_user" {
+		severity = "warning"
+	}
+	if action == "restrict_user" {
+		severity = "temp_restriction"
+	}
+	payload, marshalErr := json.Marshal(models.ModerationActionEvent{AffectedUserID: affectedUserID, Action: action, Severity: severity, Reason: reason, ContentRef: targetType + ":" + targetID, EndsAt: endsAt, ReportID: reportID})
+	if marshalErr != nil {
+		return item, marshalErr
+	}
 	if _, err = tx.Exec(ctx, `INSERT INTO moderation_event_outbox(event_type,payload) VALUES('moderation.action.applied',$1::jsonb)`, string(payload)); err != nil {
 		return item, err
 	}

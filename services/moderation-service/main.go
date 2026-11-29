@@ -45,8 +45,36 @@ func run(logger interface {
 	defer db.Close()
 
 	reportRepository := repositories.NewReportRepository(db)
-	escalationService := services.NewReportEscalationService(reportRepository, messaging.NewPublisher(cfg.RabbitMQURL), nil)
+	publisher := messaging.NewPublisher(cfg.RabbitMQURL)
+	escalationService := services.NewReportEscalationService(reportRepository, publisher, nil)
 	go escalationService.Run(ctx, cfg.EscalationInterval, func(err error) { logger.Error("escalate_overdue_reports_failed", "error", err) })
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				jobCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				events, e := reportRepository.PendingEvents(jobCtx, 50)
+				if e == nil {
+					for _, event := range events {
+						if e = publisher.PublishEvent(jobCtx, event.Type, event.Payload); e != nil {
+							break
+						}
+						if e = reportRepository.MarkEventPublished(jobCtx, event.ID); e != nil {
+							break
+						}
+					}
+				}
+				if e != nil {
+					logger.Error("moderation_outbox_dispatch_failed", "error", e)
+				}
+				cancel()
+			}
+		}
+	}()
 	detector, err := services.NewTermDetector(cfg.BannedTermsPath)
 	if err != nil {
 		return fmt.Errorf("load banned terms: %w", err)

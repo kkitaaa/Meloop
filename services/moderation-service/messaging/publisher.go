@@ -15,6 +15,26 @@ type Publisher struct{ url string }
 
 func NewPublisher(url string) *Publisher { return &Publisher{url: url} }
 
+func (p *Publisher) PublishEvent(ctx context.Context, routingKey string, body []byte) error {
+	conn, err := amqp.Dial(p.url)
+	if err != nil {
+		return fmt.Errorf("connect to RabbitMQ: %w", err)
+	}
+	defer conn.Close()
+	ch, err := conn.Channel()
+	if err != nil {
+		return err
+	}
+	defer ch.Close()
+	if err := ch.ExchangeDeclare(eventsExchange, "topic", true, false, false, false, nil); err != nil {
+		return err
+	}
+	if err := ch.PublishWithContext(ctx, eventsExchange, routingKey, false, false, amqp.Publishing{ContentType: "application/json", DeliveryMode: amqp.Persistent, Body: body}); err != nil {
+		return fmt.Errorf("publish %s: %w", routingKey, err)
+	}
+	return nil
+}
+
 func (p *Publisher) PublishReportEscalated(ctx context.Context, report models.EscalatedReport) error {
 	body, err := json.Marshal(struct {
 		Name     string `json:"name"`
