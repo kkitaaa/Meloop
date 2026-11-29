@@ -46,9 +46,11 @@ type LoginAttemptDecision struct {
 type LoginAttemptRepository interface {
 	CheckBlocks(ctx context.Context, email, clientIP string) (*LoginAttemptDecision, error)
 	RecordFailure(ctx context.Context, email, clientIP string) (*LoginAttemptDecision, error)
-	// ResetAccount borra la ventana de cuenta solo si no hay un bloqueo activo.
-	// Devuelve un decision con Blocked=true cuando el bloqueo impide el reinicio.
-	ResetAccount(ctx context.Context, email string) (*LoginAttemptDecision, error)
+	// FinalizeLogin comprueba atómicamente los bloqueos de cuenta e IP y borra
+	// la ventana de cuenta solo cuando ambos están inactivos. Devuelve
+	// Blocked=true con el mayor tiempo restante si algún bloqueo impide
+	// autorizar la sesión.
+	FinalizeLogin(ctx context.Context, email, clientIP string) (*LoginAttemptDecision, error)
 }
 
 // HashLoginEmail normaliza el correo y devuelve su SHA-256 en hexadecimal.
@@ -167,17 +169,24 @@ end
 return {blocked, retryMs, accountActive, ipActive, accountNew, ipNew}
 `)
 
-// resetAccountScript comprueba el bloqueo y borra únicamente la ventana de
-// cuenta en una sola operación atómica. Nunca elimina la clave de bloqueo: un
-// login concurrente no puede desactivar un bloqueo ya creado. Tampoco toca la
-// ventana por IP. Devuelve {blocked, retry_ms}.
-var resetAccountScript = redis.NewScript(`
-local remaining = redis.call('PTTL', KEYS[2])
-if remaining > 0 then
-	return {1, remaining}
+// finalizeLoginScript comprueba en una sola operación atómica los bloqueos de
+// cuenta e IP antes de borrar la ventana de cuenta. Nunca elimina una clave de
+// bloqueo ni toca la ventana por IP: un login concurrente no puede desactivar
+// un bloqueo ya creado. Devuelve
+// {blocked, retry_ms, account_active, ip_active}.
+var finalizeLoginScript = redis.NewScript(`
+local accountRemaining = redis.call('PTTL', KEYS[2])
+local ipRemaining = redis.call('PTTL', KEYS[3])
+local accountActive = 0
+local ipActive = 0
+local blocked = 0
+if accountRemaining > 0 then accountActive = 1; blocked = 1 end
+if ipRemaining > 0 then ipActive = 1; blocked = 1 end
+if blocked == 1 then
+	return {1, math.max(accountRemaining, ipRemaining), accountActive, ipActive}
 end
 redis.call('DEL', KEYS[1])
-return {0, 0}
+return {0, 0, 0, 0}
 `)
 
 type redisLoginAttemptRepository struct {
@@ -305,27 +314,31 @@ func (r *redisLoginAttemptRepository) RecordFailure(
 	return decision, nil
 }
 
-func (r *redisLoginAttemptRepository) ResetAccount(
+func (r *redisLoginAttemptRepository) FinalizeLogin(
 	ctx context.Context,
 	email string,
+	clientIP string,
 ) (*LoginAttemptDecision, error) {
 	if r.client == nil {
 		return nil, ErrLoginLimiterUnavailable
 	}
 
-	values, err := resetAccountScript.Run(ctx, r.client, []string{
+	values, err := finalizeLoginScript.Run(ctx, r.client, []string{
 		loginAccountWindowKey(email),
 		loginAccountBlockKey(email),
+		loginIPBlockKey(clientIP),
 	}).Int64Slice()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrLoginLimiterUnavailable, err)
 	}
-	if len(values) < 2 {
+	if len(values) < 4 {
 		return nil, fmt.Errorf("%w: respuesta inesperada del script de Redis", ErrLoginLimiterUnavailable)
 	}
 
 	return &LoginAttemptDecision{
-		Blocked:    values[0] == 1,
-		RetryAfter: time.Duration(values[1]) * time.Millisecond,
+		Blocked:        values[0] == 1,
+		RetryAfter:     time.Duration(values[1]) * time.Millisecond,
+		AccountBlocked: values[2] == 1,
+		IPBlocked:      values[3] == 1,
 	}, nil
 }

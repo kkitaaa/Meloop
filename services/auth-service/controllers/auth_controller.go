@@ -8,7 +8,6 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +17,7 @@ import (
 	"github.com/meloop/auth-service/services"
 	"github.com/meloop/services/common/authz"
 	"github.com/meloop/services/common/httpresponse"
+	"github.com/meloop/services/common/security"
 )
 
 type AuthController struct {
@@ -82,7 +82,10 @@ const httpcallValidation = httpresponse.ErrValidation
 // inválida se usa la IP peer: una cabecera aportada por un cliente nunca se
 // considera confiable, aunque Auth Service esté expuesto directamente.
 func clientIPFromRequest(c *gin.Context) string {
-	secret := os.Getenv("INTERNAL_GATEWAY_TOKEN")
+	secret, err := security.LoadInternalGatewayToken()
+	if err != nil {
+		secret = ""
+	}
 	value := strings.TrimSpace(c.GetHeader("X-Client-IP"))
 	if secret != "" && value != "" {
 		expected := signClientIP(secret, value)

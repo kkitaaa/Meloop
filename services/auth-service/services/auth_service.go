@@ -345,16 +345,17 @@ func (s *authService) Login(
 		return nil, fmt.Errorf("failed to save session in redis: %w", err)
 	}
 
-	// Reinicio condicional y atómico: no borra un bloqueo que se haya creado
-	// entre la revisión final y este momento, y no modifica la ventana por IP.
-	resetDecision, err := s.loginAttempts.ResetAccount(ctx, req.Email)
+	// Finalización condicional y atómica: comprueba de nuevo ambos bloqueos y
+	// borra solo la ventana de cuenta. No elimina bloqueos creados entre la
+	// revisión final y este momento, y no modifica la ventana por IP.
+	finalizeDecision, err := s.loginAttempts.FinalizeLogin(ctx, req.Email, clientIP)
 	if err != nil {
 		s.discardSession(ctx, token)
 		return nil, limiterError(err)
 	}
-	if resetDecision.Blocked {
+	if finalizeDecision.Blocked {
 		s.discardSession(ctx, token)
-		return nil, tooManyAttemptsError(resetDecision)
+		return nil, tooManyAttemptsError(finalizeDecision)
 	}
 
 	expiresInSeconds := int(s.config.SessionTTL.Seconds())

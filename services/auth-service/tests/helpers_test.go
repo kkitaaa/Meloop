@@ -361,19 +361,17 @@ func (f *FakeLoginAttemptRepository) RecordFailure(
 	return decision, nil
 }
 
-func (f *FakeLoginAttemptRepository) ResetAccount(
+func (f *FakeLoginAttemptRepository) FinalizeLogin(
 	_ context.Context,
 	email string,
+	clientIP string,
 ) (*repositories.LoginAttemptDecision, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	accountKey := repositories.HashLoginEmail(email)
-	if active := f.decisionLocked(time.Now(), email, ""); active.AccountBlocked {
-		return &repositories.LoginAttemptDecision{
-			Blocked:    true,
-			RetryAfter: active.RetryAfter,
-		}, nil
+	if active := f.decisionLocked(time.Now(), email, clientIP); active.Blocked {
+		return active, nil
 	}
+	accountKey := repositories.HashLoginEmail(email)
 	delete(f.accountCounts, accountKey)
 	delete(f.accountBlockedUntil, accountKey)
 	return &repositories.LoginAttemptDecision{}, nil

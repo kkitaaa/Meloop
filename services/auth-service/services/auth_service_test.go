@@ -235,8 +235,9 @@ func (*mockLoginAttemptRepository) RecordFailure(
 	return &repositories.LoginAttemptDecision{}, nil
 }
 
-func (*mockLoginAttemptRepository) ResetAccount(
+func (*mockLoginAttemptRepository) FinalizeLogin(
 	context.Context,
+	string,
 	string,
 ) (*repositories.LoginAttemptDecision, error) {
 	return &repositories.LoginAttemptDecision{}, nil

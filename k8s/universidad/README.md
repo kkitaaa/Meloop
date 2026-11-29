@@ -137,8 +137,10 @@ El repositorio no incluye el Deployment del Gateway ni el del Auth Service en
 `student-acofre`, por lo que no se puede editar un manifiesto local. Antes de
 desplegar, verifica los nombres reales y configura en **ambos** deployments:
 
-- `INTERNAL_GATEWAY_TOKEN`: mismo valor aleatorio, tomado de un Secret existente
-  (no imprimirlo). Auth Service solo acepta `X-Client-IP` si lleva la firma HMAC
+- `INTERNAL_GATEWAY_TOKEN`: mismo valor aleatorio de al menos 32 bytes, tomado
+  de un Secret existente y gestionado fuera del repositorio (no imprimirlo).
+  Ambos servicios rechazan en el arranque valores vacíos, marcadores o secretos
+  cortos. Auth Service solo acepta `X-Client-IP` si lleva la firma HMAC
   calculada con ese valor.
 - `AUTH_LOGIN_MAX_ACCOUNT_FAILURES`, `AUTH_LOGIN_MAX_IP_FAILURES`,
   `AUTH_LOGIN_WINDOW_MINUTES`, `AUTH_LOGIN_BLOCK_MINUTES` solo en Auth Service.

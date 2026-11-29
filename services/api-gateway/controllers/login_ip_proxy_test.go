@@ -13,7 +13,7 @@ import (
 // propague el estado 429 con su encabezado Retry-After.
 func TestProxyToServiceLoginIPAndRetryAfter(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	const token = "test-gateway-token"
+	const token = "test-gateway-token-0123456789abcdef"
 	t.Setenv("INTERNAL_GATEWAY_TOKEN", token)
 
 	var receivedClientIP, receivedForwardedFor, receivedSignature string
@@ -64,7 +64,7 @@ func TestProxyToServiceLoginIPAndRetryAfter(t *testing.T) {
 
 func TestProxyToServiceLoginIPFromTrustedProxy(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	const token = "test-gateway-token"
+	const token = "test-gateway-token-0123456789abcdef"
 	t.Setenv("INTERNAL_GATEWAY_TOKEN", token)
 
 	var receivedClientIP, receivedSignature string

@@ -9,6 +9,7 @@ import (
 	"github.com/meloop/api-gateway/routes"
 	"github.com/meloop/services/common/httpresponse"
 	"github.com/meloop/services/common/logging"
+	"github.com/meloop/services/common/security"
 )
 
 func main() {
@@ -18,6 +19,10 @@ func main() {
 	}
 
 	logger := logging.New("api-gateway")
+	if _, err := security.LoadInternalGatewayToken(); err != nil {
+		logger.Error("internal_gateway_token_invalid", "error", err)
+		os.Exit(1)
+	}
 	logger.Info("service_started", "port", port)
 	router := gin.New()
 	if err := router.SetTrustedProxies(trustedProxies(os.Getenv("TRUSTED_PROXIES"))); err != nil {

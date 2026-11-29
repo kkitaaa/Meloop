@@ -72,12 +72,16 @@ func redisTestConfig(window, block time.Duration, accountLimit, ipLimit int) *co
 	}
 }
 
-const redisTestGatewayToken = "test-gateway-token"
+const redisTestGatewayToken = "test-gateway-token-0123456789abcdef"
 
-func signTestClientIP(ip string) string {
-	mac := hmac.New(sha256.New, []byte(redisTestGatewayToken))
+func signClientIPWithSecret(secret, ip string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte(ip))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func signTestClientIP(ip string) string {
+	return signClientIPWithSecret(redisTestGatewayToken, ip)
 }
 
 func setupRedisTestApp(t *testing.T, cfg *config.Config) *redisTestApp {
@@ -193,9 +197,9 @@ func performLoginWithRemoteAddr(
 	return w
 }
 
-// blockBeforeResetLimiter simula que otro intento crea el bloqueo justo después
-// de la revisión final de credenciales y antes de reiniciar el contador.
-type blockBeforeResetLimiter struct {
+// blockBeforeFinalizeLimiter simula que otro intento crea el bloqueo justo después
+// de la revisión final de credenciales y antes de finalizar el login.
+type blockBeforeFinalizeLimiter struct {
 	repositories.LoginAttemptRepository
 	client   *redis.Client
 	blockKey string
@@ -203,7 +207,7 @@ type blockBeforeResetLimiter struct {
 	calls    int
 }
 
-func (l *blockBeforeResetLimiter) CheckBlocks(
+func (l *blockBeforeFinalizeLimiter) CheckBlocks(
 	ctx context.Context,
 	email string,
 	clientIP string,
@@ -223,17 +227,18 @@ func (l *blockBeforeResetLimiter) CheckBlocks(
 	return decision, nil
 }
 
-// controlledResetLimiter fuerza un fallo (o un bloqueo) en la fase final del
+// controlledFinalizeLimiter fuerza un fallo (o un bloqueo) en la fase final del
 // login, después de que MockSessionRepository haya creado la sesión.
-type controlledResetLimiter struct {
+type controlledFinalizeLimiter struct {
 	repositories.LoginAttemptRepository
 	err     error
 	blocked bool
 }
 
-func (l *controlledResetLimiter) ResetAccount(
+func (l *controlledFinalizeLimiter) FinalizeLogin(
 	ctx context.Context,
 	email string,
+	clientIP string,
 ) (*repositories.LoginAttemptDecision, error) {
 	if l.err != nil {
 		return nil, l.err
@@ -244,7 +249,37 @@ func (l *controlledResetLimiter) ResetAccount(
 			RetryAfter: 5 * time.Second,
 		}, nil
 	}
-	return l.LoginAttemptRepository.ResetAccount(ctx, email)
+	return l.LoginAttemptRepository.FinalizeLogin(ctx, email, clientIP)
+}
+
+// blocksBeforeFinalizeLimiter crea bloqueos justo antes de delegar la
+// finalización para reproducir de forma determinista una carrera entre un
+// intento fallido concurrente y un login válido.
+type blocksBeforeFinalizeLimiter struct {
+	repositories.LoginAttemptRepository
+	client          *redis.Client
+	accountBlockKey string
+	ipBlockKey      string
+	accountTTL      time.Duration
+	ipTTL           time.Duration
+}
+
+func (l *blocksBeforeFinalizeLimiter) FinalizeLogin(
+	ctx context.Context,
+	email string,
+	clientIP string,
+) (*repositories.LoginAttemptDecision, error) {
+	if l.accountBlockKey != "" {
+		if err := l.client.Set(ctx, l.accountBlockKey, "blocked", l.accountTTL).Err(); err != nil {
+			return nil, err
+		}
+	}
+	if l.ipBlockKey != "" {
+		if err := l.client.Set(ctx, l.ipBlockKey, "blocked", l.ipTTL).Err(); err != nil {
+			return nil, err
+		}
+	}
+	return l.LoginAttemptRepository.FinalizeLogin(ctx, email, clientIP)
 }
 
 func accountWindowCard(t *testing.T, client *redis.Client, email string) int64 {
@@ -391,7 +426,7 @@ func TestRedisLoginLimit_NonexistentEmailAndWrongPasswordAreEquivalent(t *testin
 	assert.EqualValues(t, 1, accountWindowCard(t, app.client, "missing@meloop.test"))
 }
 
-func TestRedisLoginLimit_ResetAccountOnlyAfterSuccessfulLogin(t *testing.T) {
+func TestRedisLoginLimit_FinalizeLoginOnlyAfterSuccessfulLogin(t *testing.T) {
 	cfg := redisTestConfig(15*time.Minute, 15*time.Minute, 3, 1000)
 	app := setupRedisTestApp(t, cfg)
 	app.addUser(t, "reset-user", "reset@meloop.test", "CorrectPassword123!")
@@ -650,7 +685,7 @@ func TestRedisLoginLimit_BlockSurvivesConcurrentSuccessfulLogin(t *testing.T) {
 		Member: "intento-previo",
 	}).Err())
 
-	guarded := &blockBeforeResetLimiter{
+	guarded := &blockBeforeFinalizeLimiter{
 		LoginAttemptRepository: app.limiter,
 		client:                 app.client,
 		blockKey:               blockKey,
@@ -670,11 +705,108 @@ func TestRedisLoginLimit_BlockSurvivesConcurrentSuccessfulLogin(t *testing.T) {
 	}, "198.51.100.130")
 
 	var tooMany *services.TooManyAttemptsError
-	require.ErrorAs(t, err, &tooMany, "el bloqueo creado antes del reinicio debe impedir la autorización")
+	require.ErrorAs(t, err, &tooMany, "el bloqueo creado antes de finalizar debe impedir la autorización")
 	assert.Greater(t, tooMany.RetryAfter, time.Duration(0))
 	assert.Greater(t, app.client.PTTL(ctx, blockKey).Val(), time.Duration(0), "el bloqueo no debe borrarse")
 	assert.EqualValues(t, 1, accountWindowCard(t, app.client, "survive@meloop.test"), "el reinicio no debe ejecutarse con bloqueo activo")
 	assert.Empty(t, app.sessionRepo.Sessions, "no debe entregarse ni conservarse sesión")
+}
+
+func TestRedisLoginLimit_IPBlockCreatedBeforeFinalizeDeniesSession(t *testing.T) {
+	cfg := redisTestConfig(15*time.Minute, 15*time.Minute, 5, 1000)
+	app := setupRedisTestApp(t, cfg)
+
+	const email = "ip-race@meloop.test"
+	const clientIP = "198.51.100.160"
+	const password = "CorrectPassword123!"
+	app.addUser(t, "ip-race-user", email, password)
+
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		w, _ := app.login(t, email, "WrongPassword123!", clientIP)
+		require.Equal(t, http.StatusUnauthorized, w.Code)
+	}
+	require.EqualValues(t, 2, accountWindowCard(t, app.client, email))
+	require.EqualValues(t, 2, ipWindowCard(t, app.client, clientIP))
+
+	ipBlockKey := "auth:fail:ip:" + clientIP + ":block"
+	guarded := &blocksBeforeFinalizeLimiter{
+		LoginAttemptRepository: app.limiter,
+		client:                 app.client,
+		ipBlockKey:             ipBlockKey,
+		ipTTL:                  time.Minute,
+	}
+	srv := services.NewAuthService(
+		app.cfg,
+		app.userRepo,
+		app.sessionRepo,
+		NewMockPasswordRecoveryRepository(),
+		NewMockEmailService(),
+		guarded,
+	)
+
+	res, err := srv.Login(ctx, &models.LoginRequest{Email: email, Password: password}, clientIP)
+
+	var tooMany *services.TooManyAttemptsError
+	require.ErrorAs(t, err, &tooMany, "un bloqueo IP creado antes de finalizar debe impedir la autorización")
+	assert.True(t, tooMany.IPBlocked)
+	assert.False(t, tooMany.AccountBlocked)
+	assert.Greater(t, tooMany.RetryAfter, time.Duration(0))
+	assert.Nil(t, res, "no debe entregarse sesión")
+	assert.Empty(t, app.sessionRepo.Sessions, "no debe permanecer ninguna sesión")
+	assert.Greater(t, app.client.PTTL(ctx, ipBlockKey).Val(), time.Duration(0), "el bloqueo IP no debe borrarse")
+	assert.EqualValues(t, 2, accountWindowCard(t, app.client, email), "no debe reiniciarse el contador de cuenta")
+	assert.EqualValues(t, 2, ipWindowCard(t, app.client, clientIP), "no debe modificarse el contador de IP")
+}
+
+func TestRedisLoginLimit_SimultaneousBlocksDuringFinalizeUseLargestRetryAfter(t *testing.T) {
+	cfg := redisTestConfig(15*time.Minute, 15*time.Minute, 5, 1000)
+	app := setupRedisTestApp(t, cfg)
+
+	const email = "simultaneous@meloop.test"
+	const clientIP = "198.51.100.161"
+	const password = "CorrectPassword123!"
+	app.addUser(t, "simultaneous-user", email, password)
+
+	ctx := context.Background()
+	accountWindowKey := "auth:fail:acct:" + repositories.HashLoginEmail(email)
+	require.NoError(t, app.client.ZAdd(ctx, accountWindowKey, redis.Z{
+		Score:  float64(time.Now().UnixMilli()),
+		Member: "intento-previo",
+	}).Err())
+
+	accountBlockKey := accountWindowKey + ":block"
+	ipBlockKey := "auth:fail:ip:" + clientIP + ":block"
+	guarded := &blocksBeforeFinalizeLimiter{
+		LoginAttemptRepository: app.limiter,
+		client:                 app.client,
+		accountBlockKey:        accountBlockKey,
+		ipBlockKey:             ipBlockKey,
+		accountTTL:             10 * time.Second,
+		ipTTL:                  3 * time.Second,
+	}
+	srv := services.NewAuthService(
+		app.cfg,
+		app.userRepo,
+		app.sessionRepo,
+		NewMockPasswordRecoveryRepository(),
+		NewMockEmailService(),
+		guarded,
+	)
+
+	res, err := srv.Login(ctx, &models.LoginRequest{Email: email, Password: password}, clientIP)
+
+	var tooMany *services.TooManyAttemptsError
+	require.ErrorAs(t, err, &tooMany)
+	assert.True(t, tooMany.AccountBlocked)
+	assert.True(t, tooMany.IPBlocked)
+	assert.GreaterOrEqual(t, tooMany.RetryAfter, 9*time.Second, "debe usar el bloqueo con mayor tiempo restante")
+	assert.LessOrEqual(t, tooMany.RetryAfter, 10*time.Second)
+	assert.Nil(t, res)
+	assert.Empty(t, app.sessionRepo.Sessions)
+	assert.Greater(t, app.client.PTTL(ctx, accountBlockKey).Val(), time.Duration(0))
+	assert.Greater(t, app.client.PTTL(ctx, ipBlockKey).Val(), time.Duration(0))
+	assert.EqualValues(t, 1, accountWindowCard(t, app.client, email), "la ventana de cuenta no debe reiniciarse con bloqueos activos")
 }
 
 func TestRedisLoginLimit_NoResidualSessionWhenFinalizationFails(t *testing.T) {
@@ -683,8 +815,8 @@ func TestRedisLoginLimit_NoResidualSessionWhenFinalizationFails(t *testing.T) {
 		err     error
 		blocked bool
 	}{
-		{name: "reset_error", err: repositories.ErrLoginLimiterUnavailable},
-		{name: "reset_blocked", blocked: true},
+		{name: "finalize_error", err: repositories.ErrLoginLimiterUnavailable},
+		{name: "finalize_blocked", blocked: true},
 	}
 
 	for _, tc := range cases {
@@ -700,7 +832,7 @@ func TestRedisLoginLimit_NoResidualSessionWhenFinalizationFails(t *testing.T) {
 				return nil
 			}
 
-			limiter := &controlledResetLimiter{
+			limiter := &controlledFinalizeLimiter{
 				LoginAttemptRepository: app.limiter,
 				err:                    tc.err,
 				blocked:                tc.blocked,
@@ -767,4 +899,40 @@ func TestRedisLoginLimit_ClientIPHeaderRequiresValidSignature(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, w.Code)
 	assert.EqualValues(t, 1, ipWindowCard(t, app.client, forgedIP), "la IP firmada debe contabilizarse")
 	assert.EqualValues(t, 1, ipWindowCard(t, app.client, peerIP), "el contador de la IP peer no debe crecer")
+}
+
+func TestRedisLoginLimit_ClientIPHeaderRejectsOtherSecretAndInsecureToken(t *testing.T) {
+	cfg := redisTestConfig(15*time.Minute, 15*time.Minute, 5, 1000)
+	app := setupRedisTestApp(t, cfg)
+
+	const peerIP = "192.0.2.141"
+	const forgedIP = "198.51.100.151"
+	const email = "ip-other-secret@meloop.test"
+	const otherToken = "other-gateway-token-0123456789abcdef"
+
+	// Firma calculada con otro secreto válido: Auth Service debe usar la IP peer.
+	w := performLoginWithRemoteAddr(app.router, models.LoginRequest{
+		Email:    email,
+		Password: "WrongPassword123!",
+	}, map[string]string{
+		"X-Client-IP":           forgedIP,
+		"X-Client-IP-Signature": signClientIPWithSecret(otherToken, forgedIP),
+	}, peerIP+":54321")
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.EqualValues(t, 1, ipWindowCard(t, app.client, peerIP))
+	assert.EqualValues(t, 0, ipWindowCard(t, app.client, forgedIP), "una firma de otro secreto no debe contabilizarse")
+
+	// Un secreto inseguro conocido tampoco debe aceptarse, aunque la firma coincida.
+	const insecureToken = "meloop-dev-gateway-token"
+	t.Setenv("INTERNAL_GATEWAY_TOKEN", insecureToken)
+	w = performLoginWithRemoteAddr(app.router, models.LoginRequest{
+		Email:    email,
+		Password: "WrongPassword123!",
+	}, map[string]string{
+		"X-Client-IP":           forgedIP,
+		"X-Client-IP-Signature": signClientIPWithSecret(insecureToken, forgedIP),
+	}, peerIP+":54321")
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.EqualValues(t, 2, ipWindowCard(t, app.client, peerIP))
+	assert.EqualValues(t, 0, ipWindowCard(t, app.client, forgedIP), "un secreto inseguro no debe aceptarse")
 }

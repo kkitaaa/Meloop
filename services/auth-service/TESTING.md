@@ -38,9 +38,11 @@ El limitador usa Redis (sin fallback en memoria):
 - Los bloqueos se comprueban antes de validar credenciales y de nuevo antes de
   autorizar la sesión: una contraseña correcta durante el bloqueo responde 429
   y no se entrega sesión. Los intentos durante el bloqueo no renuevan su TTL.
-- Un login exitoso borra solo la ventana de cuenta, de forma condicional y
-  atómica: nunca elimina un bloqueo activo ni la ventana por IP. Si falla la
-  finalización, se elimina la sesión creada para no dejar sesiones residuales.
+- Un login exitoso finaliza con `FinalizeLogin`, que comprueba atómicamente los
+  bloqueos de cuenta e IP y borra solo la ventana de cuenta cuando ambos están
+  inactivos. Nunca elimina un bloqueo activo ni la ventana por IP. Si algún
+  bloqueo aparece entre la revisión final y la finalización, se elimina la
+  sesión creada para no dejar sesiones residuales.
 - Si Redis no responde, `/auth/login` responde 503 con `SERVICE_UNAVAILABLE`.
 - Cada bloqueo nuevo se registra con `slog` como `login_block_created`, con
   `block_type` y duración; nunca se registran correos, contraseñas ni tokens.
@@ -49,14 +51,17 @@ Variables (valores por defecto entre paréntesis):
 `AUTH_LOGIN_MAX_ACCOUNT_FAILURES` (5), `AUTH_LOGIN_MAX_IP_FAILURES` (20),
 `AUTH_LOGIN_WINDOW_MINUTES` (15), `AUTH_LOGIN_BLOCK_MINUTES` (15),
 `TRUSTED_PROXIES` (solo loopback, en el Gateway) e `INTERNAL_GATEWAY_TOKEN`
-(secreto compartido, sin valor de producción; en Docker Compose hay un valor
-solo para desarrollo).
+(secreto compartido obligatorio, de al menos 32 bytes aleatorios). No hay valor
+por defecto ni excepción según `GIN_MODE`: ambos servicios terminan el arranque
+si el secreto falta, es corto o es un marcador conocido. Docker Compose toma el
+valor de `.env`, que no se versiona.
 Se aceptan minutos fraccionarios para acelerar pruebas. El Gateway solo acepta
 `X-Forwarded-For` de las CIDR en `TRUSTED_PROXIES` (por defecto solo loopback) y
 fija `X-Client-IP` firmado con `INTERNAL_GATEWAY_TOKEN` (HMAC-SHA256). Auth Service
-ignora la cabecera si la firma no es válida o si no hay secreto configurado, por
-lo que un cliente directo no puede suplantar la IP. En Docker Compose el puerto
-`8083` sigue publicado para pruebas y otros componentes; la firma lo protege.
+ignora la cabecera si la firma no es válida o si el secreto configurado no es
+seguro, por lo que un cliente directo no puede suplantar la IP. En Docker Compose
+el puerto `8083` sigue publicado para pruebas y otros componentes; la firma lo
+protege.
 
 En Kubernetes no hay evidencia local de la CIDR de los pods del Ingress ni del
 Deployment del Gateway del entorno universitario. Antes de desplegar hay que

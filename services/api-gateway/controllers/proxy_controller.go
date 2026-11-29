@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/services/common/httpresponse"
 	"github.com/meloop/services/common/logging"
+	"github.com/meloop/services/common/security"
 )
 
 // SignClientIP firma la IP resuelta por el Gateway para que Auth Service pueda
@@ -28,7 +29,10 @@ func SignClientIP(secret, clientIP string) string {
 func ProxyToService(targetEnvVar string, defaultTarget string, stripPrefix string) gin.HandlerFunc {
 	logger := logging.New("api-gateway")
 	target := os.Getenv(targetEnvVar)
-	internalGatewayToken := os.Getenv("INTERNAL_GATEWAY_TOKEN")
+	internalGatewayToken, err := security.LoadInternalGatewayToken()
+	if err != nil {
+		logger.Error("internal_gateway_token_invalid", "error", err)
+	}
 	if target == "" {
 		target = defaultTarget
 	}
@@ -64,8 +68,8 @@ func ProxyToService(targetEnvVar string, defaultTarget string, stripPrefix strin
 
 		// El Gateway resuelve la IP del cliente con sus proxies de confianza.
 		// Cualquier X-Client-IP aportada por el cliente se descarta. Solo se
-		// envía IP y firma cuando existe el secreto compartido con Auth Service;
-		// sin secreto el servicio usará la IP peer de la conexión.
+		// envía IP y firma cuando el secreto compartido con Auth Service es
+		// válido; sin secreto válido el servicio usará la IP peer de la conexión.
 		c.Request.Header.Del("X-Client-IP")
 		c.Request.Header.Del("X-Client-IP-Signature")
 		if internalGatewayToken != "" {

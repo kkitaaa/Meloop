@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"log/slog"
+	"os"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/auth-service/config"
@@ -12,10 +13,15 @@ import (
 	"github.com/meloop/auth-service/services"
 	"github.com/meloop/services/common/httpresponse"
 	"github.com/meloop/services/common/logging"
+	"github.com/meloop/services/common/security"
 )
 
 func main() {
 	logger := logging.New("auth-service")
+	if _, err := security.LoadInternalGatewayToken(); err != nil {
+		logger.Error("internal_gateway_token_invalid", "error", err)
+		os.Exit(1)
+	}
 	logger.Info("service_started", "port", 8083)
 
 	ctx := context.Background()
