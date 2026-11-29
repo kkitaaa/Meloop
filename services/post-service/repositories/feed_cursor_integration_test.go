@@ -15,7 +15,7 @@ import (
 
 type integrationBlockedUsers struct{}
 
-func (integrationBlockedUsers) BlockedWith(context.Context, string) ([]string, error) {
+func (integrationBlockedUsers) BlockedWith(context.Context, string, []string) ([]string, error) {
 	return []string{}, nil
 }
 

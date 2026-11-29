@@ -21,6 +21,12 @@ var (
 
 type GamificationRepository interface {
 	AddExperience(ctx context.Context, userID string, amount int) (*models.ExperienceResult, error)
+	AddExperienceForEvent(
+		ctx context.Context,
+		eventID string,
+		userID string,
+		amount int,
+	) (*models.ExperienceResult, bool, error)
 	GetUserProgress(ctx context.Context, userID string) (*models.UserProgress, error)
 	ListRewards(ctx context.Context) ([]models.Reward, error)
 	CreateReward(ctx context.Context, reward *models.RewardCreateRequest) (*models.Reward, error)
@@ -36,117 +42,200 @@ func NewGamificationRepository(pool *pgxpool.Pool) GamificationRepository {
 	return &postgresGamificationRepository{pool: pool}
 }
 
-func (r *postgresGamificationRepository) AddExperience(ctx context.Context, userID string, amount int) (*models.ExperienceResult, error) {
-	if r.pool == nil {
-		return nil, errors.New("database connection pool is not initialized")
+func (r *postgresGamificationRepository) AddExperience(
+	ctx context.Context,
+	userID string,
+	amount int,
+) (*models.ExperienceResult, error) {
+	result, _, err := r.addExperience(ctx, "", userID, amount)
+	return result, err
+}
+
+// AddExperienceForEvent procesa un evento de RabbitMQ de manera idempotente.
+// Si el evento ya fue procesado, no vuelve a otorgar experiencia.
+func (r *postgresGamificationRepository) AddExperienceForEvent(
+	ctx context.Context,
+	eventID string,
+	userID string,
+	amount int,
+) (*models.ExperienceResult, bool, error) {
+	eventID = strings.TrimSpace(eventID)
+
+	if eventID == "" {
+		return nil, false, errors.New("event ID is required")
 	}
+
+	return r.addExperience(ctx, eventID, userID, amount)
+}
+
+func (r *postgresGamificationRepository) addExperience(
+	ctx context.Context,
+	eventID string,
+	userID string,
+	amount int,
+) (*models.ExperienceResult, bool, error) {
+	if r.pool == nil {
+		return nil, false, errors.New("database connection pool is not initialized")
+	}
+
 	if amount <= 0 {
-		return nil, ErrInvalidExperience
+		return nil, false, ErrInvalidExperience
 	}
 
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("begin transaction: %w", err)
+		return nil, false, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer tx.Rollback(ctx)
+
+	// Registrar el evento dentro de la misma transacción que otorgará los XP.
+	if eventID != "" {
+		tag, err := tx.Exec(ctx, `
+            INSERT INTO gamification_event_inbox (id_evento, id_usuario)
+            VALUES ($1, $2)
+            ON CONFLICT (id_evento) DO NOTHING
+        `, eventID, userID)
+
+		if err != nil {
+			return nil, false, fmt.Errorf("register gamification event: %w", err)
+		}
+
+		// El evento ya existe: no volver a otorgar experiencia.
+		if tag.RowsAffected() == 0 {
+			return nil, false, nil
+		}
+	}
 
 	var currentXP int
 	var currentNivelID int
 	var currentLevelNumber int
 
 	err = tx.QueryRow(ctx, `
-		SELECT u.experiencia, COALESCE(u.id_nivel, 1), COALESCE(n.numero, 1)
-		FROM usuario u
-		LEFT JOIN nivel n ON u.id_nivel = n.id_nivel
-		WHERE u.id_usuario = $1
-		FOR UPDATE OF u`, userID).Scan(&currentXP, &currentNivelID, &currentLevelNumber)
+        SELECT u.experiencia, COALESCE(u.id_nivel, 1), COALESCE(n.numero, 1)
+        FROM usuario u
+        LEFT JOIN nivel n ON u.id_nivel = n.id_nivel
+        WHERE u.id_usuario = $1
+        FOR UPDATE OF u
+    `, userID).Scan(&currentXP, &currentNivelID, &currentLevelNumber)
 
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrUserNotFound
+		return nil, false, ErrUserNotFound
 	}
+
 	if err != nil {
-		return nil, fmt.Errorf("query user xp: %w", err)
+		return nil, false, fmt.Errorf("query user xp: %w", err)
 	}
 
 	newXP := currentXP + amount
+
 	var newNivelID int
 	var newLevelNumber int
-	var reqXP int
 
 	err = tx.QueryRow(ctx, `
-		SELECT id_nivel, numero, experiencia_requerida
-		FROM nivel
-		WHERE experiencia_requerida <= $1
-		ORDER BY numero DESC
-		LIMIT 1`, newXP).Scan(&newNivelID, &newLevelNumber, &reqXP)
+        SELECT id_nivel, numero, experiencia_requerida
+        FROM nivel
+        WHERE experiencia_requerida <= $1
+        ORDER BY numero DESC
+        LIMIT 1
+    `, newXP).Scan(&newNivelID, &newLevelNumber, new(int))
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		newNivelID = currentNivelID
 		newLevelNumber = currentLevelNumber
 	} else if err != nil {
-		return nil, fmt.Errorf("calculate level: %w", err)
+		return nil, false, fmt.Errorf("calculate level: %w", err)
 	}
 
 	leveledUp := newLevelNumber > currentLevelNumber
 
 	_, err = tx.Exec(ctx, `
-		UPDATE usuario
-		SET experiencia = $1, id_nivel = $2
-		WHERE id_usuario = $3`, newXP, newNivelID, userID)
+        UPDATE usuario
+        SET experiencia = $1, id_nivel = $2
+        WHERE id_usuario = $3
+    `, newXP, newNivelID, userID)
+
 	if err != nil {
-		return nil, fmt.Errorf("update user xp and level: %w", err)
+		return nil, false, fmt.Errorf("update user xp and level: %w", err)
 	}
 
 	unlockedRewards := make([]models.Reward, 0)
+
 	if leveledUp {
 		rows, err := tx.Query(ctx, `
-			SELECT id_recompensa, tipo, id_nivel
-			FROM recompensa
-			WHERE id_nivel > $1 AND id_nivel <= $2
-			ORDER BY id_nivel ASC, id_recompensa ASC`, currentNivelID, newNivelID)
+            SELECT id_recompensa, tipo, id_nivel
+            FROM recompensa
+            WHERE id_nivel > $1 AND id_nivel <= $2
+            ORDER BY id_nivel ASC, id_recompensa ASC
+        `, currentNivelID, newNivelID)
+
 		if err != nil {
-			return nil, fmt.Errorf("query rewards: %w", err)
+			return nil, false, fmt.Errorf("query rewards: %w", err)
 		}
-		defer rows.Close()
 
 		var rewards []models.Reward
+
 		for rows.Next() {
-			var rew models.Reward
-			if err := rows.Scan(&rew.IDRecompensa, &rew.Tipo, &rew.IDNivel); err != nil {
-				return nil, fmt.Errorf("scan reward: %w", err)
+			var reward models.Reward
+
+			if err := rows.Scan(
+				&reward.IDRecompensa,
+				&reward.Tipo,
+				&reward.IDNivel,
+			); err != nil {
+				rows.Close()
+				return nil, false, fmt.Errorf("scan reward: %w", err)
 			}
-			rewards = append(rewards, rew)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, fmt.Errorf("rewards iteration: %w", err)
+
+			rewards = append(rewards, reward)
 		}
 
-		for _, rew := range rewards {
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, false, fmt.Errorf("rewards iteration: %w", err)
+		}
+
+		rows.Close()
+
+		for _, reward := range rewards {
 			var alreadyInInventory bool
+
 			err := tx.QueryRow(ctx, `
-				SELECT EXISTS(
-					SELECT 1 FROM inventario
-					WHERE id_usuario = $1 AND id_recompensa = $2
-				)`, userID, rew.IDRecompensa).Scan(&alreadyInInventory)
+                SELECT EXISTS(
+                    SELECT 1
+                    FROM inventario
+                    WHERE id_usuario = $1
+                      AND id_recompensa = $2
+                )
+            `, userID, reward.IDRecompensa).Scan(&alreadyInInventory)
+
 			if err != nil {
-				return nil, fmt.Errorf("check inventory: %w", err)
+				return nil, false, fmt.Errorf("check inventory: %w", err)
 			}
 
 			if !alreadyInInventory {
-				invID := generateID("inv")
+				inventoryID := generateID("inv")
+
 				_, err = tx.Exec(ctx, `
-					INSERT INTO inventario (id_inventario, id_usuario, id_recompensa, equipada)
-					VALUES ($1, $2, $3, false)`, invID, userID, rew.IDRecompensa)
+                    INSERT INTO inventario (
+                        id_inventario,
+                        id_usuario,
+                        id_recompensa,
+                        equipada
+                    )
+                    VALUES ($1, $2, $3, false)
+                `, inventoryID, userID, reward.IDRecompensa)
+
 				if err != nil {
-					return nil, fmt.Errorf("insert inventory item: %w", err)
+					return nil, false, fmt.Errorf("insert inventory item: %w", err)
 				}
-				unlockedRewards = append(unlockedRewards, rew)
+
+				unlockedRewards = append(unlockedRewards, reward)
 			}
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit transaction: %w", err)
+		return nil, false, fmt.Errorf("commit transaction: %w", err)
 	}
 
 	return &models.ExperienceResult{
@@ -157,7 +246,7 @@ func (r *postgresGamificationRepository) AddExperience(ctx context.Context, user
 		CurrentLevel:    newLevelNumber,
 		LeveledUp:       leveledUp,
 		UnlockedRewards: unlockedRewards,
-	}, nil
+	}, true, nil
 }
 
 func (r *postgresGamificationRepository) GetUserProgress(ctx context.Context, userID string) (*models.UserProgress, error) {

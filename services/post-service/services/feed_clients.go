@@ -39,10 +39,6 @@ func (client *SocialFeedClient) GetBlockedCandidateIDs(ctx context.Context, user
 }
 
 func (client *SocialFeedClient) getExcludedAndAllowed(ctx context.Context, userID string, authorIDs []string) ([]string, []string, error) {
-	if len(authorIDs) == 0 {
-		return []string{}, []string{}, nil
-	}
-
 	payload, err := json.Marshal(struct {
 		UserID       string   `json:"user_id"`
 		CandidateIDs []string `json:"candidate_ids"`
@@ -179,6 +175,9 @@ func (verifier *HTTPFeedIdentityVerifier) AuthenticatedUserID(ctx context.Contex
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusUnauthorized {
 		return "", ErrInvalidFeedIdentity
+	}
+	if response.StatusCode == http.StatusForbidden {
+		return "", ErrSuspendedFeedAccount
 	}
 	if response.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("auth-service returned status %d during feed session validation", response.StatusCode)

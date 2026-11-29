@@ -99,7 +99,7 @@ func newPostControllerRequest(method, path, body, userID string, repo *controlle
 
 type testBlockedUsers struct{}
 
-func (testBlockedUsers) BlockedWith(context.Context, string) ([]string, error) { return nil, nil }
+func (testBlockedUsers) BlockedWith(context.Context, string, []string) ([]string, error) { return nil, nil }
 
 func TestCreatePostReturnsPersistedPost(t *testing.T) {
 	mediaURL := "https://cdn.example/post.png"

@@ -110,7 +110,7 @@ type blockedUsersFake struct {
 	err error
 }
 
-func (provider blockedUsersFake) BlockedWith(context.Context, string) ([]string, error) {
+func (provider blockedUsersFake) BlockedWith(context.Context, string, []string) ([]string, error) {
 	return provider.ids, provider.err
 }
 
@@ -120,14 +120,10 @@ type freshBlockedUsersFake struct {
 	calls     int
 }
 
-func (provider *freshBlockedUsersFake) BlockedWith(context.Context, string) ([]string, error) {
+func (provider *freshBlockedUsersFake) BlockedWith(context.Context, string, []string) ([]string, error) {
 	return provider.cachedIDs, nil
 }
 
-func (provider *freshBlockedUsersFake) BlockedWithFresh(context.Context, string) ([]string, error) {
-	provider.calls++
-	return provider.freshIDs, nil
-}
 
 func TestCreatePostPersistsContentAndMediaURL(t *testing.T) {
 	mediaURL := "https://cdn.example/post.png"
