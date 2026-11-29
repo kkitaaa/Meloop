@@ -41,7 +41,7 @@ func main() {
 	}
 	recommendationService := services.NewRecommendationServiceWithRepositoryAndStore(mlClient, 30*time.Second, profileRepository, recommendationStore)
 	if activityRepository != nil {
-		processor := services.NewActivityProcessor(activityRepository, recommendationService)
+		processor := messaging.NewEventProcessor(services.NewActivityProcessor(activityRepository, recommendationService), recommendationService)
 		go func() {
 			rabbitURL := getenv("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/")
 			for ctx.Err() == nil {

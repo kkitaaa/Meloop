@@ -341,6 +341,21 @@ func (service *RecommendationService) RecordInteraction(ctx context.Context, use
 	return response, err
 }
 
+// InvalidateUser removes cached recommendations after a profile preference changes.
+func (service *RecommendationService) InvalidateUser(ctx context.Context, userID string) error {
+	parsedID, err := strconv.Atoi(userID)
+	if err != nil || parsedID < 1 {
+		return fmt.Errorf("invalid recommendation user id %q", userID)
+	}
+	service.cache.InvalidateUser(parsedID)
+	if cacheStore, ok := service.store.(RecommendationCacheStore); ok {
+		if err := cacheStore.InvalidateCachedForUser(ctx, userID); err != nil {
+			return fmt.Errorf("invalidate recommendation cache: %w", err)
+		}
+	}
+	return nil
+}
+
 func filterInteractions(interactions []models.Interaction, recommendationType string) []models.Interaction {
 	if recommendationType == "all" {
 		return interactions

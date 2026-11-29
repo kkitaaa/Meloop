@@ -26,6 +26,7 @@ type RecommendationCacheStore interface {
 	GetCached(ctx context.Context, key string) (CachedRecommendation, bool, error)
 	SetCached(ctx context.Context, key string, cached CachedRecommendation, ttl time.Duration) error
 	InvalidateCached(ctx context.Context, userID int) error
+	InvalidateCachedForUser(ctx context.Context, userID string) error
 }
 
 type RedisRecommendationStore struct {

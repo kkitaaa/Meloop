@@ -15,7 +15,6 @@ Su responsabilidad corresponde principalmente a:
 * Consumir los servicios proporcionados por el backend.
 * Mostrar los resultados obtenidos desde los servicios backend.
 * Utilizar HTTP/REST para las operaciones correspondientes.
-* Utilizar WebSockets para funcionalidades que requieren comunicación en tiempo real, como el chat.
 
 La aplicación Flutter no será responsable de implementar la lógica de negocio de los microservicios ni los algoritmos de Machine Learning.
 
@@ -27,7 +26,6 @@ El backend estará compuesto por un API Gateway y un conjunto de microservicios 
 Flutter
    │
    │ HTTP/REST
-   │ WebSockets
    ▼
 API Gateway
    │
@@ -37,7 +35,6 @@ API Gateway
    ├── post-service
    ├── music-service
    ├── media-service
-   ├── chat-service
    ├── gamification-service
    ├── recommendation-service
    ├── moderation-service
@@ -54,7 +51,6 @@ Entre sus responsabilidades se encuentran:
 * Publicaciones e interacciones.
 * Catálogo musical.
 * Archivos multimedia.
-* Chat.
 * Gamificación.
 * Recomendaciones.
 * Moderación.
@@ -109,7 +105,6 @@ La separación entre los componentes se mantiene mediante mecanismos de comunica
 └────────────┬────────────┘
              │
        HTTP/REST
-       WebSockets
              │
              ▼
 ┌─────────────────────────┐

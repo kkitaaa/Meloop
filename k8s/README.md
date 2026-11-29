@@ -107,7 +107,7 @@ kubectl logs deployment/recommendation-service -n meloop
 kubectl logs deployment/auth-service -n meloop
 ```
 
-Los manifests actuales no despliegan chat ni notificaciones WebSocket; la app solo intentará esa comprobación si se configura `WEBSOCKET_PATH` con una ruta real habilitada en el Gateway. No se debe interpretar una ruta WebSocket no configurada como una prueba exitosa.
+El Gateway no ofrece endpoints WebSocket. La app solo debe configurar `WEBSOCKET_PATH` cuando exista una ruta real habilitada en el Gateway; no se debe interpretar una ruta no configurada como una prueba exitosa.
 
 Para compilar staging/production, define una URL real del Gateway mediante `K8S_API_GATEWAY_URL_STAGING` / `K8S_API_GATEWAY_URL_PROD` o el host mediante `K8S_INGRESS_HOST_STAGING` / `K8S_INGRESS_HOST_PROD`. Production exige HTTPS; no hay un dominio público de producción configurado por estos manifests.
 

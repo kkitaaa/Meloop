@@ -34,7 +34,6 @@ func (m *mockPrivacyRepository) CreateDefault(ctx context.Context, userID string
 		VisibilidadPublicaciones:    models.VisibilidadPublico,
 		VisibilidadInteracciones:    models.VisibilidadPublico,
 		VisibilidadAmigos:           models.VisibilidadPublico,
-		RecepcionMensajes:           models.RecepcionTodos,
 		RecepcionSolicitudesAmistad: models.RecepcionTodos,
 	}
 
@@ -69,7 +68,6 @@ func TestGetPrivacy_Exitoso(t *testing.T) {
 				VisibilidadPerfil:           models.VisibilidadPublico,
 				VisibilidadPublicaciones:    models.VisibilidadAmigos,
 				VisibilidadInteracciones:    models.VisibilidadPrivado,
-				RecepcionMensajes:           models.RecepcionAmigos,
 				RecepcionSolicitudesAmistad: models.RecepcionTodos,
 			},
 		},
@@ -114,7 +112,6 @@ func TestUpdatePrivacy_Exitoso_ParcialConservaNoEnviados(t *testing.T) {
 				VisibilidadPerfil:           models.VisibilidadPublico,
 				VisibilidadPublicaciones:    models.VisibilidadPublico,
 				VisibilidadInteracciones:    models.VisibilidadPublico,
-				RecepcionMensajes:           models.RecepcionTodos,
 				RecepcionSolicitudesAmistad: models.RecepcionTodos,
 			},
 		},
@@ -138,9 +135,6 @@ func TestUpdatePrivacy_Exitoso_ParcialConservaNoEnviados(t *testing.T) {
 	if res.VisibilidadPublicaciones != models.VisibilidadPublico {
 		t.Errorf("se esperaba visibilidad_publicaciones 'PUBLICO', se obtuvo '%s'", res.VisibilidadPublicaciones)
 	}
-	if res.RecepcionMensajes != models.RecepcionTodos {
-		t.Errorf("se esperaba recepcion_mensajes 'TODOS', se obtuvo '%s'", res.RecepcionMensajes)
-	}
 }
 
 func TestUpdatePrivacy_Exitoso_MultiplesCampos(t *testing.T) {
@@ -153,13 +147,11 @@ func TestUpdatePrivacy_Exitoso_MultiplesCampos(t *testing.T) {
 	svc := services.NewPrivacyService(privacyRepo, userRepo)
 	visPub := models.VisibilidadAmigos
 	visInt := models.VisibilidadPrivado
-	recMsg := models.RecepcionAmigos
 	recSol := models.RecepcionNadie
 
 	req := &models.UpdatePrivacyRequest{
 		VisibilidadPublicaciones:    &visPub,
 		VisibilidadInteracciones:    &visInt,
-		RecepcionMensajes:           &recMsg,
 		RecepcionSolicitudesAmistad: &recSol,
 	}
 
@@ -173,9 +165,6 @@ func TestUpdatePrivacy_Exitoso_MultiplesCampos(t *testing.T) {
 	}
 	if res.VisibilidadInteracciones != models.VisibilidadPrivado {
 		t.Errorf("esperado PRIVADO, obtenido %s", res.VisibilidadInteracciones)
-	}
-	if res.RecepcionMensajes != models.RecepcionAmigos {
-		t.Errorf("esperado AMIGOS, obtenido %s", res.RecepcionMensajes)
 	}
 	if res.RecepcionSolicitudesAmistad != models.RecepcionNadie {
 		t.Errorf("esperado NADIE, obtenido %s", res.RecepcionSolicitudesAmistad)
@@ -210,14 +199,6 @@ func TestUpdatePrivacy_ValoresInvalidos(t *testing.T) {
 				return &models.UpdatePrivacyRequest{VisibilidadPublicaciones: &s}
 			}(),
 			targetField: "visibilidad_publicaciones",
-		},
-		{
-			name: "recepcion_mensajes invalida",
-			req: func() *models.UpdatePrivacyRequest {
-				s := "DESCONOCIDO"
-				return &models.UpdatePrivacyRequest{RecepcionMensajes: &s}
-			}(),
-			targetField: "recepcion_mensajes",
 		},
 		{
 			name: "recepcion_solicitudes invalida",

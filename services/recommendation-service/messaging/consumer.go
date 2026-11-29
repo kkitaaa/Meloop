@@ -2,6 +2,7 @@ package messaging
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,11 +22,46 @@ var activityRoutingKeys = []string{
 	"like.created",
 	"comment.created",
 	"post.created",
+	"music.preferences.changed",
 }
 
 type ActivityProcessor interface {
 	ProcessActivity(ctx context.Context, routingKey, messageID string, body []byte) error
 }
+
+type PreferenceInvalidator interface {
+	InvalidateUser(ctx context.Context, userID string) error
+}
+
+type eventProcessor struct {
+	activity    ActivityProcessor
+	invalidator PreferenceInvalidator
+}
+
+func NewEventProcessor(activity ActivityProcessor, invalidator PreferenceInvalidator) ActivityProcessor {
+	return eventProcessor{activity: activity, invalidator: invalidator}
+}
+func (p eventProcessor) ProcessActivity(ctx context.Context, routingKey, messageID string, body []byte) error {
+	if routingKey != "music.preferences.changed" {
+		return p.activity.ProcessActivity(ctx, routingKey, messageID, body)
+	}
+	var event struct {
+		UserID string `json:"user_id"`
+	}
+	if err := json.Unmarshal(body, &event); err != nil {
+		return permanentError{err}
+	}
+	if event.UserID == "" {
+		return permanentError{errors.New("music preference event missing user_id")}
+	}
+	return p.invalidator.InvalidateUser(ctx, event.UserID)
+}
+
+type permanentError struct{ err error }
+
+func (e permanentError) Error() string   { return e.err.Error() }
+func (e permanentError) Unwrap() error   { return e.err }
+func (e permanentError) Permanent() bool { return true }
 
 func Run(ctx context.Context, rabbitURL string, processor ActivityProcessor) error {
 	connection, err := amqp.Dial(rabbitURL)

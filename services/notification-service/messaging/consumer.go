@@ -25,7 +25,6 @@ var eventRoutingKeys = []string{
 	"comment.replied",
 	"friend.requested",
 	"friend.accepted",
-	"message.sent",
 	"report.created",
 	"moderation.action",
 	"user.level_up",
