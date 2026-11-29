@@ -262,7 +262,7 @@ Respuesta:
   "recommendations": [
     {
       "item_id": 7,
-      "score": 0.5,
+      "score": 1.0,
       "reason": "Ambos escuchan a Rock"
     },
     {
