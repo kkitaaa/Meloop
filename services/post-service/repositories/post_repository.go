@@ -16,7 +16,6 @@ var (
 	ErrPostNotOwned               = errors.New("no tienes permisos de autor sobre esta publicación")
 	ErrPostNotFoundOrUnauthorized = errors.New("publicación no encontrada o no tienes permisos de autor")
 	ErrAlreadyLiked               = errors.New("el usuario ya dio me gusta a esta publicación")
-	ErrPostNotFound               = errors.New("publicación no encontrada")
 )
 
 // Post representa una publicación basada estrictamente en el MER

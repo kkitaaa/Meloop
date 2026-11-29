@@ -25,13 +25,13 @@ func setupInteractionRoutes(protected *gin.RouterGroup, ctrl *controllers.Intera
 		usersGroup.GET("/me/saved", ctrl.GetSavedPosts) // Consultar lista de guardados (RF-23)[cite: 8]
 	}
 
-	savedGroup := router.Group("/v1/me", authMiddleware)
+	savedGroup := protected.Group("/v1/me")
 	{
 		savedGroup.GET("/saved", ctrl.GetSavedPosts)
 		savedGroup.POST("/saved", ctrl.SavePost)
 		savedGroup.DELETE("/saved/:id", ctrl.UnsavePost)
 	}
 
-	versionedPosts := router.Group("/v1/posts", authMiddleware)
+	versionedPosts := protected.Group("/v1/posts")
 	versionedPosts.POST("/:id/share", ctrl.SharePost)
 }
