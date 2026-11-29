@@ -31,6 +31,7 @@ var (
 	ErrTokenExpired       = errors.New("TOKEN_EXPIRED")
 	ErrTokenAlreadyUsed   = errors.New("TOKEN_ALREADY_USED")
 	ErrUserNotFound       = repositories.ErrUserNotFound
+	ErrAccountSuspended   = repositories.ErrAccountSuspended
 )
 
 // TooManyAttemptsError transporta el tiempo restante de bloqueo y el tipo de

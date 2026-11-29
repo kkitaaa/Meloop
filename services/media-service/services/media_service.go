@@ -37,7 +37,10 @@ func (e *ValidationError) Error() string {
 type MediaService interface {
 	CreatePresignedUpload(ctx context.Context, userID string, req *models.PresignedUploadRequest) (*models.PresignedUploadResponse, error)
 	VerifyMedia(ctx context.Context, objectKey string) (*models.VerifyMediaResponse, error)
+	ResolveProfileImageURLs(ctx context.Context, objectKeys []string) (map[string]string, error)
 }
+
+const profileImageURLTTL = 5 * time.Minute
 
 type mediaService struct {
 	storageRepo repositories.StorageRepository
@@ -170,6 +173,64 @@ func (s *mediaService) VerifyMedia(ctx context.Context, objectKey string) (*mode
 		ContentType: contentType,
 		SizeBytes:   size,
 	}, nil
+}
+
+// ResolveProfileImageURLs firma únicamente claves existentes de fotos de perfil. Las claves
+// inválidas, ausentes o de otro tipo de objeto se omiten del resultado.
+func (s *mediaService) ResolveProfileImageURLs(ctx context.Context, objectKeys []string) (map[string]string, error) {
+	if len(objectKeys) > models.MaxProfileImageURLBatch {
+		return nil, &ValidationError{
+			Field:   "object_keys",
+			Issue:   "too_many",
+			Message: "El lote no puede superar 50 claves de imagen de perfil",
+		}
+	}
+
+	urls := make(map[string]string)
+	seen := make(map[string]struct{}, len(objectKeys))
+	for _, rawKey := range objectKeys {
+		key := strings.TrimSpace(rawKey)
+		if key == "" {
+			continue
+		}
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		if !isProfileImageKey(key) {
+			continue
+		}
+
+		exists, _, contentType, err := s.storageRepo.ObjectExists(ctx, key)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrStorageUnreachable, err)
+		}
+		if !exists || !isValidImageContentType(contentType) {
+			continue
+		}
+
+		url, err := s.storageRepo.GeneratePresignedDownloadURL(ctx, key, profileImageURLTTL)
+		if err != nil {
+			return nil, fmt.Errorf("error al generar URL de descarga: %w", err)
+		}
+		urls[key] = url
+	}
+	return urls, nil
+}
+
+func isProfileImageKey(key string) bool {
+	if strings.Contains(key, "..") || strings.Contains(key, "\\") {
+		return false
+	}
+	parts := strings.Split(key, "/")
+	if len(parts) != 3 || parts[0] != "profiles" || strings.TrimSpace(parts[1]) == "" || strings.TrimSpace(parts[2]) == "" {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(parts[2]))
+	if ext != ".jpg" && ext != ".jpeg" && ext != ".png" {
+		return false
+	}
+	return strings.TrimSuffix(parts[2], filepath.Ext(parts[2])) != ""
 }
 
 func isValidImageContentType(ct string) bool {

@@ -1667,33 +1667,56 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
-  /friends/blocks/exclude:
-    post:
+  /v1/social/me/blocked:
+    get:
       tags: [Social]
-      operationId: excludeBlockedCandidates
-      summary: Excluir candidatos bloqueados
+      operationId: listOwnBlockedUsers
+      summary: Listar bloqueos propios por fecha descendente
       security:
         - bearerAuth: []
       x-required-roles: user
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ExcludeBlockedRequest'
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, default: 20}, description: Máximo efectivo de 50}
+        - {name: cursor, in: query, schema: {type: string}}
       responses:
         '200':
-          description: Candidatos filtrados
+          description: Página propia; next_cursor vacío indica el fin
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                properties:
+                  success: {type: boolean}
+                  next_cursor: {type: string}
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, username, avatar_url, blocked_at]
+                      properties:
+                        id: {type: string}
+                        username: {type: string}
+                        avatar_url: {type: string, nullable: true, description: URL firmada de descarga de la foto de perfil; null si no existe o no puede resolverse. Nunca expone la clave interna.}
+                        blocked_at: {type: string, format: date-time}
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/social/blocks/{userID}:
+    delete:
+      tags: [Social]
+      operationId: deleteOwnBlock
+      summary: Eliminar un bloqueo propio
+      security: [{bearerAuth: []}]
+      x-required-roles: user
+      parameters:
+        - {name: userID, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Bloqueo propio eliminado}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {description: No existe un bloqueo propio}
   /friends/suggestions:
     get:
       tags: [Social]
