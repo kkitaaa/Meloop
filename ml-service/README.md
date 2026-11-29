@@ -345,11 +345,10 @@ Si el usuario no tiene preferencias musicales suficientes, devuelve una lista va
 1. FastAPI valida la estructura de entrada mediante los modelos Pydantic.
 2. `UserPreferencesPipeline` normaliza texto (Unicode NFKC, espacios y minúsculas), elimina duplicados y genera matrices dispersas de características.
 3. Las características se representan con etiquetas como `genre:rock`, `artist:arctic monkeys` y `song:...`.
-4. `RecommendationModel` calcula similitud coseno y ordena los candidatos.
-4. `RecommendationModel` calcula la similitud coseno por categoría y combina los resultados con los pesos configurados. Las categorías sin señales en ambos perfiles se excluyen del promedio para no penalizar datos ausentes.
+4. `RecommendationModel` calcula similitud coseno por categoría y combina los resultados con los pesos configurados.
 5. El servicio devuelve IDs, puntuaciones, razones y metadatos con `meta.weights_used` y `meta.model_version`.
 
-Los pesos se aplican tanto a recomendaciones musicales como a compatibilidad de perfiles. Las interacciones se comparan mediante pares de tipo y objetivo, por lo que los candidatos pueden incluir una lista opcional `interactions`. Si no se envían señales comparables de una categoría, esta no aporta puntuación. En `/predict` sin candidatos, la respuesta sigue siendo demostrativa y sus puntuaciones sintéticas no representan un ranking del modelo.
+Los pesos se aplican tanto a recomendaciones musicales como a compatibilidad de perfiles. Las interacciones se comparan mediante pares de tipo y objetivo, por lo que los candidatos pueden incluir una lista opcional `interactions`. Una categoría solo participa cuando ambos perfiles contienen datos para compararla. Si ambos tienen datos pero no comparten características, su similitud para esa categoría es cero y el peso sí se incluye en el promedio. Si falta información en cualquiera de los dos perfiles, la categoría se excluye tanto del numerador como del denominador, porque la ausencia de datos no demuestra incompatibilidad. Las explicaciones musicales muestran únicamente preferencias compartidas y presentan las señales de interacción por separado. En `/predict` sin candidatos, la respuesta sigue siendo demostrativa y sus puntuaciones sintéticas no representan un ranking del modelo.
 
 El backend conserva la responsabilidad de obtener usuarios, aplicar reglas de negocio y seleccionar el catálogo elegible. El ML Service no consulta Supabase ni otros microservicios durante estas rutas.
 
