@@ -92,3 +92,25 @@ def test_recommend_catalog_allows_injecting_collaborative_scores():
 
     assert [item.item_id for item in recommendations] == [20, 10]
     assert [item.score for item in recommendations] == [1.0, 0.5]
+
+
+
+def test_zero_weight_category_is_not_in_compatibility_explanation():
+    model = RecommendationModel(
+        weights={
+            "genres": 1.0,
+            "artists": 0.0,
+            "songs": 0.0,
+            "interactions": 0.0,
+        }
+    )
+
+    result = model.compare_profiles(
+        [1],
+        [1],
+        ["artist:arctic monkeys"],
+    )
+
+    assert result.percentage == 0.0
+    assert result.matching_features == ()
+    assert result.reason == "No se encontraron preferencias musicales o sociales en común"
