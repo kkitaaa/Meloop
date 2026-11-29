@@ -1,6 +1,9 @@
 package controllers
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httputil"
@@ -13,10 +16,19 @@ import (
 	"github.com/meloop/services/common/logging"
 )
 
+// SignClientIP firma la IP resuelta por el Gateway para que Auth Service pueda
+// distinguirla de una cabecera aportada por el cliente.
+func SignClientIP(secret, clientIP string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(clientIP))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 // ProxyToService realiza un proxy inverso hacia un microservicio y maneja errores de comunicación
 func ProxyToService(targetEnvVar string, defaultTarget string, stripPrefix string) gin.HandlerFunc {
 	logger := logging.New("api-gateway")
 	target := os.Getenv(targetEnvVar)
+	internalGatewayToken := os.Getenv("INTERNAL_GATEWAY_TOKEN")
 	if target == "" {
 		target = defaultTarget
 	}
@@ -49,6 +61,19 @@ func ProxyToService(targetEnvVar string, defaultTarget string, stripPrefix strin
 
 	return func(c *gin.Context) {
 		originalPath := c.Request.URL.Path
+
+		// El Gateway resuelve la IP del cliente con sus proxies de confianza.
+		// Cualquier X-Client-IP aportada por el cliente se descarta. Solo se
+		// envía IP y firma cuando existe el secreto compartido con Auth Service;
+		// sin secreto el servicio usará la IP peer de la conexión.
+		c.Request.Header.Del("X-Client-IP")
+		c.Request.Header.Del("X-Client-IP-Signature")
+		if internalGatewayToken != "" {
+			if clientIP := c.ClientIP(); clientIP != "" {
+				c.Request.Header.Set("X-Client-IP", clientIP)
+				c.Request.Header.Set("X-Client-IP-Signature", SignClientIP(internalGatewayToken, clientIP))
+			}
+		}
 
 		c.Request.Header.Del("X-User-ID")
 		c.Request.Header.Del("X-User-Id")

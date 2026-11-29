@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -116,6 +118,7 @@ func (m *MockUserRepository) UpdateLastLogin(ctx context.Context, id string) err
 
 // MockSessionRepository provee almacenamiento temporal de sesiones en memoria
 type MockSessionRepository struct {
+	mu                 sync.Mutex
 	Sessions           map[string]*models.SessionUser
 	CreateFunc         func(ctx context.Context, token string, user *models.SessionUser, ttl time.Duration) error
 	GetFunc            func(ctx context.Context, token string) (*models.SessionUser, error)
@@ -133,6 +136,8 @@ func (m *MockSessionRepository) Create(ctx context.Context, token string, user *
 	if m.CreateFunc != nil {
 		return m.CreateFunc(ctx, token, user, ttl)
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.Sessions[token] = user
 	return nil
 }
@@ -141,6 +146,8 @@ func (m *MockSessionRepository) Get(ctx context.Context, token string) (*models.
 	if m.GetFunc != nil {
 		return m.GetFunc(ctx, token)
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return m.Sessions[token], nil
 }
 
@@ -150,6 +157,8 @@ func (m *MockSessionRepository) Renew(
 	userID string,
 	ttl time.Duration,
 ) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	user, exists := m.Sessions[token]
 	return exists && user != nil && user.ID == userID, nil
 }
@@ -158,6 +167,8 @@ func (m *MockSessionRepository) Delete(ctx context.Context, token string) error 
 	if m.DeleteFunc != nil {
 		return m.DeleteFunc(ctx, token)
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.Sessions, token)
 	return nil
 }
@@ -166,6 +177,8 @@ func (m *MockSessionRepository) DeleteByUserID(ctx context.Context, userID strin
 	if m.DeleteByUserIDFunc != nil {
 		return m.DeleteByUserIDFunc(ctx, userID)
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for k, v := range m.Sessions {
 		if v != nil && v.ID == userID {
 			delete(m.Sessions, k)
@@ -238,16 +251,145 @@ func (m *MockEmailService) SendPasswordRecoveryEmail(ctx context.Context, toEmai
 	return nil
 }
 
+// FakeLoginAttemptRepository reproduce el comportamiento del limitador para
+// pruebas unitarias que no usan Redis. Las pruebas de integración del límite
+// utilizan el repositorio Redis real.
+type FakeLoginAttemptRepository struct {
+	mu                  sync.Mutex
+	accountCounts       map[string]int
+	ipCounts            map[string]int
+	accountBlockedUntil map[string]time.Time
+	ipBlockedUntil      map[string]time.Time
+	accountLimit        int
+	ipLimit             int
+	block               time.Duration
+}
+
+func NewFakeLoginAttemptRepository(cfg *config.Config) *FakeLoginAttemptRepository {
+	accountLimit := cfg.LoginAccountThreshold
+	if accountLimit <= 0 {
+		accountLimit = 5
+	}
+	ipLimit := cfg.LoginIPThreshold
+	if ipLimit <= 0 {
+		ipLimit = 20
+	}
+	block := cfg.LoginBlockDuration
+	if block <= 0 {
+		block = 15 * time.Minute
+	}
+	return &FakeLoginAttemptRepository{
+		accountCounts:       make(map[string]int),
+		ipCounts:            make(map[string]int),
+		accountBlockedUntil: make(map[string]time.Time),
+		ipBlockedUntil:      make(map[string]time.Time),
+		accountLimit:        accountLimit,
+		ipLimit:             ipLimit,
+		block:               block,
+	}
+}
+
+func (f *FakeLoginAttemptRepository) decisionLocked(
+	now time.Time,
+	email string,
+	clientIP string,
+) *repositories.LoginAttemptDecision {
+	accountKey := repositories.HashLoginEmail(email)
+	ipKey := strings.TrimSpace(clientIP)
+	decision := &repositories.LoginAttemptDecision{}
+
+	accountUntil := f.accountBlockedUntil[accountKey]
+	ipUntil := f.ipBlockedUntil[ipKey]
+	if accountUntil.After(now) {
+		decision.AccountBlocked = true
+		decision.RetryAfter = accountUntil.Sub(now)
+	}
+	if ipUntil.After(now) {
+		decision.IPBlocked = true
+		if ipUntil.Sub(now) > decision.RetryAfter {
+			decision.RetryAfter = ipUntil.Sub(now)
+		}
+	}
+	decision.Blocked = decision.AccountBlocked || decision.IPBlocked
+	return decision
+}
+
+func (f *FakeLoginAttemptRepository) CheckBlocks(
+	_ context.Context,
+	email string,
+	clientIP string,
+) (*repositories.LoginAttemptDecision, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.decisionLocked(time.Now(), email, clientIP), nil
+}
+
+func (f *FakeLoginAttemptRepository) RecordFailure(
+	_ context.Context,
+	email string,
+	clientIP string,
+) (*repositories.LoginAttemptDecision, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := time.Now()
+	if active := f.decisionLocked(now, email, clientIP); active.Blocked {
+		return active, nil
+	}
+
+	accountKey := repositories.HashLoginEmail(email)
+	ipKey := strings.TrimSpace(clientIP)
+	f.accountCounts[accountKey]++
+	f.ipCounts[ipKey]++
+
+	decision := &repositories.LoginAttemptDecision{}
+	if f.accountCounts[accountKey] >= f.accountLimit {
+		f.accountBlockedUntil[accountKey] = now.Add(f.block)
+		decision.Blocked = true
+		decision.AccountBlocked = true
+		decision.NewAccountBlock = true
+		decision.RetryAfter = f.block
+	}
+	if f.ipCounts[ipKey] >= f.ipLimit {
+		f.ipBlockedUntil[ipKey] = now.Add(f.block)
+		decision.Blocked = true
+		decision.IPBlocked = true
+		decision.NewIPBlock = true
+		if f.block > decision.RetryAfter {
+			decision.RetryAfter = f.block
+		}
+	}
+	return decision, nil
+}
+
+func (f *FakeLoginAttemptRepository) ResetAccount(
+	_ context.Context,
+	email string,
+) (*repositories.LoginAttemptDecision, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	accountKey := repositories.HashLoginEmail(email)
+	if active := f.decisionLocked(time.Now(), email, ""); active.AccountBlocked {
+		return &repositories.LoginAttemptDecision{
+			Blocked:    true,
+			RetryAfter: active.RetryAfter,
+		}, nil
+	}
+	delete(f.accountCounts, accountKey)
+	delete(f.accountBlockedUntil, accountKey)
+	return &repositories.LoginAttemptDecision{}, nil
+}
+
 // TestApp encapsula una instancia aislada del servicio y su router Gin
 type TestApp struct {
-	Config       *config.Config
-	UserRepo     *MockUserRepository
-	SessionRepo  *MockSessionRepository
-	RecoveryRepo *MockPasswordRecoveryRepository
-	EmailService *MockEmailService
-	AuthService  services.AuthService
-	Controller   *controllers.AuthController
-	Router       *gin.Engine
+	Config        *config.Config
+	UserRepo      *MockUserRepository
+	SessionRepo   *MockSessionRepository
+	RecoveryRepo  *MockPasswordRecoveryRepository
+	EmailService  *MockEmailService
+	LoginAttempts *FakeLoginAttemptRepository
+	AuthService   services.AuthService
+	Controller    *controllers.AuthController
+	Router        *gin.Engine
 }
 
 func setupTestApp(t *testing.T) *TestApp {
@@ -266,7 +408,8 @@ func setupTestApp(t *testing.T) *TestApp {
 	recoveryRepo := NewMockPasswordRecoveryRepository()
 	emailService := NewMockEmailService()
 
-	authSrv := services.NewAuthService(cfg, userRepo, sessionRepo, recoveryRepo, emailService)
+	loginAttempts := NewFakeLoginAttemptRepository(cfg)
+	authSrv := services.NewAuthService(cfg, userRepo, sessionRepo, recoveryRepo, emailService, loginAttempts)
 	authCtrl := controllers.NewAuthController(authSrv)
 
 	router := gin.New()
@@ -285,14 +428,15 @@ func setupTestApp(t *testing.T) *TestApp {
 	}
 
 	return &TestApp{
-		Config:       cfg,
-		UserRepo:     userRepo,
-		SessionRepo:  sessionRepo,
-		RecoveryRepo: recoveryRepo,
-		EmailService: emailService,
-		AuthService:  authSrv,
-		Controller:   authCtrl,
-		Router:       router,
+		Config:        cfg,
+		UserRepo:      userRepo,
+		SessionRepo:   sessionRepo,
+		RecoveryRepo:  recoveryRepo,
+		EmailService:  emailService,
+		LoginAttempts: loginAttempts,
+		AuthService:   authSrv,
+		Controller:    authCtrl,
+		Router:        router,
 	}
 }
 

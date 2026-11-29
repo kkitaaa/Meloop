@@ -36,6 +36,10 @@ services:
       RECOMMENDATION_SERVICE_URL: http://recommendation-service:8087
       NOTIFICATION_SERVICE_URL: http://notification-service:8088
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      # Por defecto solo loopback: X-Forwarded-For del cliente no es confiable.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1,::1}
+      # Firma de X-Client-IP; debe coincidir con auth-service. Sobrescribir en producción.
+      INTERNAL_GATEWAY_TOKEN: ${INTERNAL_GATEWAY_TOKEN:-meloop-dev-gateway-token}
       RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
       MINIO_ENDPOINT: http://minio:9000
       SUPABASE_URL: ${SUPABASE_URL}
@@ -109,6 +113,11 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@host.docker.internal:5432/postgres?sslmode=disable}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      AUTH_LOGIN_MAX_ACCOUNT_FAILURES: ${AUTH_LOGIN_MAX_ACCOUNT_FAILURES:-5}
+      AUTH_LOGIN_MAX_IP_FAILURES: ${AUTH_LOGIN_MAX_IP_FAILURES:-20}
+      AUTH_LOGIN_WINDOW_MINUTES: ${AUTH_LOGIN_WINDOW_MINUTES:-15}
+      AUTH_LOGIN_BLOCK_MINUTES: ${AUTH_LOGIN_BLOCK_MINUTES:-15}
+      INTERNAL_GATEWAY_TOKEN: ${INTERNAL_GATEWAY_TOKEN:-meloop-dev-gateway-token}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
