@@ -323,6 +323,18 @@ func (s *PostService) blockedWith(ctx context.Context, userID string, candidateI
 	return s.blockedUsers.BlockedWith(ctx, userID, candidateIDs)
 }
 
+func (s *PostService) blockedWithFresh(ctx context.Context, userID string) ([]string, error) {
+	if s.blockedUsers == nil {
+		return nil, errors.New("blocked users provider is not configured")
+	}
+	if provider, ok := s.blockedUsers.(interface {
+		BlockedWithFresh(context.Context, string) ([]string, error)
+	}); ok {
+		return provider.BlockedWithFresh(ctx, userID)
+	}
+	return s.blockedUsers.BlockedWith(ctx, userID, nil)
+}
+
 // RF-20: Quitar Me gusta
 func (s *PostService) RemoveLike(ctx context.Context, postID string, userID string) error {
 	return s.repo.RemoveLike(ctx, postID, userID)
