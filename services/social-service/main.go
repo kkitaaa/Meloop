@@ -2,7 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/services/common/httpresponse"
@@ -25,7 +30,9 @@ func main() {
 func run() error {
 	logger := logging.New("social-service")
 	cfg := config.Load()
-	dbPool, err := repositories.InitDB(context.Background(), cfg.DatabaseURL)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	dbPool, err := repositories.InitDB(ctx, cfg.DatabaseURL)
 	if err != nil {
 		logger.Error("database_connection_failed", "component", "postgres")
 		return err
@@ -36,7 +43,12 @@ func run() error {
 	repository := repositories.NewFriendshipRepository(dbPool, cfg.RedisURL)
 	compatRepository := repositories.NewCompatibilityRepository(dbPool)
 	publisher := messaging.NewPublisher(cfg.RabbitMQURL)
-	go messaging.RunOutbox(context.Background(), publisher, repositories.NewOutboxRepository(dbPool))
+	outboxCtx, cancelOutbox := context.WithCancel(ctx)
+	outboxDone := make(chan struct{})
+	go func() {
+		defer close(outboxDone)
+		messaging.RunOutbox(outboxCtx, publisher, repositories.NewOutboxRepository(dbPool))
+	}()
 	service := services.NewFriendshipService(repository, publisher, compatRepository)
 	controller := controllers.NewFriendshipController(service)
 	authClient := client.NewAuthClient(cfg.AuthServiceURL)
@@ -47,9 +59,33 @@ func run() error {
 	routes.SetupInternalCountRoutes(router, controller, cfg.InternalServiceToken)
 
 	logger.Info("service_listening", "port", cfg.Port)
-	if err := router.Run(":" + cfg.Port); err != nil {
-		logger.Error("service_stopped", "component", "http")
-		return err
+	server := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
 	}
-	return nil
+	serverErrors := make(chan error, 1)
+	go func() {
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErrors <- err
+		}
+	}()
+
+	var runErr error
+	select {
+	case <-ctx.Done():
+	case runErr = <-serverErrors:
+	}
+
+	shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	if err := server.Shutdown(shutdownContext); err != nil && runErr == nil {
+		runErr = err
+	}
+	cancelShutdown()
+	cancelOutbox()
+	<-outboxDone
+	if runErr != nil {
+		logger.Error("service_stopped", "component", "http", "error", runErr)
+	}
+	return runErr
 }

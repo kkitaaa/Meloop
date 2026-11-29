@@ -6,6 +6,7 @@ import (
 
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/services/common/logging"
+	"github.com/meloop/services/common/outbox"
 )
 
 type commentOutboxStore interface {
@@ -37,8 +38,12 @@ func dispatchCommentOutbox(ctx context.Context, store commentOutboxStore, logger
 		return
 	}
 	for _, event := range events {
+		if ctx.Err() != nil {
+			return
+		}
 		if err := PublishOutboxEvent(event.RoutingKey, event.EventID, event.Payload); err != nil {
-			logger.Error("outbox_publish_failed", "event", event.RoutingKey, "event_id", event.EventID, "error", err)
+			logger.Error("outbox_publish_failed", "event", event.RoutingKey, "event_id", event.EventID,
+				"attempt", event.Attempts+1, "retry_in", outbox.RetryDelay(event.Attempts), "error", err)
 			if recordErr := store.RecordOutboxFailure(ctx, event.EventID, err.Error()); recordErr != nil {
 				logger.Error("outbox_failure_record_failed", "event_id", event.EventID, "error", recordErr)
 			}

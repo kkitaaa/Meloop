@@ -31,18 +31,6 @@ func (s *LikeService) AddLike(postID, userID string) (*models.Like, int, error) 
 		return nil, 0, err
 	}
 
-	err = messaging.PublishPostLiked(userID, postID)
-	if err != nil {
-		// Si RabbitMQ falla, deshacemos el like para evitar
-		// que quede guardado aunque la API responda error.
-		_ = s.repository.RemoveLike(postID, userID)
-
-		return nil, 0, fmt.Errorf(
-			"error publicando evento post.liked: %w",
-			err,
-		)
-	}
-
 	count := s.repository.CountLikes(postID)
 
 	return &like, count, nil

@@ -29,12 +29,6 @@ func (s *CommentLikeService) AddLike(commentID, userID string) (*models.CommentL
 		return nil, 0, err
 	}
 
-	err = messaging.PublishCommentLiked(userID, commentID)
-	if err != nil {
-		_ = s.repository.RemoveLike(commentID, userID)
-		return nil, 0, fmt.Errorf("error publicando evento comment.liked: %w", err)
-	}
-
 	count := s.repository.CountLikes(commentID)
 	return &like, count, nil
 }

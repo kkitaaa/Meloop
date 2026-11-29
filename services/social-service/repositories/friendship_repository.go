@@ -279,8 +279,8 @@ func insertFriendshipOutbox(ctx context.Context, tx pgx.Tx, routingKey string, r
 		return err
 	}
 	_, err = tx.Exec(ctx, `
-		INSERT INTO event_outbox (id_evento, routing_key, payload, proximo_intento)
-		VALUES ($1, $2, $3::jsonb, NOW())`, eventID, routingKey, payload)
+		INSERT INTO event_outbox (id_evento, productor, routing_key, payload, proximo_intento)
+		VALUES ($1, 'social-service', $2, $3::jsonb, NOW())`, eventID, routingKey, payload)
 	return err
 }
 

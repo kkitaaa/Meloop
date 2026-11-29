@@ -1,8 +1,10 @@
 package repositories
 
 import (
+	"encoding/json"
 	"errors"
 
+	"github.com/google/uuid"
 	"github.com/meloop/post-service/models"
 	"gorm.io/gorm"
 )
@@ -28,12 +30,30 @@ func NewPostgresCommentLikeRepository(db *gorm.DB) *PostgresCommentLikeRepositor
 }
 
 func (r *PostgresCommentLikeRepository) AddLike(like models.CommentLike) error {
-	var existing models.CommentLike
-	err := r.db.Where("id_comentario = ? AND id_usuario = ?", like.CommentID, like.UserID).First(&existing).Error
-	if err == nil {
-		return ErrLikeAlreadyExists
-	}
-	return r.db.Create(&like).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var existing models.CommentLike
+		err := tx.Where("id_comentario = ? AND id_usuario = ?", like.CommentID, like.UserID).First(&existing).Error
+		if err == nil {
+			return ErrLikeAlreadyExists
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if err := tx.Create(&like).Error; err != nil {
+			return err
+		}
+		eventID := uuid.NewString()
+		payload, err := json.Marshal(struct {
+			Event     string `json:"event"`
+			EventID   string `json:"event_id"`
+			UserID    string `json:"userId"`
+			CommentID string `json:"commentId"`
+		}{"CommentLiked", eventID, like.UserID, like.CommentID})
+		if err != nil {
+			return err
+		}
+		return insertGormOutbox(tx, "comment.liked", eventID, payload)
+	})
 }
 
 func (r *PostgresCommentLikeRepository) RemoveLike(commentID, userID string) error {

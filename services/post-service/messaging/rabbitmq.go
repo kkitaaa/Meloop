@@ -30,14 +30,6 @@ type CommentLikedEvent struct {
 	CommentID string `json:"commentId"`
 }
 
-// PostCreatedEvent define la estructura del evento (RF-16, REI-04)
-type PostCreatedEvent struct {
-	EventID   string `json:"event_id"`
-	UserID    string `json:"user_id"`
-	PostID    string `json:"post_id"`
-	CreatedAt string `json:"fecha"`
-}
-
 // CommentCreatedEvent define la estructura del evento (RF-21, RF-22)
 type CommentCreatedEvent struct {
 	EventID         string `json:"event_id"`
@@ -111,89 +103,8 @@ func publishPostEvent(eventName, routingKey, userID, postID string) error {
 	return nil
 }
 
-func PublishPostLiked(userID, postID string) error {
-	return publishPostEvent("PostLiked", "post.liked", userID, postID)
-}
-
 func PublishPostUnliked(userID, postID string) error {
 	return publishPostEvent("PostUnliked", "post.unliked", userID, postID)
-}
-
-// PublishPostCreated publica el evento de creación de post en RabbitMQ (RF-16, REI-04)
-func PublishPostCreated(userID, postID string) error {
-	logger := logging.New("post-service")
-
-	conn, err := amqp.Dial(rabbitURL())
-	if err != nil {
-		return fmt.Errorf("error conectando a RabbitMQ: %w", err)
-	}
-	defer conn.Close()
-
-	ch, err := conn.Channel()
-	if err != nil {
-		return fmt.Errorf("error creando canal: %w", err)
-	}
-	defer ch.Close()
-
-	if err = ch.ExchangeDeclare(exchange, exchangeType, true, false, false, false, nil); err != nil {
-		return fmt.Errorf("error declarando exchange: %w", err)
-	}
-
-	event := PostCreatedEvent{
-		EventID:   "evt-" + postID,
-		UserID:    userID,
-		PostID:    postID,
-		CreatedAt: time.Now().Format(time.RFC3339),
-	}
-
-	body, err := json.Marshal(event)
-	if err != nil {
-		return fmt.Errorf("error serializando evento: %w", err)
-	}
-
-	if err = ch.Publish(exchange, "post.created", false, false, amqp.Publishing{
-		ContentType:  "application/json",
-		DeliveryMode: amqp.Persistent,
-		Body:         body,
-	}); err != nil {
-		return fmt.Errorf("error publicando evento post.created: %w", err)
-	}
-
-	logger.Info("event_published", "event", "post.created", "payload_bytes", len(body))
-	return nil
-}
-
-func PublishCommentLiked(userID string, commentID string) error {
-	logger := logging.New("post-service")
-	conn, err := amqp.Dial(rabbitURL())
-	if err != nil {
-		return fmt.Errorf("error conectando a RabbitMQ: %w", err)
-	}
-	defer conn.Close()
-
-	ch, err := conn.Channel()
-	if err != nil {
-		return fmt.Errorf("error creando canal: %w", err)
-	}
-	defer ch.Close()
-
-	if err = ch.ExchangeDeclare(exchange, exchangeType, true, false, false, false, nil); err != nil {
-		return fmt.Errorf("error declarando exchange: %w", err)
-	}
-
-	eventID := uuid.NewString()
-	event := CommentLikedEvent{EventID: eventID, Event: "CommentLiked", UserID: userID, CommentID: commentID}
-	body, err := json.Marshal(event)
-	if err != nil {
-		return fmt.Errorf("error serializando evento: %w", err)
-	}
-
-	if err = publishConfirmed(ch, "comment.liked", eventID, body); err != nil {
-		return fmt.Errorf("error publicando evento comment liked: %w", err)
-	}
-
-	logger.Info("event_published", "event", "comment.liked", "payload_bytes", len(body))
-	return nil
 }
 
 func PublishCommentUnliked(userID string, commentID string) error {

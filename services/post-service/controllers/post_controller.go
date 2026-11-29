@@ -1,7 +1,6 @@
 package controllers
 
 import (
-	"log"
 	"net/http"
 	"strconv"
 
@@ -54,17 +53,7 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 		return
 	}
 
-	// 4. PUBLICAR EVENTO ASÍNCRONAMENTE (RNF-05, RF-16)
-	go func() {
-		// Nota: Si tu struct de base de datos usa otro nombre para el ID (ej: IdPublicacion),
-		// cambia post.ID por el nombre correcto.
-		err := messaging.PublishPostCreated(authorID, post.ID)
-		if err != nil {
-			log.Printf("[Alerta] El post %s fue creado, pero falló la publicación en RabbitMQ: %v", post.ID, err)
-		}
-	}()
-
-	// 5. Responder 201 Created con el objeto ya guardado
+	// El evento post.created se escribe en el Outbox dentro de la transacción del repositorio.
 	c.JSON(http.StatusCreated, post)
 }
 
@@ -195,13 +184,6 @@ func (ctrl *PostController) LikePost(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno al registrar el like"})
 		return
 	}
-
-	// Emitir evento a RabbitMQ de forma asíncrona
-	go func(uID, pID string) {
-		if pubErr := messaging.PublishPostLiked(uID, pID); pubErr != nil {
-			println("ERROR: No se pudo publicar el evento de Like en RabbitMQ:", pubErr.Error())
-		}
-	}(userID, postID)
 
 	c.JSON(http.StatusOK, gin.H{"message": "like registrado correctamente"})
 }

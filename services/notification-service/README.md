@@ -31,8 +31,10 @@ Messages are JSON. IDs accept camelCase or snake_case. Use `eventId` (or AMQP `M
 - `comment.replied`: `userId`, `replyToId` (or `parentCommentId`); the service looks up the parent interaction owner.
 - `friend.requested`: `sender_id`, `receiver_id`; the receiver is notified.
 - `friend.accepted`: `sender_id`, `receiver_id`; the original sender is notified.
+- `report.created`: `actor_id`, `recipient_id`; notifies the selected moderator.
+- `moderation.action`: `moderator_id`, `affected_user_id`; notifies the affected user.
 - `user.level_up` / `reward.unlocked`: `user_id`; that user is notified.
-- Other events: provide `recipientId` or the relevant `receiverId` / `affectedUserId`. Actor fields are `userId`, `actorId`, `senderId`, or `moderatorId`.
+- The moderation service currently has no report/action producer; the payloads above describe the consumer contract.
 
 Processed messages are acknowledged after the database write or when the matching preference is disabled. Invalid events and permanent database constraint failures are dead-lettered to `notification.events.dead`. Transient failures are forwarded to durable TTL retry queues with delays of 1, 5, and 30 seconds; retries use publisher confirms, and messages that exceed three attempts are dead-lettered.
 
@@ -68,6 +70,6 @@ Publish a test event to the `meloop.events` exchange with routing key `user.leve
 
 ## Producer delivery limit
 
-Post Service comment/reply events and Social Service friendship request/acceptance events are written to `event_outbox` in the same PostgreSQL transaction as the business change. Background dispatchers publish persistent messages with publisher confirms and mandatory routing, retrying failures after five seconds. The unique event ID makes redelivery idempotent.
+Post Service post creation, post likes, comment likes, comments, and replies, plus Social Service friendship requests and acceptances, are written to `event_outbox` in the same PostgreSQL transaction as the business change. Background dispatchers publish persistent messages with publisher confirms and mandatory routing, retrying failures with progressive delays. The unique event ID makes redelivery idempotent. Set `OUTBOX_MAX_RETRY_DELAY` to a Go duration such as `3m` to configure the retry ceiling; events remain pending after repeated failures.
 
-Post and comment likes use publisher confirms and mandatory routing with compensating rollback if publishing fails; they do not use the outbox. A process crash between the database write and publish remains a narrow delivery gap for likes.
+Social Service cancels its Outbox dispatcher on SIGINT/SIGTERM and waits for it to stop before closing the PostgreSQL pool.

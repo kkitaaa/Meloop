@@ -114,6 +114,34 @@ func TestProcessFriendAcceptedNotifiesOriginalSender(t *testing.T) {
 	}
 }
 
+func TestProcessReportCreatedUsesReporterAndRecipientContract(t *testing.T) {
+	repository := &fakeRepository{}
+	processor := NewProcessor(repository)
+	body := []byte(`{"actor_id":"reporter","recipient_id":"moderator"}`)
+
+	if err := processor.Process(context.Background(), "report.created", "report-event", body); err != nil {
+		t.Fatalf("Process() error = %v", err)
+	}
+	notification := repository.notifications[0]
+	if notification.Recipient != "moderator" || notification.Actor == nil || *notification.Actor != "reporter" || notification.PreferenceType != "ACCION_MODERACION" {
+		t.Fatalf("unexpected report notification: %+v", notification)
+	}
+}
+
+func TestProcessModerationActionUsesModeratorAndAffectedUserContract(t *testing.T) {
+	repository := &fakeRepository{}
+	processor := NewProcessor(repository)
+	body := []byte(`{"moderator_id":"moderator","affected_user_id":"affected"}`)
+
+	if err := processor.Process(context.Background(), "moderation.action", "moderation-event", body); err != nil {
+		t.Fatalf("Process() error = %v", err)
+	}
+	notification := repository.notifications[0]
+	if notification.Recipient != "affected" || notification.Actor == nil || *notification.Actor != "moderator" || notification.PreferenceType != "ACCION_MODERACION" {
+		t.Fatalf("unexpected moderation notification: %+v", notification)
+	}
+}
+
 func TestProcessCommentReplyResolvesParentCommentOwner(t *testing.T) {
 	repository := &fakeRepository{interactionOwner: "comment-owner"}
 	processor := NewProcessor(repository)

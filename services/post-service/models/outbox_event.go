@@ -4,6 +4,7 @@ import "time"
 
 type OutboxEvent struct {
 	EventID       string     `json:"event_id" gorm:"column:id_evento;primaryKey;type:uuid"`
+	Producer      string     `json:"producer" gorm:"column:productor;type:text;not null;default:post-service"`
 	RoutingKey    string     `json:"routing_key" gorm:"column:routing_key;type:text;not null"`
 	Payload       []byte     `json:"payload" gorm:"column:payload;type:jsonb;not null"`
 	CreatedAt     time.Time  `json:"created_at" gorm:"column:fecha_creacion;autoCreateTime"`
