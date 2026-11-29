@@ -28,8 +28,6 @@ tags:
     description: "Pendiente: el Gateway aún no enruta publicaciones, comentarios ni likes."
   - name: Música
     description: "Pendiente: no hay rutas de catálogo o reproducción musical en el Gateway."
-  - name: Chat
-    description: "Pendiente: no hay rutas REST de chat en el Gateway; el WebSocket se documentará aparte."
   - name: Notificaciones
     description: Consulta y gestión de notificaciones, además de las preferencias del usuario.
   - name: Gamificación
@@ -874,7 +872,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [SOLICITUD_AMISTAD, SOLICITUD_AMISTAD_ACEPTADA, LIKE, COMENTARIO, RESPUESTA, MENSAJE, SUBIDA_NIVEL, RECOMPENSA_DESBLOQUEADA, ACCION_MODERACION]
+            enum: [SOLICITUD_AMISTAD, SOLICITUD_AMISTAD_ACEPTADA, LIKE, COMENTARIO, RESPUESTA, SUBIDA_NIVEL, RECOMPENSA_DESBLOQUEADA, ACCION_MODERACION]
       requestBody:
         required: true
         content:
@@ -2251,8 +2249,12 @@ paths:
         - bearerAuth: []
       x-required-roles: user
       responses:
+        '200':
+          description: Operación completada correctamente
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /test/unauthorized:
     get:
       tags: [Administración]
@@ -2299,6 +2301,10 @@ paths:
         - bearerAuth: []
       x-required-roles: user
       responses:
+        '200':
+          description: Operación completada correctamente
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
   /test/panic:
@@ -2625,7 +2631,7 @@ components:
       properties:
         tipo_notificacion:
           type: string
-          enum: [SOLICITUD_AMISTAD, SOLICITUD_AMISTAD_ACEPTADA, LIKE, COMENTARIO, RESPUESTA, MENSAJE, SUBIDA_NIVEL, RECOMPENSA_DESBLOQUEADA, ACCION_MODERACION]
+          enum: [SOLICITUD_AMISTAD, SOLICITUD_AMISTAD_ACEPTADA, LIKE, COMENTARIO, RESPUESTA, SUBIDA_NIVEL, RECOMPENSA_DESBLOQUEADA, ACCION_MODERACION]
         habilitada:
           type: boolean
     UserModerationRequest:
@@ -2683,7 +2689,7 @@ components:
           format: int64
   responses:
     BadRequest:
-      description: Solicitud inválida
+      description: Error de validación
       content:
         application/json:
           schema:

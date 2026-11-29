@@ -20,7 +20,7 @@ Notification preferences remain managed through `GET` and `PATCH /users/me/notif
 
 ## Supported events
 
-The consumer binds `post.liked`, `comment.created`, `comment.commented`, `comment.replied`, `friend.requested`, `friend.accepted`, `message.sent`, `report.created`, `moderation.action`, `user.level_up`, and `reward.unlocked`.
+The consumer binds `post.liked`, `comment.created`, `comment.commented`, `comment.replied`, `friend.requested`, `friend.accepted`, `report.created`, `moderation.action`, `user.level_up`, and `reward.unlocked`.
 
 Messages are JSON. IDs accept camelCase or snake_case. Use `eventId` (or AMQP `MessageId`) as a unique event identifier when identical event bodies can represent different actions. If neither is present, the service derives a stable key from the event and payload.
 
