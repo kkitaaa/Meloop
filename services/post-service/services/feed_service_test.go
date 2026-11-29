@@ -202,7 +202,7 @@ func TestGetFeedFailsClosedWhenBlockedUsersUnavailable(t *testing.T) {
 	}
 }
 
-func TestGetFeedFailsWhenSharedSnapshotStoreIsUnavailable(t *testing.T) {
+func TestGetFeedUsesLocalSnapshotWhenSharedSnapshotStoreIsUnavailable(t *testing.T) {
 	now := time.Now()
 	repo := &feedRepositoryFake{
 		candidates: []repositories.FeedCandidate{
@@ -229,8 +229,20 @@ func TestGetFeedFailsWhenSharedSnapshotStoreIsUnavailable(t *testing.T) {
 		NewHTTPFeedRecommendationProvider(recommendationServer.URL, time.Second),
 	)
 
-	if _, err := service.GetFeed(context.Background(), "viewer", 1, ""); !errors.Is(err, ErrFeedSnapshotUnavailable) {
-		t.Fatalf("feed error = %v, want ErrFeedSnapshotUnavailable", err)
+	firstPage, err := service.GetFeed(context.Background(), "viewer", 1, "")
+	if err != nil {
+		t.Fatalf("get first page with unavailable Redis: %v", err)
+	}
+	if len(firstPage.Posts) != 1 || firstPage.Posts[0].ID != "post-a" || firstPage.NextCursor == "" {
+		t.Fatalf("first page = %+v, want post-a and a next cursor", firstPage)
+	}
+
+	secondPage, err := service.GetFeed(context.Background(), "viewer", 1, firstPage.NextCursor)
+	if err != nil {
+		t.Fatalf("get next page from local snapshot: %v", err)
+	}
+	if len(secondPage.Posts) != 1 || secondPage.Posts[0].ID != "post-b" {
+		t.Fatalf("second page = %+v, want post-b", secondPage)
 	}
 }
 
