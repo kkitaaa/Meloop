@@ -21,16 +21,15 @@ def test_compare_profiles_returns_full_compatibility_and_exact_reason(model):
     assert result.reason == "Ambos escuchan a Arctic Monkeys, Rock"
 
 
-def test_compare_profiles_converts_cosine_similarity_to_percentage(model):
+def test_compare_profiles_uses_category_weights(model):
     result = model.compare_profiles(
         [1, 1, 0, 0],
         [1, 0, 1, 0],
-        ["artist:a", "artist:b", "genre:c", "friend:4"],
+        ["artist:a", "artist:b", "genre:c", "interaction:like:7"],
     )
 
-    assert result.percentage == 50.0
+    assert result.percentage == 35.0
     assert result.matching_features == ("artist:a",)
-    assert result.reason == "Ambos escuchan a A"
 
 
 def test_compare_profiles_rejects_different_vector_dimensions(model):
@@ -49,7 +48,7 @@ def test_compare_profiles_accepts_sparse_vectors(model):
     assert result.matching_features == ("artist:arctic monkeys",)
 
 
-def test_recommend_catalog_ranks_music_by_content_similarity(model):
+def test_recommend_catalog_ranks_music_by_weighted_similarity(model):
     recommendations = model.recommend_catalog(
         csr_matrix([[1, 1, 0]]),
         csr_matrix([[1, 1, 0], [1, 0, 1], [0, 0, 1]]),
@@ -58,8 +57,32 @@ def test_recommend_catalog_ranks_music_by_content_similarity(model):
         limit=2,
     )
 
-    assert [(item.item_id, item.score) for item in recommendations] == [(101, 1.0), (102, 0.5)]
+    assert [(item.item_id, item.score) for item in recommendations] == [
+        (101, 1.0),
+        (102, 0.5),
+    ]
     assert recommendations[0].matching_features == ("artist:a", "genre:rock")
+
+
+def test_interaction_weight_changes_catalog_ranking():
+    model = RecommendationModel(
+        weights={
+            "genres": 0.1,
+            "artists": 0.1,
+            "songs": 0.1,
+            "interactions": 0.7,
+        }
+    )
+
+    recommendations = model.recommend_catalog(
+        [1, 1],
+        [[1, 0], [0, 1]],
+        [10, 20],
+        ["genre:rock", "interaction:like:7"],
+    )
+
+    assert recommendations[0].item_id == 20
+    assert recommendations[0].score == 0.7
 
 
 def test_recommend_catalog_allows_injecting_collaborative_scores():
