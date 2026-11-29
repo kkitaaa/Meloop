@@ -128,6 +128,14 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 	require.Equal(t, "edited post", persistedContent)
 
 	require.NoError(t, repository.DeletePost(ctx, post.ID, authorID))
-	err = db.QueryRowContext(ctx, `SELECT texto FROM publicacion WHERE id_publicacion = $1`, post.ID).Scan(&persistedContent)
-	require.ErrorIs(t, err, sql.ErrNoRows)
+	var deletedAt sql.NullTime
+	err = db.QueryRowContext(ctx, `
+		SELECT texto, deleted_at
+		FROM publicacion WHERE id_publicacion = $1
+	`, post.ID).Scan(&persistedContent, &deletedAt)
+	require.NoError(t, err)
+	require.Equal(t, "edited post", persistedContent)
+	require.True(t, deletedAt.Valid, "deleted post must retain its moderation tombstone")
+	_, err = repository.GetPostAuthorID(ctx, post.ID)
+	require.ErrorIs(t, err, sql.ErrNoRows, "deleted posts must remain unavailable to normal interactions")
 }
