@@ -67,7 +67,7 @@ func run(logger interface {
 	router := gin.New()
 	router.Use(logging.GinMiddleware(logging.New("moderation-service")))
 	router.Use(httpresponse.GinRecoveryWithLogger(logging.New("moderation-service")))
-	routes.SetupRoutes(router, controller, sanctionController, client.NewAuthClient(cfg.AuthServiceURL))
+	routes.SetupRoutes(router, controller, client.NewAuthClient(cfg.AuthServiceURL), sanctionController)
 
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
