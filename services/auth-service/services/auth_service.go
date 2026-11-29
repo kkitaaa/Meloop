@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -17,6 +16,7 @@ import (
 	"github.com/meloop/auth-service/models"
 	"github.com/meloop/auth-service/repositories"
 	"github.com/meloop/services/common/authz"
+	"github.com/meloop/services/common/logging"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -26,12 +26,54 @@ var (
 	ErrInvalidCredentials = errors.New("INVALID_CREDENTIALS")
 	ErrInvalidSession     = errors.New("INVALID_SESSION")
 	ErrTooManyAttempts    = errors.New("TOO_MANY_ATTEMPTS")
+	ErrLimiterUnavailable = errors.New("LIMITER_UNAVAILABLE")
 	ErrTokenNotFound      = errors.New("TOKEN_NOT_FOUND")
 	ErrTokenExpired       = errors.New("TOKEN_EXPIRED")
 	ErrTokenAlreadyUsed   = errors.New("TOKEN_ALREADY_USED")
 	ErrUserNotFound       = repositories.ErrUserNotFound
 	ErrAccountSuspended   = repositories.ErrAccountSuspended
 )
+
+// TooManyAttemptsError transporta el tiempo restante de bloqueo y el tipo de
+// bloqueo hasta el controlador, que debe emitir el encabezado Retry-After.
+type TooManyAttemptsError struct {
+	RetryAfter     time.Duration
+	AccountBlocked bool
+	IPBlocked      bool
+}
+
+func (e *TooManyAttemptsError) Error() string {
+	return ErrTooManyAttempts.Error()
+}
+
+// Is mantiene compatibilidad con errors.Is(err, ErrTooManyAttempts).
+func (e *TooManyAttemptsError) Is(target error) bool {
+	return target == ErrTooManyAttempts
+}
+
+var authLogger = logging.New("auth-service")
+
+// dummyPasswordHash es un hash bcrypt válido con bcrypt.DefaultCost. Se usa
+// para igualar el coste computacional cuando el correo no existe (RF-02).
+const dummyPasswordHash = "$2a$10$u5aTafv1cHntNLusF9sfju7Hbf5.xq07ehlxI7KslHfSK4rQIHsXW"
+
+func logNewLoginBlocks(decision *repositories.LoginAttemptDecision) {
+	if decision == nil || (!decision.NewAccountBlock && !decision.NewIPBlock) {
+		return
+	}
+	blockType := "ip"
+	if decision.NewAccountBlock && decision.NewIPBlock {
+		blockType = "account_and_ip"
+	} else if decision.NewAccountBlock {
+		blockType = "account"
+	}
+	authLogger.Info(
+		"login_block_created",
+		"block_type", blockType,
+		"duration_seconds", decision.RetryAfter.Seconds(),
+		"duration_ms", decision.RetryAfter.Milliseconds(),
+	)
+}
 
 type ValidationError struct {
 	Field   string `json:"field"`
@@ -45,7 +87,7 @@ func (e *ValidationError) Error() string {
 
 type AuthService interface {
 	Register(ctx context.Context, req *models.RegisterRequest) (*models.RegisterResponse, error)
-	Login(ctx context.Context, req *models.LoginRequest) (*models.LoginResponse, error)
+	Login(ctx context.Context, req *models.LoginRequest, clientIP string) (*models.LoginResponse, error)
 	Logout(ctx context.Context, token string) error
 	ValidateSession(ctx context.Context, token string) (*models.SessionUser, error)
 	GetRoleByID(ctx context.Context, userID string) (string, error)
@@ -56,13 +98,12 @@ type AuthService interface {
 }
 
 type authService struct {
-	config       *config.Config
-	repo         repositories.UserRepository
-	sessionRepo  repositories.SessionRepository
-	recoveryRepo repositories.PasswordRecoveryRepository
-	emailService EmailService
-	failedLogins map[string]int
-	failedMu     sync.Mutex
+	config        *config.Config
+	repo          repositories.UserRepository
+	sessionRepo   repositories.SessionRepository
+	recoveryRepo  repositories.PasswordRecoveryRepository
+	emailService  EmailService
+	loginAttempts repositories.LoginAttemptRepository
 }
 
 func NewAuthService(
@@ -71,14 +112,15 @@ func NewAuthService(
 	sessionRepo repositories.SessionRepository,
 	recoveryRepo repositories.PasswordRecoveryRepository,
 	emailService EmailService,
+	loginAttempts repositories.LoginAttemptRepository,
 ) AuthService {
 	return &authService{
-		config:       cfg,
-		repo:         repo,
-		sessionRepo:  sessionRepo,
-		recoveryRepo: recoveryRepo,
-		emailService: emailService,
-		failedLogins: make(map[string]int),
+		config:        cfg,
+		repo:          repo,
+		sessionRepo:   sessionRepo,
+		recoveryRepo:  recoveryRepo,
+		emailService:  emailService,
+		loginAttempts: loginAttempts,
 	}
 }
 
@@ -196,7 +238,51 @@ func isUniqueViolation(err error) bool {
 	return strings.Contains(errStr, "23505") || strings.Contains(errStr, "unique constraint") || strings.Contains(errStr, "duplicate key")
 }
 
-func (s *authService) Login(ctx context.Context, req *models.LoginRequest) (*models.LoginResponse, error) {
+func limiterError(err error) error {
+	if errors.Is(err, repositories.ErrLoginLimiterUnavailable) {
+		return ErrLimiterUnavailable
+	}
+	return fmt.Errorf("login attempt storage: %w", err)
+}
+
+func tooManyAttemptsError(decision *repositories.LoginAttemptDecision) error {
+	return &TooManyAttemptsError{
+		RetryAfter:     decision.RetryAfter,
+		AccountBlocked: decision.AccountBlocked,
+		IPBlocked:      decision.IPBlocked,
+	}
+}
+
+// recordFailedLogin contabiliza el fallo en Redis. El fallo que alcanza el
+// umbral crea el bloqueo y se registra en logs, pero sigue respondiendo 401;
+// el siguiente intento ya encontrará el bloqueo activo y responderá 429.
+func (s *authService) recordFailedLogin(ctx context.Context, email, clientIP string) (*models.LoginResponse, error) {
+	decision, err := s.loginAttempts.RecordFailure(ctx, email, clientIP)
+	if err != nil {
+		return nil, limiterError(err)
+	}
+	if decision.Blocked {
+		logNewLoginBlocks(decision)
+		if decision.NewAccountBlock || decision.NewIPBlock {
+			return nil, ErrInvalidCredentials
+		}
+		return nil, tooManyAttemptsError(decision)
+	}
+	return nil, ErrInvalidCredentials
+}
+
+// discardSession evita dejar una sesión creada si la finalización del login falla.
+func (s *authService) discardSession(ctx context.Context, token string) {
+	if err := s.sessionRepo.Delete(ctx, token); err != nil {
+		authLogger.Warn("login_session_cleanup_failed", "error", err)
+	}
+}
+
+func (s *authService) Login(
+	ctx context.Context,
+	req *models.LoginRequest,
+	clientIP string,
+) (*models.LoginResponse, error) {
 	if req.Email == "" {
 		return nil, &ValidationError{Field: "email", Issue: "required", Message: "El correo electrónico es obligatorio"}
 	}
@@ -204,17 +290,16 @@ func (s *authService) Login(ctx context.Context, req *models.LoginRequest) (*mod
 		return nil, &ValidationError{Field: "password", Issue: "required", Message: "La contraseña es obligatoria"}
 	}
 
-	emailKey := strings.ToLower(strings.TrimSpace(req.Email))
-
-	s.failedMu.Lock()
-	if s.failedLogins == nil {
-		s.failedLogins = make(map[string]int)
+	// RF-02: comprobar ambos bloqueos antes de consultar la cuenta o validar
+	// la contraseña. Con bloqueo activo, una contraseña correcta también se
+	// rechaza con 429.
+	decision, err := s.loginAttempts.CheckBlocks(ctx, req.Email, clientIP)
+	if err != nil {
+		return nil, limiterError(err)
 	}
-	if s.failedLogins[emailKey] >= 5 {
-		s.failedMu.Unlock()
-		return nil, ErrTooManyAttempts
+	if decision.Blocked {
+		return nil, tooManyAttemptsError(decision)
 	}
-	s.failedMu.Unlock()
 
 	usuario, err := s.repo.GetByEmail(ctx, req.Email)
 	if err != nil {
@@ -222,32 +307,31 @@ func (s *authService) Login(ctx context.Context, req *models.LoginRequest) (*mod
 	}
 
 	if usuario == nil {
-		// Run dummy comparison to prevent timing attacks
-		_ = bcrypt.CompareHashAndPassword([]byte("$2a$10$dummyhashplaceholderforsecurityreasonsinfo"), []byte(req.Password))
-		s.failedMu.Lock()
-		s.failedLogins[emailKey]++
-		s.failedMu.Unlock()
-		return nil, ErrInvalidCredentials
+		// Mismo coste bcrypt que una contraseña real para no revelar si la cuenta existe.
+		_ = bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(req.Password))
+		return s.recordFailedLogin(ctx, req.Email, clientIP)
 	}
 
 	err = bcrypt.CompareHashAndPassword([]byte(usuario.ContrasenaHash), []byte(req.Password))
 	if err != nil {
-		s.failedMu.Lock()
-		s.failedLogins[emailKey]++
-		s.failedMu.Unlock()
-		return nil, ErrInvalidCredentials
+		return s.recordFailedLogin(ctx, req.Email, clientIP)
 	}
-
-	s.failedMu.Lock()
-	delete(s.failedLogins, emailKey)
-	s.failedMu.Unlock()
 
 	if err := s.repo.UpdateLastLogin(ctx, usuario.IDUsuario); err != nil {
 		return nil, fmt.Errorf("failed to update last login: %w", err)
 	}
 
-	token, err := generateSessionToken()
+	// Revisión final antes de autorizar: otro intento concurrente pudo crear
+	// un bloqueo mientras se validaban las credenciales.
+	finalCheck, err := s.loginAttempts.CheckBlocks(ctx, req.Email, clientIP)
+	if err != nil {
+		return nil, limiterError(err)
+	}
+	if finalCheck.Blocked {
+		return nil, tooManyAttemptsError(finalCheck)
+	}
 
+	token, err := generateSessionToken()
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate session token: %w", err)
 	}
@@ -258,9 +342,21 @@ func (s *authService) Login(ctx context.Context, req *models.LoginRequest) (*mod
 		Email:    usuario.Correo,
 	}
 
-	err = s.sessionRepo.Create(ctx, token, sessionUser, s.config.SessionTTL)
-	if err != nil {
+	if err := s.sessionRepo.Create(ctx, token, sessionUser, s.config.SessionTTL); err != nil {
 		return nil, fmt.Errorf("failed to save session in redis: %w", err)
+	}
+
+	// Finalización condicional y atómica: comprueba de nuevo ambos bloqueos y
+	// borra solo la ventana de cuenta. No elimina bloqueos creados entre la
+	// revisión final y este momento, y no modifica la ventana por IP.
+	finalizeDecision, err := s.loginAttempts.FinalizeLogin(ctx, req.Email, clientIP)
+	if err != nil {
+		s.discardSession(ctx, token)
+		return nil, limiterError(err)
+	}
+	if finalizeDecision.Blocked {
+		s.discardSession(ctx, token)
+		return nil, tooManyAttemptsError(finalizeDecision)
 	}
 
 	expiresInSeconds := int(s.config.SessionTTL.Seconds())

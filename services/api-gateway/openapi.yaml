@@ -122,6 +122,8 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/LoginLimiterUnavailable'
   /auth/password-recovery:
     post:
       tags: [Auth]
@@ -2775,7 +2777,15 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     TooManyRequests:
-      description: Límite de solicitudes excedido
+      description: Límite de intentos fallidos excedido; la cuenta o la IP está bloqueada 15 minutos
+      headers:
+        Retry-After:
+          description: Segundos restantes hasta que finalice el bloqueo (se usa el mayor entre cuenta e IP)
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          example: 900
       content:
         application/json:
           schema:
@@ -2785,7 +2795,19 @@ components:
             data: null
             error:
               code: TOO_MANY_REQUESTS
-              message: Demasiados intentos fallidos de inicio de sesión. Cuenta bloqueada temporalmente.
+              message: Demasiados intentos fallidos de inicio de sesión. Cuenta o dirección IP bloqueadas temporalmente.
+    LoginLimiterUnavailable:
+      description: Redis no está disponible; el login no se procesa y no se aplica fallback en memoria
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            data: null
+            error:
+              code: SERVICE_UNAVAILABLE
+              message: Servicio de autenticación no disponible temporalmente
     InternalError:
       description: Error interno del servidor
       content:
