@@ -28,7 +28,7 @@ def test_compare_profiles_uses_category_weights(model):
         ["artist:a", "artist:b", "genre:c", "interaction:like:7"],
     )
 
-    assert result.percentage == 35.36
+    assert result.percentage == 70.71
     assert result.matching_features == ("artist:a",)
 
 
@@ -75,14 +75,14 @@ def test_interaction_weight_changes_catalog_ranking():
     )
 
     recommendations = model.recommend_catalog(
-        [1, 1],
-        [[1, 0], [0, 1]],
+        [1, 1, 0],
+        [[1, 0, 1], [0, 1, 0]],
         [10, 20],
-        ["genre:rock", "interaction:like:7"],
+        ["genre:rock", "interaction:like:7", "interaction:comment:8"],
     )
 
     assert recommendations[0].item_id == 20
-    assert recommendations[0].score == 0.875
+    assert recommendations[0].score == 1.0
 
 
 def test_recommend_catalog_allows_injecting_collaborative_scores():
@@ -92,7 +92,6 @@ def test_recommend_catalog_allows_injecting_collaborative_scores():
 
     assert [item.item_id for item in recommendations] == [20, 10]
     assert [item.score for item in recommendations] == [1.0, 0.5]
-
 
 
 def test_zero_weight_category_is_not_in_compatibility_explanation():
@@ -114,3 +113,17 @@ def test_zero_weight_category_is_not_in_compatibility_explanation():
     assert result.percentage == 0.0
     assert result.matching_features == ()
     assert result.reason == "No se encontraron preferencias musicales o sociales en común"
+
+
+
+def test_missing_category_data_is_excluded_from_weighted_average():
+    model = RecommendationModel()
+
+    result = model.compare_profiles(
+        [1, 1],
+        [1, 0],
+        ["genre:rock", "artist:arctic monkeys"],
+    )
+
+    assert result.percentage == 100.0
+    assert result.matching_features == ("genre:rock",)
