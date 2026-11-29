@@ -66,8 +66,8 @@ func TestSearchRejectsInvalidPagination(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/v1/music/search?q=hello&offset=1001", nil)
 	router.ServeHTTP(response, request)
 
-	if response.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", response.Code)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "INVALID_PARAMETER") {
+		t.Fatalf("got %d %s, want 400 INVALID_PARAMETER", response.Code, response.Body.String())
 	}
 }
 
@@ -80,8 +80,8 @@ func TestDetailRejectsInvalidSpotifyID(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/v1/music/tracks/not-a-spotify-id", nil)
 	router.ServeHTTP(response, request)
 
-	if response.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", response.Code)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "INVALID_PARAMETER") {
+		t.Fatalf("got %d %s, want 400 INVALID_PARAMETER", response.Code, response.Body.String())
 	}
 }
 
@@ -149,6 +149,7 @@ func TestDetailReturnsContractErrors(t *testing.T) {
 		{&services.SpotifyAPIError{StatusCode: http.StatusTooManyRequests, RetryAfter: "7"}, http.StatusServiceUnavailable, "MUSIC_RATE_LIMITED"},
 		{context.DeadlineExceeded, http.StatusServiceUnavailable, "MUSIC_UNAVAILABLE"},
 	}
+
 	for _, tc := range cases {
 		router := gin.New()
 		routes.SetupRoutes(router, controllers.NewMusicController(fakeCatalog{err: tc.err}))
@@ -160,6 +161,25 @@ func TestDetailReturnsContractErrors(t *testing.T) {
 		}
 		if tc.code == "MUSIC_RATE_LIMITED" && response.Header().Get("Retry-After") != "7" {
 			t.Errorf("missing Retry-After: %v", response.Header())
+		}
+	}
+
+}
+
+func TestSearchReturnsUnavailableForProviderFailures(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, failure := range []error{context.DeadlineExceeded, &services.SpotifyAPIError{StatusCode: http.StatusBadGateway}} {
+		router := gin.New()
+		routes.SetupRoutes(router, controllers.NewMusicController(fakeCatalog{err: failure}))
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/v1/music/search?q=hello", nil)
+		request.Header.Set("X-Request-ID", "music-test-123")
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "MUSIC_UNAVAILABLE") {
+			t.Errorf("error %v: got %d %s", failure, response.Code, response.Body.String())
+		}
+		if response.Header().Get("X-Request-ID") != "music-test-123" {
+			t.Errorf("request ID = %q", response.Header().Get("X-Request-ID"))
 		}
 	}
 }

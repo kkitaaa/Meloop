@@ -30,6 +30,7 @@ class ApiException implements Exception {
 }
 
 class ApiClient implements PostPublisher {
+  static const _musicReceiveTimeout = Duration(seconds: 45);
   final http.Client _httpClient;
   final Dio _dio;
   final Duration _timeout;
@@ -635,6 +636,7 @@ class ApiClient implements PostPublisher {
         path,
         queryParameters: queryParameters.isEmpty ? null : queryParameters,
         cancelToken: cancelToken,
+        options: Options(receiveTimeout: _musicReceiveTimeout),
       );
       final body = response.data;
       if (body is! Map<String, dynamic>) {
@@ -727,7 +729,11 @@ class ApiClient implements PostPublisher {
     try {
       final response = switch (method) {
         'GET' => await _dio.get<Object?>(path),
-        'POST' => await _dio.post<Object?>(path, data: data),
+        'POST' => await _dio.post<Object?>(
+          path,
+          data: data,
+          options: Options(receiveTimeout: _musicReceiveTimeout),
+        ),
         'DELETE' => await _dio.delete<Object?>(path, data: data),
         _ => throw ArgumentError.value(method, 'method'),
       };

@@ -185,6 +185,7 @@ void main() {
         final dio = Dio();
         dio.httpClientAdapter = _DioMockAdapter((options) {
           expect(options.headers['Authorization'], isNull);
+          expect(options.receiveTimeout, const Duration(seconds: 45));
           if (options.uri.path == '/v1/music/search') {
             expect(options.method, 'GET');
             expect(options.uri.queryParameters, {
@@ -274,6 +275,23 @@ void main() {
         dio.close(force: true);
       },
     );
+
+    test('only preference writes use the longer music timeout', () async {
+      final dio = Dio();
+      dio.httpClientAdapter = _DioMockAdapter((options) {
+        expect(
+          options.receiveTimeout,
+          Duration(seconds: options.method == 'POST' ? 45 : 10),
+        );
+        return ResponseBody.fromString('', 204);
+      });
+      final client = ApiClient(dio: dio);
+      await client.getMusicPreferences();
+      await client.addMusicPreference(type: 'track', itemId: 'id', name: 'Song');
+      await client.removeMusicPreference(type: 'track', itemId: 'id');
+      client.close();
+      dio.close(force: true);
+    });
 
     test('parses normalized music results and empty artwork', () async {
       final dio = Dio();

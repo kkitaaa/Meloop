@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,7 +20,19 @@ const (
 	spotifyAPIURL   = "https://api.spotify.com/v1"
 	spotifyTokenURL = "https://accounts.spotify.com/api/token"
 	maxResponseSize = 4 << 20
+	spotifyTimeout  = 5 * time.Second
 )
+
+type requestIDKey struct{}
+
+func WithRequestID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, requestIDKey{}, id)
+}
+
+func requestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
 
 type SpotifyAPIError struct {
 	StatusCode int
@@ -48,8 +61,9 @@ type spotifyClient struct {
 	apiURL       string
 	tokenURL     string
 
-	tokenMu sync.Mutex
-	token   spotifyAccessToken
+	tokenMu   sync.Mutex
+	tokenGate chan struct{}
+	token     spotifyAccessToken
 }
 
 type SpotifyCatalog struct {
@@ -67,9 +81,10 @@ func NewSpotifyCatalog(cfg config.Config) (*SpotifyCatalog, error) {
 			clientID:     cfg.SpotifyClientID,
 			clientSecret: cfg.SpotifyClientSecret,
 			market:       cfg.SpotifyMarket,
-			httpClient:   &http.Client{Timeout: 12 * time.Second},
+			httpClient:   &http.Client{Timeout: spotifyTimeout},
 			apiURL:       spotifyAPIURL,
 			tokenURL:     spotifyTokenURL,
+			tokenGate:    make(chan struct{}, 1),
 		},
 	}, nil
 }
@@ -130,69 +145,72 @@ func (c *spotifyClient) get(
 	path string,
 	params url.Values,
 ) (map[string]any, error) {
-	for attempt := 0; attempt < 2; attempt++ {
-		token, err := c.accessToken(ctx)
-		if err != nil {
-			return nil, err
-		}
-
-		endpoint, err := url.JoinPath(c.apiURL, path)
-		if err != nil {
-			return nil, err
-		}
-		requestURL, err := url.Parse(endpoint)
-		if err != nil {
-			return nil, err
-		}
-		requestURL.RawQuery = params.Encode()
-
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
-		if err != nil {
-			return nil, err
-		}
-		request.Header.Set("Authorization", "Bearer "+token)
-
-		response, err := c.httpClient.Do(request)
-		if err != nil {
-			return nil, err
-		}
-
-		if response.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			_ = response.Body.Close()
-			c.invalidateToken(token)
-			continue
-		}
-		if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-			apiErr := &SpotifyAPIError{
-				StatusCode: response.StatusCode,
-				RetryAfter: response.Header.Get("Retry-After"),
-			}
-			_ = response.Body.Close()
-			return nil, apiErr
-		}
-
-		var result map[string]any
-		decodeErr := json.NewDecoder(io.LimitReader(response.Body, maxResponseSize)).Decode(&result)
-		closeErr := response.Body.Close()
-		if decodeErr != nil {
-			return nil, fmt.Errorf("decode Spotify response: %w", decodeErr)
-		}
-		if closeErr != nil {
-			return nil, fmt.Errorf("close Spotify response: %w", closeErr)
-		}
-		return result, nil
+	token, err := c.accessToken(ctx)
+	if err != nil {
+		return nil, err
 	}
 
-	return nil, errors.New("Spotify authorization failed after token refresh")
+	endpoint, err := url.JoinPath(c.apiURL, path)
+	if err != nil {
+		return nil, err
+	}
+	requestURL, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	requestURL.RawQuery = params.Encode()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+
+	started := time.Now()
+	response, err := c.do(request)
+	if err != nil {
+		return nil, err
+	}
+
+	if response.StatusCode == http.StatusUnauthorized {
+		c.invalidateToken(token)
+	}
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		apiErr := &SpotifyAPIError{
+			StatusCode: response.StatusCode,
+			RetryAfter: response.Header.Get("Retry-After"),
+		}
+		_ = response.Body.Close()
+		return nil, apiErr
+	}
+
+	var result map[string]any
+	decodeErr := json.NewDecoder(io.LimitReader(response.Body, maxResponseSize)).Decode(&result)
+	closeErr := response.Body.Close()
+	if decodeErr != nil {
+		searchLogger.Warn("spotify_response_invalid", "request_id", requestID(ctx), "endpoint", request.URL.Path, "duration_ms", time.Since(started).Milliseconds())
+		return nil, fmt.Errorf("decode Spotify response: %w", decodeErr)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("close Spotify response: %w", closeErr)
+	}
+	return result, nil
 }
 
 func (c *spotifyClient) accessToken(ctx context.Context) (string, error) {
-	c.tokenMu.Lock()
-	defer c.tokenMu.Unlock()
-
-	if c.token.value != "" && time.Now().Before(c.token.expiresAt) {
-		return c.token.value, nil
+	select {
+	case c.tokenGate <- struct{}{}:
+		defer func() { <-c.tokenGate }()
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
+	c.tokenMu.Lock()
+	if c.token.value != "" && time.Now().Before(c.token.expiresAt) {
+		token := c.token.value
+		c.tokenMu.Unlock()
+		return token, nil
+	}
+	c.tokenMu.Unlock()
 
 	form := url.Values{"grant_type": {"client_credentials"}}
 	request, err := http.NewRequestWithContext(
@@ -207,7 +225,8 @@ func (c *spotifyClient) accessToken(ctx context.Context) (string, error) {
 	request.SetBasicAuth(c.clientID, c.clientSecret)
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	response, err := c.httpClient.Do(request)
+	started := time.Now()
+	response, err := c.do(request)
 	if err != nil {
 		return "", err
 	}
@@ -221,9 +240,11 @@ func (c *spotifyClient) accessToken(ctx context.Context) (string, error) {
 
 	var tokenResponse spotifyTokenResponse
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&tokenResponse); err != nil {
+		searchLogger.Warn("spotify_response_invalid", "request_id", requestID(ctx), "endpoint", request.URL.Path, "duration_ms", time.Since(started).Milliseconds())
 		return "", fmt.Errorf("decode Spotify token response: %w", err)
 	}
 	if tokenResponse.AccessToken == "" || tokenResponse.ExpiresIn <= 0 {
+		searchLogger.Warn("spotify_response_invalid", "request_id", requestID(ctx), "endpoint", request.URL.Path, "duration_ms", time.Since(started).Milliseconds())
 		return "", errors.New("Spotify returned an invalid access token response")
 	}
 
@@ -231,11 +252,63 @@ func (c *spotifyClient) accessToken(ctx context.Context) (string, error) {
 	if cacheDuration <= 0 {
 		cacheDuration = time.Duration(tokenResponse.ExpiresIn) * time.Second / 2
 	}
+	c.tokenMu.Lock()
 	c.token = spotifyAccessToken{
 		value:     tokenResponse.AccessToken,
 		expiresAt: time.Now().Add(cacheDuration),
 	}
-	return c.token.value, nil
+	c.tokenMu.Unlock()
+	return tokenResponse.AccessToken, nil
+}
+
+func (c *spotifyClient) do(request *http.Request) (*http.Response, error) {
+	delays := [...]time.Duration{200 * time.Millisecond, 600 * time.Millisecond}
+	for attempt := 0; ; attempt++ {
+		if attempt > 0 && request.GetBody != nil {
+			body, err := request.GetBody()
+			if err != nil {
+				return nil, fmt.Errorf("recreate Spotify request body: %w", err)
+			}
+			request = request.Clone(request.Context())
+			request.Body = body
+		}
+		started := time.Now()
+		response, err := c.httpClient.Do(request)
+		if err == nil && response.StatusCode >= 200 && response.StatusCode < 300 {
+			return response, nil
+		}
+
+		status := 0
+		if response != nil {
+			status = response.StatusCode
+		}
+		searchLogger.Warn("spotify_request_failed",
+			"request_id", requestID(request.Context()),
+			"endpoint", request.URL.Path,
+			"duration_ms", time.Since(started).Milliseconds(),
+			"status", status,
+			"attempt", attempt+1,
+		)
+
+		var networkErr net.Error
+		retryable := status >= 500 && status <= 599 ||
+			err != nil && (errors.As(err, &networkErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF))
+		if !retryable || attempt >= len(delays) || request.Context().Err() != nil {
+			return response, err
+		}
+		if response != nil {
+			if closeErr := response.Body.Close(); closeErr != nil {
+				return nil, fmt.Errorf("close Spotify response: %w", closeErr)
+			}
+		}
+		timer := time.NewTimer(delays[attempt])
+		select {
+		case <-request.Context().Done():
+			timer.Stop()
+			return nil, request.Context().Err()
+		case <-timer.C:
+		}
+	}
 }
 
 func (c *spotifyClient) invalidateToken(token string) {

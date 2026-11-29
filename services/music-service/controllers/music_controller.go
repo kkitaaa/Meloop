@@ -61,7 +61,7 @@ func (ctrl *MusicController) Search(c *gin.Context) {
 
 	result, err := ctrl.catalog.Search(c.Request.Context(), query, itemType, offset, limit)
 	if err != nil {
-		writeCatalogError(c, err, false)
+		writeCatalogError(c, err)
 		return
 	}
 	httpresponse.SuccessGin(c, http.StatusOK, result)
@@ -86,13 +86,13 @@ func (ctrl *MusicController) Album(c *gin.Context) {
 func (ctrl *MusicController) detail(c *gin.Context, itemType string) {
 	spotifyID := c.Param("id")
 	if !spotifyIDPattern.MatchString(spotifyID) {
-		httpresponse.BadRequestGin(c, "id debe ser un ID de Spotify válido")
+		invalidParameter(c, "id debe ser un ID de Spotify válido")
 		return
 	}
 
 	result, err := ctrl.catalog.Detail(c.Request.Context(), itemType, spotifyID)
 	if err != nil {
-		writeCatalogError(c, err, true)
+		writeCatalogError(c, err)
 		return
 	}
 	httpresponse.SuccessGin(c, http.StatusOK, result)
@@ -106,16 +106,12 @@ func queryInt(c *gin.Context, key string, fallback int) (int, error) {
 	return strconv.Atoi(raw)
 }
 
-func writeCatalogError(c *gin.Context, err error, detail bool) {
+func writeCatalogError(c *gin.Context, err error) {
 	var spotifyErr *services.SpotifyAPIError
 	if errors.As(err, &spotifyErr) {
 		switch spotifyErr.StatusCode {
 		case http.StatusNotFound:
-			if detail {
-				httpresponse.ErrorGin(c, http.StatusNotFound, "MUSIC_NOT_FOUND", "No se encontró el elemento musical")
-			} else {
-				httpresponse.NotFoundGin(c, "No se encontró el elemento musical")
-			}
+			httpresponse.ErrorGin(c, http.StatusNotFound, "MUSIC_NOT_FOUND", "No se encontró el elemento musical")
 			return
 		case http.StatusTooManyRequests:
 			if spotifyErr.RetryAfter != "" {
@@ -131,24 +127,5 @@ func writeCatalogError(c *gin.Context, err error, detail bool) {
 		}
 	}
 
-	if detail {
-		httpresponse.ErrorGin(c, http.StatusServiceUnavailable, "MUSIC_UNAVAILABLE", "No se pudo consultar el catálogo musical")
-		return
-	}
-
-	if errors.Is(err, context.DeadlineExceeded) {
-		httpresponse.ErrorGin(
-			c,
-			http.StatusGatewayTimeout,
-			"SPOTIFY_TIMEOUT",
-			"Spotify tardó demasiado en responder",
-		)
-		return
-	}
-	httpresponse.ErrorGin(
-		c,
-		http.StatusBadGateway,
-		"SPOTIFY_UNAVAILABLE",
-		"No se pudo consultar el catálogo musical",
-	)
+	httpresponse.ErrorGin(c, http.StatusServiceUnavailable, "MUSIC_UNAVAILABLE", "No se pudo consultar el catálogo musical")
 }

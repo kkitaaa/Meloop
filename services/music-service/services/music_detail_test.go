@@ -106,7 +106,7 @@ func TestDetailCacheSeparatesMarketAndDoesNotCacheErrors(t *testing.T) {
 	requests := 0
 	catalog := testDetailCatalog(t, func(w http.ResponseWriter, r *http.Request) {
 		requests++
-		if requests == 1 {
+		if requests <= 3 {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -127,7 +127,7 @@ func TestDetailCacheSeparatesMarketAndDoesNotCacheErrors(t *testing.T) {
 	if _, err := catalog.Detail(context.Background(), "artists", "artist-id"); err != nil {
 		t.Fatal(err)
 	}
-	if requests != 3 || len(cache.values) != 2 {
+	if requests != 5 || len(cache.values) != 2 {
 		t.Fatalf("requests = %d, cache entries = %d", requests, len(cache.values))
 	}
 }

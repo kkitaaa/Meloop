@@ -56,8 +56,13 @@ prueba de que los mismos servicios ya existan en el clúster compartido.
   consulta Spotify; esto no garantiza que Spotify esté disponible.
 - `429` de Spotify se traduce a `503 MUSIC_RATE_LIMITED`, con `Retry-After`
   cuando el proveedor lo entrega. El detalle inexistente devuelve
-  `404 MUSIC_NOT_FOUND`; su indisponibilidad, `503 MUSIC_UNAVAILABLE`.
-  La búsqueda puede devolver `502` o `504` para otros fallos.
+  `404 MUSIC_NOT_FOUND`; su indisponibilidad en búsqueda y detalle devuelve
+  `503 MUSIC_UNAVAILABLE`. Las búsquedas sin resultados mantienen `200` con
+  lista vacía para no romper el contrato de Flutter.
+- El cliente Spotify limita cada intento a 5 s y reintenta hasta dos veces
+  errores de red o 5xx, con esperas de 200 y 600 ms. No reintenta 4xx;
+  ante 429 propaga `Retry-After`, sin aplicar un bloqueo global. Los fallos
+  HTTP y de red registran ID de solicitud, ruta y duración, sin tokens.
 
 ### Preferencias y canciones utilizadas
 
@@ -71,8 +76,10 @@ prueba de que los mismos servicios ya existan en el clúster compartido.
   duplicado y límite responden `409 ALREADY_EXISTS` y `409 PREFERENCE_LIMIT`.
 - Para guardar una canción desde el endpoint de preferencias o desde el flujo
   implementado en `post-service`, se consulta primero su detalle musical.
-  Si no se puede validar, se rechaza la operación. La canción y la preferencia
-  o publicación se guardan en la misma transacción de su servicio.
+  Si no se puede validar, se rechaza la operación. Puede usarse detalle
+  previamente confirmado y cacheado hasta 24 horas: con caché vigente no se
+  garantiza una confirmación en vivo de Spotify en cada publicación. La canción
+  y la preferencia o publicación se guardan en la misma transacción del servicio.
 - `CANCION` conserva ID, ID Spotify, título y primer artista. La inserción
   es idempotente por `spotify_id`; completa campos vacíos sin sobrescribir
   metadatos existentes. La restricción única requiere la migración indicada.
@@ -114,9 +121,11 @@ prueba de que los mismos servicios ya existan en el clúster compartido.
    flujo funciona de extremo a extremo. El workflow de imágenes de Kubernetes
    tampoco publica `post-service`; coordinar imagen, despliegue, proxy y auth
    antes de habilitarlo.
-5. Revisar tiempos de espera: Flutter usa 10 s, el cliente Spotify 12 s por
-   petición y el cliente interno de canción 30 s. La búsqueda y los álbumes
-   pueden hacer varias peticiones. Acordar límites y probar latencia real;
+5. Revisar tiempos de espera: Flutter espera hasta 45 s para catálogo y alta
+   de preferencias; el cliente interno de canción espera 40 s y music-service
+   limita cada solicitud musical a 35 s. Spotify tiene 5 s por intento.
+   La búsqueda y los álbumes pueden hacer varias peticiones y agotar el límite
+   total; Gateway e Ingress deben permitir estos tiempos. Probar latencia real;
    `/health` y una conexión TCP no verifican Spotify, Redis ni la base.
 6. Confirmar con Spotify que el tipo de aplicación, permisos, cuota y mercado
    permiten las consultas reales. Los géneros pueden venir vacíos; la app debe

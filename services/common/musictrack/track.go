@@ -33,7 +33,7 @@ type Client struct {
 }
 
 func NewClient(baseURL string) *Client {
-	return &Client{baseURL: baseURL, http: &http.Client{Timeout: 30 * time.Second}}
+	return &Client{baseURL: baseURL, http: &http.Client{Timeout: 40 * time.Second}}
 }
 
 func (c *Client) Fetch(ctx context.Context, id string) (Track, error) {
