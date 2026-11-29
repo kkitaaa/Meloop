@@ -13,13 +13,39 @@ Servicio independiente de machine learning para Meloop.
 cd ml-service
 python -m venv .venv
 source .venv/bin/activate  # Linux/macOS
-.venv\Scripts\activate     # Windows PowerShell
+.venv\\Scripts\\activate     # Windows PowerShell
 ```
 
 ## Instalar dependencias
 
+Para desarrollar y ejecutar la suite de pruebas, instala las dependencias de desarrollo. Este archivo incluye las dependencias de ejecución:
+
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
+```
+
+Si solo necesitas ejecutar la API, puedes instalar `requirements.txt`.
+
+## Ejecutar las pruebas
+
+Desde la raíz del repositorio, ejecuta:
+
+```bash
+make test-ml
+```
+
+El objetivo ejecuta `pytest` dentro de `ml-service`, utilizando `pytest.ini` y la suite ubicada en `ml-service/tests`. Las dependencias deben estar instaladas previamente en el entorno virtual activo.
+
+En Windows PowerShell, si no tienes GNU Make instalado, puedes ejecutar el equivalente directamente desde la raíz del repositorio:
+
+```powershell
+python -m pytest -c ml-service/pytest.ini ml-service/tests
+```
+
+Para ejecutar las pruebas desde la carpeta `ml-service`:
+
+```bash
+python -m pytest -c pytest.ini tests
 ```
 
 ## Ejecutar la API
@@ -35,7 +61,7 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8001
 - GET `/ready` - comprueba que el modelo y el pipeline de datos están inicializados
 - POST `/predict` - endpoint de prueba para recibir payloads del backend
 - POST `/recommendations/music` - ordena un catálogo de canciones o artistas por similitud
-	con el perfil musical del usuario
+  con el perfil musical del usuario
 - POST `/recommendations/friends` - devuelve candidatos ordenados por compatibilidad musical
 
 `/health` responde `200` mientras el proceso esté activo. `/ready` responde `200`
@@ -59,17 +85,17 @@ Ejemplo de petición:
 
 ```json
 {
-	"user_id": 42,
-	"limit": 2,
-	"profile": {
-		"genres": ["rock"],
-		"artists": ["Arctic Monkeys"],
-		"songs": []
-	},
-	"catalog": [
-		{"item_id": 101, "profile": {"genres": ["rock"], "artists": ["Arctic Monkeys"]}},
-		{"item_id": 102, "profile": {"genres": ["jazz"], "artists": ["Miles Davis"]}}
-	]
+  "user_id": 42,
+  "limit": 2,
+  "profile": {
+    "genres": ["rock"],
+    "artists": ["Arctic Monkeys"],
+    "songs": []
+  },
+  "catalog": [
+    {"item_id": 101, "profile": {"genres": ["rock"], "artists": ["Arctic Monkeys"]}},
+    {"item_id": 102, "profile": {"genres": ["jazz"], "artists": ["Miles Davis"]}}
+  ]
 }
 ```
 
@@ -89,19 +115,19 @@ Ejemplo de petición:
 
 ```json
 {
-	"user_id": 42,
-	"limit": 5,
-	"profile": {
-		"genres": ["rock"],
-		"artists": ["Arctic Monkeys"],
-		"songs": []
-	},
-	"candidate_profiles": [
-		{
-			"user_id": 7,
-			"profile": {"genres": ["rock"], "artists": ["Radiohead"], "songs": []}
-		}
-	]
+  "user_id": 42,
+  "limit": 5,
+  "profile": {
+    "genres": ["rock"],
+    "artists": ["Arctic Monkeys"],
+    "songs": []
+  },
+  "candidate_profiles": [
+    {
+      "user_id": 7,
+      "profile": {"genres": ["rock"], "artists": ["Radiohead"], "songs": []}
+    }
+  ]
 }
 ```
 
@@ -119,9 +145,12 @@ ml-service/
 │   ├── schemas/
 │   ├── __init__.py
 │   └── main.py
+├── data_processing/
+├── tests/
 ├── requirements.txt
-├── README.md
-└── .venv/
+├── requirements-dev.txt
+├── pytest.ini
+└── README.md
 ```
 
 ## Preparación para recomendaciones
