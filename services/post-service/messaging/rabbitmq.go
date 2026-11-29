@@ -264,6 +264,27 @@ func PublishCommentCreated(event CommentCreatedEvent) error {
 	return nil
 }
 
+func PublishOutboxEvent(routingKey, eventID string, body []byte) error {
+	conn, err := amqp.Dial(rabbitURL())
+	if err != nil {
+		return fmt.Errorf("error conectando a RabbitMQ: %w", err)
+	}
+	defer conn.Close()
+
+	channel, err := conn.Channel()
+	if err != nil {
+		return fmt.Errorf("error creando canal: %w", err)
+	}
+	defer channel.Close()
+	if err := channel.ExchangeDeclare(exchange, exchangeType, true, false, false, false, nil); err != nil {
+		return fmt.Errorf("error declarando exchange: %w", err)
+	}
+	if err := publishConfirmed(channel, routingKey, eventID, body); err != nil {
+		return fmt.Errorf("publish outbox event %s: %w", routingKey, err)
+	}
+	return nil
+}
+
 func publishConfirmed(channel *amqp.Channel, routingKey, messageID string, body []byte) error {
 	if err := channel.Confirm(false); err != nil {
 		return fmt.Errorf("enable publisher confirms: %w", err)

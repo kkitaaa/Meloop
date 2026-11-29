@@ -35,7 +35,9 @@ func run() error {
 
 	repository := repositories.NewFriendshipRepository(dbPool, cfg.RedisURL)
 	compatRepository := repositories.NewCompatibilityRepository(dbPool)
-	service := services.NewFriendshipService(repository, messaging.NewPublisher(cfg.RabbitMQURL), compatRepository)
+	publisher := messaging.NewPublisher(cfg.RabbitMQURL)
+	go messaging.RunOutbox(context.Background(), publisher, repositories.NewOutboxRepository(dbPool))
+	service := services.NewFriendshipService(repository, publisher, compatRepository)
 	controller := controllers.NewFriendshipController(service)
 	authClient := client.NewAuthClient(cfg.AuthServiceURL)
 	router := gin.New()

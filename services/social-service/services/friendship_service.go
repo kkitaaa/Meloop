@@ -36,8 +36,6 @@ var (
 const MaxMutualFriendsLimit = 100
 
 type EventPublisher interface {
-	PublishFriendRequested(ctx context.Context, request *models.FriendRequest) error
-	PublishFriendAccepted(ctx context.Context, request *models.FriendRequest) error
 	PublishFriendRequestCancelled(ctx context.Context, request *models.FriendRequest) error
 }
 
@@ -96,15 +94,6 @@ func (s *friendshipService) SendRequest(ctx context.Context, senderID, receiverI
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
-	if s.publisher != nil {
-		if err := s.publisher.PublishFriendRequested(ctx, request); err != nil {
-			if s.logger != nil {
-				s.logger.Warn("event_publish_failed", "event", "friend.requested", "error_type", fmt.Sprintf("%T", err), "delivery", "best_effort")
-			} else {
-				slog.Warn("event_publish_failed", "event", "friend.requested", "error_type", fmt.Sprintf("%T", err), "delivery", "best_effort")
-			}
-		}
-	}
 	return request, nil
 }
 
@@ -126,15 +115,6 @@ func (s *friendshipService) AcceptRequest(ctx context.Context, requestID string,
 	request, err := s.repo.Accept(ctx, requestID, receiverID)
 	if err != nil {
 		return nil, mapRepositoryError(err)
-	}
-	if s.publisher != nil {
-		if err := s.publisher.PublishFriendAccepted(ctx, request); err != nil {
-			if s.logger != nil {
-				s.logger.Warn("event_publish_failed", "event", "friend.accepted", "error_type", fmt.Sprintf("%T", err), "delivery", "best_effort")
-			} else {
-				slog.Warn("event_publish_failed", "event", "friend.accepted", "error_type", fmt.Sprintf("%T", err), "delivery", "best_effort")
-			}
-		}
 	}
 	return request, nil
 }

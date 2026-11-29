@@ -6,7 +6,7 @@ Consumes events from the durable `meloop.events` topic exchange and stores notif
 
 Set `DATABASE_URL` to the Supabase PostgreSQL connection string, `RABBITMQ_URL` to the AMQP URL, and `AUTH_SERVICE_URL` to the Auth service URL. The HTTP server listens on `PORT` (default `8088`). For local development, the defaults target PostgreSQL, RabbitMQ, and Auth on `localhost`.
 
-Apply `supabase/migrations/20261003120000_notification_event_delivery.sql` before starting the service.
+Apply `supabase/migrations/20261003120000_notification_event_delivery.sql` and `supabase/migrations/20261128120000_event_outbox.sql` before starting the services.
 
 ## HTTP API
 
@@ -48,6 +48,8 @@ $env:AUTH_SERVICE_URL = "http://localhost:8083"
 go run .
 ```
 
+The Go integration test `TestRabbitMQDeliveryPersistsNotificationInPostgres` is skipped unless `TEST_DATABASE_URL` (a database with `test` in its name) and `TEST_RABBITMQ_URL` are set. It publishes through a real RabbitMQ exchange, consumes with manual acknowledgement, and verifies the notification row in PostgreSQL. Unit tests cover retry scheduling and exhausted-message routing without waiting for TTL queues.
+
 ### End-to-end k6 test
 
 The repository-root `notification_k6_test.js` registers two temporary users, publishes all supported notification event routes through RabbitMQ's management HTTP API, checks delivery in the authenticated inbox, and republishes one event to verify deduplication. It requires a running API Gateway, Auth and Notification services, RabbitMQ with the management plugin, and a database with the notification migration applied.
@@ -66,4 +68,6 @@ Publish a test event to the `meloop.events` exchange with routing key `user.leve
 
 ## Producer delivery limit
 
-Post Service notification events and Social Service friendship events use persistent messages, publisher confirms, and mandatory routing. This detects broker rejection and missing bindings, but it does not make publishing atomic with the business database transaction. A process or broker failure after the business write can still leave an action without its notification. A transactional outbox is required to close that gap.
+Post Service comment/reply events and Social Service friendship request/acceptance events are written to `event_outbox` in the same PostgreSQL transaction as the business change. Background dispatchers publish persistent messages with publisher confirms and mandatory routing, retrying failures after five seconds. The unique event ID makes redelivery idempotent.
+
+Post and comment likes use publisher confirms and mandatory routing with compensating rollback if publishing fails; they do not use the outbox. A process crash between the database write and publish remains a narrow delivery gap for likes.

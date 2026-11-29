@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 
@@ -44,29 +45,24 @@ func main() {
 	}
 
 	// 4. Auto-migrar las tablas del módulo de likes, comentarios y publicaciones
-	err = db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.Post{})
+	err = db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.Post{}, &models.OutboxEvent{})
 	if err != nil {
 		log.Fatalf("Error migrando la base de datos: %v", err)
 	}
 
-	// 5. Publicar un evento de prueba si RabbitMQ está disponible
-	if err := messaging.PublishPostLiked("user-123", "post-456"); err != nil {
-		logger.Error("event_publish_failed", "event", "post.liked", "error", err)
-		log.Printf("Advertencia: RabbitMQ falló, pero el servidor web seguirá iniciando: %v\n", err)
-	} else {
-		logger.Info("event_published", "event", "post.liked")
-	}
-
-	// 6. Inyectar dependencias de Likes y Comentarios
+	// 5. Inyectar dependencias de Likes y Comentarios
 	likeRepo := repositories.NewPostgresLikeRepository(db)
 	likeService := services.NewLikeService(likeRepo)
 	likeController := controllers.NewLikeController(likeService)
 
 	commentRepo := repositories.NewPostgresCommentRepository(db)
+	outboxContext, cancelOutbox := context.WithCancel(context.Background())
+	defer cancelOutbox()
+	go messaging.RunCommentOutbox(outboxContext, commentRepo)
 	commentService := services.NewCommentService(commentRepo)
 	commentController := controllers.NewCommentController(commentService)
 
-	// 7. Inyectar dependencias de Publicaciones (Post)
+	// 6. Inyectar dependencias de Publicaciones (Post)
 	// Extraemos la conexión base de SQL desde GORM para inyectarla en tu SQLPostRepository
 	sqlDB, err := db.DB()
 	if err != nil {
@@ -77,12 +73,12 @@ func main() {
 	postService := services.NewPostService(postRepo)
 	postController := controllers.NewPostController(postService)
 
-	// 8. Inyectar dependencias del nuevo FEED PRINCIPAL
+	// 7. Inyectar dependencias del nuevo FEED PRINCIPAL
 	feedRepo := repositories.NewPostgresFeedRepository(db)
 	feedService := services.NewFeedService(feedRepo)
 	feedController := controllers.NewFeedController(feedService)
 
-	// 9. Configurar Rutas
+	// 8. Configurar Rutas
 	router := gin.Default()
 
 	// --- MIDDLEWARE DE PRUEBAS ---

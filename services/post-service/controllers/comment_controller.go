@@ -1,13 +1,10 @@
 package controllers
 
 import (
-	"log"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
-	"github.com/meloop/post-service/messaging"
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/services"
 )
@@ -43,22 +40,6 @@ func (controller *CommentController) CreateComment(c *gin.Context) {
 		return
 	}
 
-	// PUBLICAR EVENTO ASÍNCRONAMENTE (RNF-05, RF-21)
-	go func() {
-		event := messaging.CommentCreatedEvent{
-			EventID:         uuid.New().String(),
-			CommentID:       created.ID,
-			CommentAuthorID: request.AuthorID,
-			TargetType:      "post",
-			TargetID:        postID,
-			CreatedAt:       time.Now().Format(time.RFC3339),
-		}
-
-		if err := messaging.PublishCommentCreated(event); err != nil {
-			log.Printf("[Alerta] El comentario %s fue creado, pero falló RabbitMQ: %v", created.ID, err)
-		}
-	}()
-
 	c.JSON(http.StatusCreated, created)
 }
 
@@ -83,22 +64,6 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-
-	// PUBLICAR EVENTO ASÍNCRONAMENTE (RNF-05, RF-22)
-	go func() {
-		event := messaging.CommentCreatedEvent{
-			EventID:         uuid.New().String(),
-			CommentID:       created.ID,
-			CommentAuthorID: request.AuthorID,
-			TargetType:      "comment",
-			TargetID:        commentID,
-			CreatedAt:       time.Now().Format(time.RFC3339),
-		}
-
-		if err := messaging.PublishCommentCreated(event); err != nil {
-			log.Printf("[Alerta] La respuesta %s fue creada, pero falló RabbitMQ: %v", created.ID, err)
-		}
-	}()
 
 	c.JSON(http.StatusCreated, created)
 }

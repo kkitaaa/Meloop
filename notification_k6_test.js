@@ -165,6 +165,19 @@ function createReply(postID, commentID, author, runID) {
   return ok ? body : null;
 }
 
+function setNotificationPreference(user, type, enabled) {
+  const response = http.patch(
+    `${BASE_URL}/users/me/notifications/settings/${type}`,
+    JSON.stringify({ habilitada: enabled }),
+    { ...jsonParams, headers: { ...jsonParams.headers, Authorization: `Bearer ${user.token}` } },
+  );
+  const ok = check(response, {
+    [`preferencia ${type} actualizada`]: (r) => r.status === 200,
+  });
+  setupFailures.add(!ok);
+  return ok;
+}
+
 function waitForEvents(token, expectedEventIDs) {
   const startedAt = Date.now();
   const deadline = startedAt + POLL_TIMEOUT_SECONDS * 1000;
@@ -205,13 +218,16 @@ export default function () {
   const runID = `${__VU}_${__ITER}_${Date.now()}`;
   const actor = createUser('actor', runID);
   const recipient = createUser('dest', runID);
-  if (!actor || !recipient) fail('No se pudieron crear y autenticar los usuarios de prueba');
+  const mutedRecipient = createUser('muted', runID);
+  if (!actor || !recipient || !mutedRecipient) fail('No se pudieron crear y autenticar los usuarios de prueba');
   const post = createPost(recipient, runID);
   if (!post) fail('No se pudo crear una publicación real para la prueba');
   const parentComment = createComment(post.id, recipient, runID);
   const actorComment = createComment(post.id, actor, runID);
+  const mutedComment = createComment(post.id, mutedRecipient, runID);
   const reply = parentComment && createReply(post.id, parentComment.id, actor, runID);
-  if (!parentComment || !actorComment || !reply) fail('No se pudieron crear comentarios reales para la prueba');
+  if (!parentComment || !actorComment || !mutedComment || !reply) fail('No se pudieron crear comentarios reales para la prueba');
+  if (!setNotificationPreference(mutedRecipient, 'LIKE', false)) fail('No se pudo desactivar la preferencia LIKE');
 
   const events = [
     {
@@ -223,6 +239,11 @@ export default function () {
       route: 'comment.liked',
       id: `k6-comment-like-${runID}`,
       payload: { userId: actor.id, commentId: parentComment.id },
+    },
+    {
+      route: 'comment.commented',
+      id: `k6-commented-${runID}`,
+      payload: { userId: actor.id, postId: post.id },
     },
     {
       route: 'comment.created',
@@ -284,21 +305,27 @@ export default function () {
   ];
 
   const expected = [];
+  const selfLikeID = `k6-self-like-${runID}`;
+  publishEvent('comment.liked', selfLikeID, { userId: recipient.id, commentId: parentComment.id });
+  const disabledLikeID = `k6-disabled-like-${runID}`;
+  publishEvent('comment.liked', disabledLikeID, { userId: recipient.id, commentId: mutedComment.id });
+  const duplicate = events.find((event) => event.route === 'user.level_up');
+  const firstDuplicateDelivery = publishEvent(duplicate.route, duplicate.id, duplicate.payload);
+  const secondDuplicateDelivery = publishEvent(duplicate.route, duplicate.id, duplicate.payload);
+  if (firstDuplicateDelivery && secondDuplicateDelivery) {
+    expected.push({ user: recipient, eventID: duplicate.id, type: duplicate.expectedType || duplicate.route });
+  }
   for (const event of events) {
+    if (event === duplicate) continue;
     const target = event.recipient || recipient;
     if (publishEvent(event.route, event.id, event.payload)) {
       expected.push({ user: target, eventID: event.id, type: event.expectedType || event.route });
     }
   }
 
-  // Republish one event with the same ID. The inbox must still contain one row for it.
-  const duplicate = events.find((event) => event.route === 'user.level_up');
-  publishEvent(duplicate.route, duplicate.id, duplicate.payload);
-  const selfLikeID = `k6-self-like-${runID}`;
-  publishEvent('comment.liked', selfLikeID, { userId: recipient.id, commentId: parentComment.id });
-
   const usersToCheck = new Map();
   for (const item of expected) usersToCheck.set(item.user.id, item.user);
+  usersToCheck.set(mutedRecipient.id, mutedRecipient);
   for (const [userID, user] of usersToCheck) {
     const rows = waitForEvents(user.token, expected
       .filter((item) => item.user.id === userID)
@@ -315,6 +342,11 @@ export default function () {
       });
       check(rows.byEventID[selfLikeID], {
         'un usuario no recibe notificación por su propio like': () => !rows.byEventID[selfLikeID],
+      });
+    }
+    if (userID === mutedRecipient.id) {
+      check(rows.byEventID[disabledLikeID], {
+        'una preferencia LIKE desactivada impide insertar la notificación': () => !rows.byEventID[disabledLikeID],
       });
     }
   }

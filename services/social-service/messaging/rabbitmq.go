@@ -99,6 +99,10 @@ func NewPublisher(url string) *Publisher {
 	})
 }
 
+func (p *Publisher) PublishOutboxEvent(routingKey, eventID string, payload []byte) error {
+	return p.publish(routingKey, eventID, payload, true)
+}
+
 func newPublisherWithDialer(url string, dialer amqpDialer) *Publisher {
 	return &Publisher{url: url, dialer: dialer}
 }
