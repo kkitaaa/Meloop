@@ -16,20 +16,20 @@ import (
 )
 
 type controllerPostRepositoryFake struct {
-	post       *repositories.Post
-	createErr  error
-	updateErr  error
-	saveErr    error
-	unsaveErr  error
-	authorErr  error
-	authorID   string
-	createArgs []any
-	updateArgs []any
-	saveArgs   []any
-	unsaveArgs []any
+	post          *repositories.Post
+	createErr     error
+	updateErr     error
+	saveErr       error
+	unsaveErr     error
+	authorErr     error
+	authorID      string
+	createArgs    []any
+	updateArgs    []any
+	saveArgs      []any
+	unsaveArgs    []any
 	postAccessErr error
-	savedArgs  []any
-	savedCalls int
+	savedArgs     []any
+	savedCalls    int
 }
 
 func (repo *controllerPostRepositoryFake) CreatePost(_ context.Context, authorID, content string, mediaURL *string) (*repositories.Post, error) {
