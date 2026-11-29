@@ -64,9 +64,17 @@ func (r *PostgresCommentRepository) ListPendingOutbox(ctx context.Context, limit
 }
 
 func (r *PostgresCommentRepository) MarkOutboxPublished(ctx context.Context, eventID string) error {
-	return r.db.WithContext(ctx).Model(&models.OutboxEvent{}).
-		Where("productor = ? AND id_evento = ? AND fecha_publicacion IS NULL", "post-service", eventID).
-		Update("fecha_publicacion", time.Now().UTC()).Error
+    return r.db.WithContext(ctx).
+        Model(&models.OutboxEvent{}).
+        Where(
+            "productor = ? AND id_evento = ? AND fecha_publicacion IS NULL",
+            "post-service",
+            eventID,
+        ).
+        Updates(map[string]any{
+            "fecha_publicacion": time.Now().UTC(),
+            "ultimo_error":      "",
+        }).Error
 }
 
 func (r *PostgresCommentRepository) RecordOutboxFailure(ctx context.Context, eventID, message string) error {

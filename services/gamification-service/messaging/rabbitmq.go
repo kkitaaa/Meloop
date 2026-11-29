@@ -229,6 +229,10 @@ func StartConsumer(ctx context.Context, rabbitURL string, processor ExperiencePr
 		}
 	}
 
+	if err := ch.Qos(1, 0, false); err != nil {
+		return fmt.Errorf("error configurando prefetch del consumidor: %w", err)
+	}
+
 	messages, err := ch.Consume(
 		queue.Name,
 		"",

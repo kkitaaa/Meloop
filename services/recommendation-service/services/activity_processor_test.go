@@ -9,8 +9,10 @@ import (
 )
 
 type recentActivityRepositoryFake struct {
-	activities []repositories.RecentActivity
-	err        error
+	activities    []repositories.RecentActivity
+	err           error
+	commentPostIDs map[string]string
+	resolveErr    error
 }
 
 func (repository *recentActivityRepositoryFake) RecordRecentActivity(_ context.Context, activity repositories.RecentActivity) error {
@@ -19,6 +21,22 @@ func (repository *recentActivityRepositoryFake) RecordRecentActivity(_ context.C
 	}
 	repository.activities = append(repository.activities, activity)
 	return nil
+}
+
+func (repository *recentActivityRepositoryFake) ResolveCommentPostID(
+	_ context.Context,
+	commentID string,
+) (string, error) {
+	if repository.resolveErr != nil {
+		return "", repository.resolveErr
+	}
+
+	postID, exists := repository.commentPostIDs[commentID]
+	if !exists {
+		return "", repositories.ErrCommentNotFound
+	}
+
+	return postID, nil
 }
 
 type recommendationInvalidatorFake struct {
@@ -102,5 +120,57 @@ func TestActivityProcessorRejectsMalformedEventsWithoutPersistence(t *testing.T)
 	}
 	if len(repository.activities) != 0 || len(invalidator.userIDs) != 0 {
 		t.Fatalf("invalid event caused side effects: activities=%+v invalidations=%v", repository.activities, invalidator.userIDs)
+	}
+}
+
+func TestActivityProcessorResolvesCommentLikeToParentPost(t *testing.T) {
+	repository := &recentActivityRepositoryFake{
+		commentPostIDs: map[string]string{
+			"comment-34": "post-56",
+		},
+	}
+	invalidator := &recommendationInvalidatorFake{}
+	processor := NewActivityProcessor(repository, invalidator)
+
+	body := []byte(`{
+		"event": "like.created",
+		"event_id": "event-1",
+		"liker_id": "12",
+		"target_type": "comment",
+		"target_id": "comment-34",
+		"target_author_id": "78"
+	}`)
+
+	err := processor.ProcessActivity(
+		context.Background(),
+		"like.created",
+		"event-1",
+		body,
+	)
+
+	if err != nil {
+		t.Fatalf("process comment like: %v", err)
+	}
+
+	if len(repository.activities) != 1 {
+		t.Fatalf("expected one activity, got %d", len(repository.activities))
+	}
+
+	activity := repository.activities[0]
+
+	if activity.UserID != "12" {
+		t.Errorf("expected liker 12, got %q", activity.UserID)
+	}
+
+	if activity.PostID != "post-56" {
+		t.Errorf("expected parent post post-56, got %q", activity.PostID)
+	}
+
+	if activity.Type != "like" {
+		t.Errorf("expected interaction type like, got %q", activity.Type)
+	}
+
+	if len(invalidator.userIDs) != 1 || invalidator.userIDs[0] != "12" {
+		t.Errorf("expected recommendations invalidated for user 12, got %v", invalidator.userIDs)
 	}
 }
