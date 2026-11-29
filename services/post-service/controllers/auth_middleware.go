@@ -31,6 +31,11 @@ func AuthRequired(verifier services.FeedIdentityVerifier) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		if errors.Is(err, services.ErrSuspendedFeedAccount) {
+			httpresponse.ErrorGin(c, http.StatusForbidden, "ACCOUNT_SUSPENDED", "La cuenta está suspendida")
+			c.Abort()
+			return
+		}
 		if err != nil {
 			httpresponse.ErrorGin(c, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "Servicio de autenticación no disponible")
 			c.Abort()

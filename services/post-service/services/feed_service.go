@@ -27,10 +27,11 @@ const (
 )
 
 var (
-	ErrFeedSnapshotExpired = errors.New("el cursor del feed expiró; inicia una nueva consulta")
-	ErrInvalidFeedCursor   = errors.New("el cursor del feed no es válido")
-	ErrInvalidFeedLimit    = errors.New("limit debe ser un entero entre 1 y 50")
-	ErrInvalidFeedIdentity = errors.New("la identidad del feed no es válida o no coincide con la sesión")
+	ErrFeedSnapshotExpired  = errors.New("el cursor del feed expiró; inicia una nueva consulta")
+	ErrInvalidFeedCursor    = errors.New("el cursor del feed no es válido")
+	ErrInvalidFeedLimit     = errors.New("limit debe ser un entero entre 1 y 50")
+	ErrInvalidFeedIdentity  = errors.New("la identidad del feed no es válida o no coincide con la sesión")
+	ErrSuspendedFeedAccount = errors.New("la cuenta está suspendida")
 )
 
 type FeedBlockFilter interface {

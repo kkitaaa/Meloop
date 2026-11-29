@@ -47,8 +47,8 @@ func SetupRoutes(
 	}
 
 	protected.GET("/v1/feed", feedController.GetMainFeed)
-	protected.POST("/v1/posts/:id/like", postController.LikePost)
-	protected.DELETE("/v1/posts/:id/like", postController.UnlikePost)
+	protected.POST("/v1/posts/:id/like", likeController.AddLike)
+	protected.DELETE("/v1/posts/:id/like", likeController.RemoveLike)
 
 	setupPostRoutes(protected.Group("/api/v1"), postController)
 	setupInteractionRoutes(protected, interactionController)
