@@ -74,7 +74,7 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 
 	require.ErrorIs(t,
 		repository.UpdatePost(ctx, post.ID, readerID, "unauthorized edit"),
-		repositories.ErrPostNotFoundOrUnauthorized,
+		repositories.ErrPostNotOwned,
 	)
 	err = db.QueryRowContext(ctx, `SELECT texto FROM publicacion WHERE id_publicacion = $1`, post.ID).Scan(&persistedContent)
 	require.NoError(t, err)
