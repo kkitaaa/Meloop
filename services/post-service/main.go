@@ -115,6 +115,11 @@ func main() {
 	// Chat fue dado de baja; el endpoint de compartir responde como no disponible
 	// hasta que exista un servicio de reemplazo.
 	postService := services.NewPostService(postRepo, blockedUsers)
+	mediaServiceURL := os.Getenv("MEDIA_SERVICE_URL")
+	if mediaServiceURL == "" {
+		mediaServiceURL = "http://localhost:8085"
+	}
+	postService.SetMediaVerifier(services.NewHTTPPostMediaVerifier(mediaServiceURL, 5*time.Second))
 	likeController := controllers.NewLikeController(likeService, postService)
 	commentController := controllers.NewCommentController(commentService, postService, blockedUsers)
 	postController := controllers.NewPostController(postService)

@@ -181,6 +181,12 @@ func (s *mediaService) VerifyMedia(ctx context.Context, objectKey string) (*mode
 			ObjectKey: key,
 		}, ErrObjectNotFound
 	}
+	if size <= 0 || size > models.MaxImageSizeBytes {
+		return nil, &ValidationError{Field: "file_size", Issue: "size_exceeded", Message: "El archivo subido está vacío o supera el tamaño máximo permitido de 5 MB"}
+	}
+	if !isValidImageContentType(contentType) {
+		return nil, &ValidationError{Field: "content_type", Issue: "invalid_format", Message: "El contenido real del archivo no es una imagen JPEG o PNG válida"}
+	}
 
 	return &models.VerifyMediaResponse{
 		Exists:      true,

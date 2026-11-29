@@ -16,6 +16,15 @@ import (
 // spotifyIDRegex valida que el ID sea alfanumérico y de exactamente 22 caracteres
 var spotifyIDRegex = regexp.MustCompile(`^[a-zA-Z0-9]{22}$`)
 
+var (
+	ErrPostMediaNotOwned = errors.New("el adjunto no pertenece al autor de la publicación")
+	ErrPostMediaInvalid  = errors.New("el adjunto no existe o no cumple los límites multimedia")
+)
+
+type PostMediaVerifier interface {
+	VerifyMedia(context.Context, string) error
+}
+
 // ValidateMusicReferences encapsula la lógica de negocio para validar los metadatos musicales
 func ValidateMusicReferences(refs []models.MusicReference) error {
 	for _, ref := range refs {
@@ -66,6 +75,7 @@ type PostService struct {
 	blockedUsers        BlockedUsersProvider
 	friendshipValidator FriendshipValidator
 	postShareSender     PostShareSender
+	mediaVerifier       PostMediaVerifier
 }
 
 func NewPostService(repo PostRepository, blockedUsers ...BlockedUsersProvider) *PostService {
@@ -96,7 +106,19 @@ func (s *PostService) CreatePost(ctx context.Context, authorID string, content s
 
 	var url *string
 	if len(mediaURLs) > 0 && mediaURLs[0] != "" {
-		url = &mediaURLs[0]
+		key := strings.TrimSpace(mediaURLs[0])
+		parts := strings.Split(key, "/")
+		if len(parts) != 3 || parts[0] != "posts" || parts[1] != authorID || parts[2] == "" ||
+			strings.Contains(key, "\\") || path.Clean(key) != key {
+			return nil, ErrPostMediaNotOwned
+		}
+		if s.mediaVerifier == nil {
+			return nil, errors.New("media-service no está disponible para verificar el adjunto")
+		}
+		if err := s.mediaVerifier.VerifyMedia(ctx, key); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrPostMediaInvalid, err)
+		}
+		url = &key
 	}
 
 	return s.repo.CreatePost(ctx, authorID, content, url)

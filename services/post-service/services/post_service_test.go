@@ -40,6 +40,10 @@ type postRepositoryFake struct {
 	deletedArgs  []any
 }
 
+type mediaVerifierFake struct{ err error }
+
+func (v mediaVerifierFake) VerifyMedia(context.Context, string) error { return v.err }
+
 func (repo *postRepositoryFake) CreatePost(_ context.Context, authorID, content string, mediaURL *string) (*repositories.Post, error) {
 	repo.createArgs = []any{authorID, content, mediaURL}
 	if repo.createErr != nil {
@@ -167,16 +171,31 @@ func (provider *freshBlockedUsersFake) BlockedWith(context.Context, string, []st
 	return provider.freshIDs, nil
 }
 func TestCreatePostPersistsContentAndMediaURL(t *testing.T) {
-	mediaURL := "https://cdn.example/post.png"
+	mediaURL := "posts/author-1/post.png"
 	wantPost := &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", UrlMultimedia: &mediaURL}
 	repo := &postRepositoryFake{post: wantPost}
 	service := NewPostService(repo)
+	service.SetMediaVerifier(mediaVerifierFake{})
 
 	post, err := service.CreatePost(context.Background(), "author-1", "hello", []string{mediaURL})
 
 	require.NoError(t, err)
 	assert.Equal(t, wantPost, post)
 	assert.Equal(t, []any{"author-1", "hello", &mediaURL}, repo.createArgs)
+}
+
+func TestCreatePostRejectsForeignOrUnverifiedMedia(t *testing.T) {
+	repo := &postRepositoryFake{}
+	service := NewPostService(repo)
+	service.SetMediaVerifier(mediaVerifierFake{})
+	_, err := service.CreatePost(context.Background(), "author-1", "hello", []string{"posts/author-2/photo.png"})
+	assert.ErrorIs(t, err, ErrPostMediaNotOwned)
+	assert.Nil(t, repo.createArgs)
+
+	service.SetMediaVerifier(mediaVerifierFake{err: errors.New("not found")})
+	_, err = service.CreatePost(context.Background(), "author-1", "hello", []string{"posts/author-1/photo.png"})
+	assert.ErrorIs(t, err, ErrPostMediaInvalid)
+	assert.Nil(t, repo.createArgs)
 }
 
 func TestCreatePostRejectsEmptyContentAndPropagatesRepositoryError(t *testing.T) {

@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -85,7 +89,9 @@ func (r *minioStorageRepository) GeneratePresignedUploadURL(ctx context.Context,
 		return "", errors.New("cliente de almacenamiento no inicializado")
 	}
 
-	u, err := clientToUse.PresignedPutObject(ctx, r.bucketName, objectKey, expires)
+	headers := http.Header{}
+	headers.Set("Content-Type", contentType)
+	u, err := clientToUse.PresignHeader(ctx, http.MethodPut, r.bucketName, objectKey, expires, nil, headers)
 	if err != nil {
 		return "", fmt.Errorf("error al generar URL prefirmada de subida: %w", err)
 	}
@@ -125,7 +131,32 @@ func (r *minioStorageRepository) ObjectExists(ctx context.Context, objectKey str
 		return false, 0, "", fmt.Errorf("error al consultar objeto en MinIO/S3: %w", err)
 	}
 
-	return true, info.Size, info.ContentType, nil
+	// Content-Type in object metadata is supplied by the uploader. Inspect image
+	// bytes instead so a forged metadata header cannot pass verification.
+	object, err := r.client.GetObject(ctx, r.bucketName, objectKey, minio.GetObjectOptions{})
+	if err != nil {
+		return false, 0, "", fmt.Errorf("error al leer objeto de MinIO/S3: %w", err)
+	}
+	defer object.Close()
+	_, format, decodeErr := image.DecodeConfig(object)
+	if decodeErr != nil {
+		return true, info.Size, "", nil
+	}
+	contentType := ""
+	switch format {
+	case "jpeg":
+		contentType = "image/jpeg"
+	case "png":
+		contentType = "image/png"
+	}
+	declaredContentType := strings.ToLower(strings.TrimSpace(info.ContentType))
+	if declaredContentType == "image/jpg" {
+		declaredContentType = "image/jpeg"
+	}
+	if contentType != declaredContentType {
+		return true, info.Size, "", nil
+	}
+	return true, info.Size, contentType, nil
 }
 
 // DeleteObject elimina un objeto del bucket

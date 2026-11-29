@@ -185,15 +185,40 @@ foreach ($identity in @(
     }
 }
 
-Write-Host "1/6 Rechazar tipo MIME no permitido..."
+Write-Host "1/7 Rechazar tipo MIME no permitido..."
 $invalidType = New-PresignedUpload -ResourceType "profile_photo" -MimeType "application/pdf" -Size 1024 -Token $BearerToken
 Assert-Status $invalidType 400 "Validación de tipo MIME"
 
-Write-Host "2/6 Rechazar tamaño superior a 5 MB..."
+Write-Host "2/7 Rechazar tamaño superior a 5 MB..."
 $oversized = New-PresignedUpload -ResourceType "profile_photo" -MimeType $contentType -Size (5MB + 1) -Token $BearerToken
 Assert-Status $oversized 400 "Validación de tamaño"
 
-Write-Host "3/6 Subir y verificar foto de perfil..."
+$forgedMime = if ($contentType -eq "image/png") { "image/jpeg" } else { "image/png" }
+$forgedUploadResponse = New-PresignedUpload -ResourceType "profile_photo" -MimeType $forgedMime -Size $fileSize -Token $BearerToken
+Assert-Status $forgedUploadResponse 200 "Solicitar URL con MIME declarado"
+$forgedUpload = Get-ResponseData $forgedUploadResponse "URL con MIME declarado"
+$forgedPut = Invoke-Http -Uri $forgedUpload.upload_url -Method "PUT" -InFile $ImagePath -ContentType $forgedMime
+Assert-Status $forgedPut 200 "Subir bytes con MIME declarado"
+$forgedVerify = Invoke-Http -Uri "$GatewayUrl/media/verify" -Method "POST" -Headers $headers `
+    -Body (@{ object_key = $forgedUpload.object_key } | ConvertTo-Json -Compress)
+Assert-Status $forgedVerify 400 "Verificar MIME real del objeto"
+$oversizedActualPath = [IO.Path]::GetTempFileName()
+try {
+    $oversizedStream = [IO.File]::OpenWrite($oversizedActualPath)
+    try { $oversizedStream.SetLength(5MB + 1) } finally { $oversizedStream.Dispose() }
+    $dishonestSizeUpload = New-PresignedUpload -ResourceType "profile_photo" -MimeType $contentType -Size 1024 -Token $BearerToken
+    Assert-Status $dishonestSizeUpload 200 "Solicitar carga declarada de 1 KB"
+    $dishonestSizeData = Get-ResponseData $dishonestSizeUpload "Carga declarada de 1 KB"
+    $largePut = Invoke-Http -Uri $dishonestSizeData.upload_url -Method "PUT" -InFile $oversizedActualPath -ContentType $contentType
+    Assert-Status $largePut 200 "Subir objeto mayor a 5 MB"
+    $largeVerify = Invoke-Http -Uri "$GatewayUrl/media/verify" -Method "POST" -Headers $headers `
+        -Body (@{ object_key = $dishonestSizeData.object_key } | ConvertTo-Json -Compress)
+    Assert-Status $largeVerify 400 "Rechazar tamaño real superior a 5 MB"
+} finally {
+    Remove-Item -LiteralPath $oversizedActualPath -Force -ErrorAction SilentlyContinue
+}
+
+Write-Host "4/7 Subir y verificar foto de perfil..."
 $profileUpload = Upload-AndVerify -ResourceType "profile_photo" -Token $BearerToken
 $profileUpdate = Invoke-Http -Uri "$GatewayUrl/v1/users/me/profile" -Method "PUT" -Headers $headers `
     -Body (@{ foto_perfil = $profileUpload.object_key } | ConvertTo-Json -Compress)
@@ -209,7 +234,7 @@ if ($profileBytes.ByteLength -ne $fileSize) {
     throw "La descarga de la foto mide $($profileBytes.ByteLength) bytes; se esperaban $fileSize."
 }
 
-Write-Host "4/6 Rechazar asociación de objeto de otro usuario..."
+Write-Host "5/7 Rechazar asociación de objeto de otro usuario..."
 $foreignProfileUpdate = Invoke-Http -Uri "$GatewayUrl/v1/users/me/profile" -Method "PUT" -Headers $otherHeaders `
     -Body (@{ foto_perfil = $profileUpload.object_key } | ConvertTo-Json -Compress)
 Assert-Status $foreignProfileUpdate 400 "Asociar foto al perfil de otro usuario"
@@ -218,7 +243,16 @@ if ($foreignError.error.details.issue -ne "not_owned") {
     throw "El objeto ajeno se rechazó por una causa inesperada: $($foreignProfileUpdate.Content)"
 }
 
-Write-Host "5/6 Subir y verificar adjunto de publicación..."
+Write-Host "6/7 Rechazar adjunto de publicación ajeno..."
+$foreignPostUpload = Upload-AndVerify -ResourceType "post_attachment" -Token $OtherUserBearerToken
+$foreignPostBody = @{
+    content    = "Prueba de rechazo de adjunto ajeno"
+    media_urls = @($foreignPostUpload.object_key)
+} | ConvertTo-Json -Compress
+$foreignPost = Invoke-Http -Uri $PostApiUrl -Method "POST" -Headers $headers -Body $foreignPostBody
+Assert-Status $foreignPost 400 "Crear post con adjunto ajeno"
+
+Write-Host "7/7 Subir adjunto propio y comprobar descarga..."
 $postUpload = Upload-AndVerify -ResourceType "post_attachment" -Token $BearerToken
 $postBody = @{
     content    = "Prueba de integración de adjunto multimedia"
@@ -231,7 +265,7 @@ if ($postData.url_multimedia -ne $postUpload.object_key) {
     throw "La publicación no persistió la clave estable del adjunto: $($createdPost.Content)"
 }
 
-Write-Host "6/6 Confirmar URL visible públicamente..."
+Write-Host "7/7 Confirmar URL visible públicamente..."
 $postDownload = Invoke-Http -Uri "$GatewayUrl/media/download-url?key=$([Uri]::EscapeDataString($postUpload.object_key))" `
     -Headers $headers
 Assert-Status $postDownload 200 "Solicitar descarga privada del adjunto"

@@ -15,8 +15,8 @@ spec:
     spec:
       containers:
         - name: media-service
-          image: ghcr.io/kkitaaa/meloop/media-service:a923a1e820ac419bed36a4330e8bf41bc78019c1
-          imagePullPolicy: IfNotPresent
+          image: ghcr.io/kkitaaa/meloop/media-service:latest
+          imagePullPolicy: Always
           ports:
             - containerPort: 8085
           env:

@@ -285,6 +285,29 @@ func TestVerifyMedia(t *testing.T) {
 	})
 }
 
+func TestVerifyMediaRejectsInvalidDetectedSizeAndMIME(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size int64
+		mime string
+	}{
+		{name: "oversized", size: models.MaxImageSizeBytes + 1, mime: "image/png"},
+		{name: "invalid bytes", size: 100, mime: ""},
+		{name: "unsupported format", size: 100, mime: "application/pdf"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &mockStorageRepository{objectExistsFunc: func(context.Context, string) (bool, int64, string, error) {
+				return true, tc.size, tc.mime, nil
+			}}
+			_, err := NewMediaService(repo).VerifyMedia(context.Background(), "posts/usr-1/photo.png")
+			var validationErr *ValidationError
+			if !errors.As(err, &validationErr) {
+				t.Fatalf("se esperaba rechazo de validación; error: %v", err)
+			}
+		})
+	}
+}
+
 func TestCreatePresignedDownload(t *testing.T) {
 	t.Run("Genera enlace para objeto existente", func(t *testing.T) {
 		repo := &mockStorageRepository{}

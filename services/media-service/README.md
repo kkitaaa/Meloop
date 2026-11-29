@@ -1,6 +1,6 @@
 # Media service: integración de cargas
 
-El servicio crea URLs prefirmadas `PUT` para imágenes JPEG/PNG de hasta 5 MiB. Los
+El servicio firma el encabezado Content-Type en las URLs PUT y valida en MinIO los bytes reales, el formato JPEG/PNG detectado y el límite de 5 MiB antes de aceptar la asociación.
 tipos admitidos son `profile_photo`, `banner` y `post_attachment`; las claves se
 separan por propietario (`profiles/{userID}/`, `banners/{userID}/` y
 `posts/{userID}/`). La verificación comprueba el objeto en MinIO y el user-service
@@ -51,6 +51,14 @@ Las URLs PUT y GET firmadas usan `MINIO_PUBLIC_ENDPOINT`, que debe ser accesible
 desde el dispositivo Flutter, no solo desde la red de Kubernetes.
 
 ## Ejecutar la prueba de integración
+
+Para ejecutar el recorrido automáticamente en `Go Services CI`, habilite la
+variable `MEDIA_INTEGRATION_ENABLED=true` y configure las variables
+`MEDIA_INTEGRATION_GATEWAY_URL`, `MEDIA_INTEGRATION_POST_API_URL` (opcional) y
+`MEDIA_INTEGRATION_PUBLIC_MINIO_URL`. Guarde los secretos
+`MEDIA_INTEGRATION_OWNER_TOKEN`, `MEDIA_INTEGRATION_OWNER_ID`,
+`MEDIA_INTEGRATION_OTHER_TOKEN` y `MEDIA_INTEGRATION_OTHER_ID`. Use dos cuentas
+dedicadas: el flujo cambia el perfil del usuario propietario y crea publicaciones.
 
 Levante MinIO y los servicios necesarios. La prueba requiere dos sesiones JWT de
 usuarios distintos, credenciales con permiso para actualizar perfil y crear una

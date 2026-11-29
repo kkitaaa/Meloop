@@ -49,6 +49,10 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 	// 3. ENVIAR A GUARDAR
 	post, err := ctrl.postService.CreatePost(c.Request.Context(), authorID, req.Content, req.MediaURLs)
 	if err != nil {
+		if errors.Is(err, services.ErrPostMediaNotOwned) || errors.Is(err, services.ErrPostMediaInvalid) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		println("ERROR AL GUARDAR POST:", err.Error())
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo guardar la publicación en la base de datos"})
 		return
