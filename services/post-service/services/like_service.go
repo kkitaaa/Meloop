@@ -1,10 +1,8 @@
 package services
 
 import (
-	"fmt"
 	"time"
 
-	"github.com/meloop/post-service/messaging"
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 )
@@ -46,23 +44,6 @@ func (s *LikeService) RemoveLike(postID, userID string) (int, error) {
 	err := s.repository.RemoveLike(postID, userID)
 	if err != nil {
 		return 0, err
-	}
-
-	err = messaging.PublishPostUnliked(userID, postID)
-	if err != nil {
-		// Restauramos el like si no se pudo publicar el evento.
-		rollbackLike := models.Like{
-			PostID:    postID,
-			UserID:    userID,
-			CreatedAt: time.Now().UTC(),
-		}
-
-		_ = s.repository.AddLike(rollbackLike)
-
-		return 0, fmt.Errorf(
-			"error publicando evento post.unliked: %w",
-			err,
-		)
 	}
 
 	count := s.repository.CountLikes(postID)

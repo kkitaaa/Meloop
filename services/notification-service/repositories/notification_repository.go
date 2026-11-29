@@ -45,17 +45,17 @@ func (r *NotificationRepository) Create(ctx context.Context, notification models
 		notification.ID = id
 	}
 	_, err := r.pool.Exec(ctx, `
-		INSERT INTO notificacion
-			(id_notificacion, id_usuario, id_emisor, tipo, id_objetivo, leida, contador, id_evento, datos)
-		SELECT $1, $2, $3, $4, $5, FALSE, 1, $6, $7::jsonb
-		WHERE NOT EXISTS (
-			SELECT 1
-			FROM configuracion_notificacion
-			WHERE id_usuario = $2
-				AND UPPER(TRIM(tipo_notificacion)) = $8
-				AND habilitada = FALSE
-		)
-		ON CONFLICT (id_evento) DO NOTHING`,
+    INSERT INTO notificacion
+        (id_notificacion, id_usuario, id_emisor, tipo, id_objetivo, leida, contador, id_evento, datos)
+    SELECT $1, $2::varchar, $3, $4, $5, FALSE, 1, $6, $7::jsonb
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM configuracion_notificacion
+        WHERE id_usuario = $2::varchar
+            AND UPPER(TRIM(tipo_notificacion)) = $8
+            AND habilitada = FALSE
+    )
+    ON CONFLICT (id_evento) DO NOTHING`,
 		notification.ID,
 		notification.Recipient,
 		notification.Actor,

@@ -45,7 +45,7 @@ func main() {
 	}
 
 	// 4. Auto-migrar las tablas del módulo de likes, comentarios y publicaciones
-	err = db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.Post{}, &models.OutboxEvent{})
+	err = db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.CommentLike{}, &models.Post{}, &models.OutboxEvent{})
 	if err != nil {
 		log.Fatalf("Error migrando la base de datos: %v", err)
 	}
@@ -61,6 +61,9 @@ func main() {
 	go messaging.RunCommentOutbox(outboxContext, commentRepo)
 	commentService := services.NewCommentService(commentRepo)
 	commentController := controllers.NewCommentController(commentService)
+	commentLikeRepo := repositories.NewPostgresCommentLikeRepository(db)
+	commentLikeService := services.NewCommentLikeService(commentLikeRepo)
+	commentLikeController := controllers.NewCommentLikeController(commentLikeService)
 
 	// 6. Inyectar dependencias de Publicaciones (Post)
 	// Extraemos la conexión base de SQL desde GORM para inyectarla en tu SQLPostRepository
@@ -94,6 +97,9 @@ func main() {
 
 	// Rutas de módulos (Mezclado: con middleware de tu rama y likeController de la rama main)
 	routes.SetupRoutes(router, likeController, commentController, postController, minioClient)
+
+	router.POST("/comments/:id/likes", commentLikeController.AddLike)
+	router.DELETE("/comments/:id/likes/:userId", commentLikeController.RemoveLike)
 
 	// Nueva ruta del Feed (directo en el main para no modificar el archivo routes por ahora)
 	router.GET("/v1/feed", feedController.GetMainFeed)

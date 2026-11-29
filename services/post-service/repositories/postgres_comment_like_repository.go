@@ -57,14 +57,41 @@ func (r *PostgresCommentLikeRepository) AddLike(like models.CommentLike) error {
 }
 
 func (r *PostgresCommentLikeRepository) RemoveLike(commentID, userID string) error {
-	result := r.db.Where("id_comentario = ? AND id_usuario = ?", commentID, userID).Delete(&models.CommentLike{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return ErrLikeNotFound
-	}
-	return nil
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Where(
+			"id_comentario = ? AND id_usuario = ?",
+			commentID,
+			userID,
+		).Delete(&models.CommentLike{})
+
+		if result.Error != nil {
+			return result.Error
+		}
+
+		if result.RowsAffected == 0 {
+			return ErrLikeNotFound
+		}
+
+		eventID := uuid.NewString()
+
+		payload, err := json.Marshal(struct {
+			Event     string `json:"event"`
+			EventID   string `json:"event_id"`
+			UserID    string `json:"userId"`
+			CommentID string `json:"commentId"`
+		}{
+			"CommentUnliked",
+			eventID,
+			userID,
+			commentID,
+		})
+
+		if err != nil {
+			return err
+		}
+
+		return insertGormOutbox(tx, "comment.unliked", eventID, payload)
+	})
 }
 
 func (r *PostgresCommentLikeRepository) HasLiked(commentID, userID string) bool {
