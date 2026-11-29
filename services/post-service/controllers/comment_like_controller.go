@@ -24,33 +24,40 @@ func (c *CommentLikeController) AddLike(ctx *gin.Context) {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
 		return
 	}
+	if commentID == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "comentario requerido"})
+		return
+	}
 
 	like, count, err := c.service.AddLike(commentID, userID)
 	if err != nil {
 		if errors.Is(err, repositories.ErrLikeAlreadyExists) {
-			ctx.JSON(http.StatusConflict, gin.H{"error": "el usuario ya dio like a este comentario"})
+			ctx.JSON(http.StatusOK, gin.H{
+				"already_liked": true,
+				"like_count":    c.service.CountLikes(commentID),
+			})
 			return
 		}
-		// AQUI AGREGAMOS EL DETALLE PARA VER EL ERROR REAL:
-		ctx.JSON(http.StatusInternalServerError, gin.H{
-			"error":   "no se pudo registrar el like",
-			"detalle": err.Error(),
-		})
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo registrar el like"})
 		return
 	}
 
 	ctx.JSON(http.StatusCreated, gin.H{
-		"like":       like,
-		"like_count": count,
+		"like":          like,
+		"like_count":    count,
+		"already_liked": false,
 	})
 }
 
 func (c *CommentLikeController) RemoveLike(ctx *gin.Context) {
 	commentID := ctx.Param("id")
 	userID := ctx.GetString("userID")
-
 	if userID == "" {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
+		return
+	}
+	if commentID == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "comentario requerido"})
 		return
 	}
 
@@ -60,10 +67,7 @@ func (c *CommentLikeController) RemoveLike(ctx *gin.Context) {
 			ctx.JSON(http.StatusNotFound, gin.H{"error": "like no encontrado"})
 			return
 		}
-		ctx.JSON(http.StatusInternalServerError, gin.H{
-			"error":   "no se pudo eliminar el like",
-			"detalle": err.Error(),
-		})
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo eliminar el like"})
 		return
 	}
 
