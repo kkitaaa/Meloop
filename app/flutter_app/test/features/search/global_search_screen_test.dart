@@ -3,8 +3,8 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_app/core/navigation/artists_and_songs_screen.dart';
 import 'package:flutter_app/core/navigation/desktop_navigation_shell.dart';
+import 'package:flutter_app/features/music/presentation/music_track_detail_screen.dart';
 import 'package:flutter_app/features/notifications/presentation/notification_scope.dart';
 import 'package:flutter_app/features/notifications/state/notification_controller.dart';
 import 'package:flutter_app/features/notifications/state/notification_repository.dart';
@@ -136,64 +136,62 @@ void main() {
     expect(find.text('ana'), findsNothing);
   });
 
-  testWidgets(
-    'desktop two-section search shows interactive posts and jumps songs/friends to tabs',
-    (tester) async {
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets('desktop search opens real music details and friends', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
 
-      final notifController = NotificationController(
-        repository: MockNotificationRepository(),
-        playSound: false,
-      )..start();
-      addTearDown(notifController.dispose);
+    final notifController = NotificationController(
+      repository: MockNotificationRepository(),
+      playSound: false,
+    )..start();
+    addTearDown(notifController.dispose);
 
-      final adapter = _RichSearchAdapter();
-      final apiClient = ApiClient(dio: Dio()..httpClientAdapter = adapter);
-      addTearDown(apiClient.close);
+    final adapter = _RichSearchAdapter();
+    final apiClient = ApiClient(dio: Dio()..httpClientAdapter = adapter);
+    addTearDown(apiClient.close);
 
-      await tester.pumpWidget(
-        NotificationScope(
-          controller: notifController,
-          child: MaterialApp(
-            home: DesktopNavigationShell(apiClient: apiClient),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
+    await tester.pumpWidget(
+      NotificationScope(
+        controller: notifController,
+        child: MaterialApp(home: DesktopNavigationShell(apiClient: apiClient)),
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('Búsqueda global'));
-      await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Búsqueda global'));
+    await tester.pumpAndSettle();
 
-      expect(find.text('Publicaciones y música'), findsOneWidget);
-      expect(find.text('Amigos y personas'), findsOneWidget);
+    expect(find.text('Publicaciones y música'), findsOneWidget);
+    expect(find.text('Amigos y personas'), findsOneWidget);
 
-      await tester.enterText(find.byType(TextField), 'daft');
-      await tester.testTextInput.receiveAction(TextInputAction.search);
-      await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'daft');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
 
-      // Posts are rendered directly as interactive PostCard widgets.
-      expect(find.byType(PostCard), findsOneWidget);
-      expect(find.text('Escuchando Daft Punk hoy'), findsOneWidget);
-      // Songs appear in the left sheet and friends in the right sheet.
-      expect(find.text('Get Lucky'), findsOneWidget);
-      expect(find.text('Vicente'), findsOneWidget);
+    // Posts are rendered directly as interactive PostCard widgets.
+    expect(find.byType(PostCard), findsOneWidget);
+    expect(find.text('Escuchando Daft Punk hoy'), findsOneWidget);
+    // Songs appear in the left sheet and friends in the right sheet.
+    expect(find.text('Get Lucky'), findsOneWidget);
+    expect(find.text('Vicente'), findsOneWidget);
 
-      // Tapping a song jumps directly to the Artists & Songs tab with query applied.
-      await tester.tap(find.text('Get Lucky'));
-      await tester.pumpAndSettle();
-      expect(find.byType(ArtistsAndSongsScreen), findsOneWidget);
+    // Tapping a song opens its detail instead of a sample catalog entry.
+    await tester.tap(find.text('Get Lucky'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MusicDetailScreen), findsOneWidget);
+    expect(find.text('Ficha musical'), findsOneWidget);
+    expect(find.text('Get Lucky'), findsOneWidget);
 
-      // Open search again and tap a friend -> jumps directly to the Friends tab.
-      await tester.tap(find.byTooltip('Búsqueda global'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Vicente'));
-      await tester.pumpAndSettle();
-      expect(find.byType(FriendsScreen), findsOneWidget);
-    },
-  );
+    await tester.tap(find.text('Volver'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Vicente'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FriendsScreen), findsOneWidget);
+  });
 }
 
 class _RichSearchAdapter implements HttpClientAdapter {
@@ -237,6 +235,14 @@ class _RichSearchAdapter implements HttpClientAdapter {
             'type': 'track',
           },
         ],
+      },
+      '/v1/music/tracks/track-1' => {
+        'spotify_id': 'track-1',
+        'name': 'Get Lucky',
+        'artists': ['Daft Punk'],
+      },
+      '/v1/music/preferences' => {
+        'preferences': {'songs': [], 'artists': [], 'genres': []},
       },
       _ => {'items': [], 'page': 1, 'pageSize': 5, 'hasMore': false},
     };

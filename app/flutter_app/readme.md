@@ -58,8 +58,14 @@ El cliente envía `limit=10` por defecto y permite hasta 20 resultados; el backe
 combina páginas de Spotify de hasta 10. Acepta el JSON nativo de Spotify o
 el envelope Meloop `{success, data, error}` con resultados normalizados. Cada
 resultado usa el ID, nombre, artistas e imagen, que puede estar ausente.
-Los modos de selección devuelven el resultado a la pantalla
-previa, mientras `browse` abre la ficha musical.
+Los modos de selección devuelven el resultado a la pantalla previa: el
+selector de publicaciones solo admite canciones y el de preferencias, canciones
+y artistas. `browse` abre la ficha musical para canciones, artistas y álbumes.
+La pestaña **Artistas y canciones** incorpora este buscador directamente y usa
+el mismo `ApiClient`. Sus secciones de recomendaciones, tendencias y actividad
+de amigos muestran que aún no están disponibles; no inventan datos si falla el
+servicio. Los ejemplos antiguos solo se habilitan explícitamente con
+`--dart-define=MUSIC_DEMO=true` y se identifican como ejemplos.
 
 La app no necesita iniciar sesión en Spotify ni contiene credenciales. El
 `music-service` obtiene el token con Client Credentials y requiere que
@@ -102,8 +108,8 @@ y [Client Credentials](https://developer.spotify.com/documentation/web-api/tutor
 ### Búsqueda global
 
 El feed abre `lib/features/search/presentation/global_search_screen.dart` desde
-el botón de búsqueda. La pantalla espera 400 ms tras escribir al menos dos
-caracteres y consulta en paralelo:
+el botón de búsqueda. Al enviar una consulta de al menos dos caracteres, consulta
+en paralelo:
 
 - `GET /v1/search/users?q=<texto>` con `data.items` (`id_usuario`, `username`
   o `nombre`, `avatar_url`, `nivel` y `friend_status`).
@@ -117,6 +123,8 @@ Cada pestaña conserva sus propios resultados, error y reintento; una fuente
 fallida no bloquea las otras. Cambiar el texto cancela las solicitudes previas.
 Al vaciar el campo se muestran hasta cinco búsquedas recientes de la sesión.
 La acción Agregar usa `POST /v1/social/friends/requests` con `id_usuario`.
+Al tocar un resultado musical se abre su ficha; **Explorar música** permite
+buscar también artistas, álbumes y géneros.
 
 **Dependencia del backend:** este Gateway aún no registra `/v1/search/users`
 ni `/v1/search/posts`; esas pestañas muestran su estado de error/reintento
@@ -136,11 +144,12 @@ y `genre`. Las canciones y artistas se eligen con `MusicSearchScreen`; los
 géneros usan autocompletado desde `/v1/music/search?type=genre`.
 `ALREADY_EXISTS` y `PREFERENCE_LIMIT` muestran mensajes específicos.
 
-**Dependencia del backend:** el catálogo de búsqueda y detalle ya está
-implementado y enrutado. Los endpoints `/v1/music/preferences` todavía no
-están implementados: aunque `user-service` ya persiste preferencias musicales
-en el perfil, falta acordar e implementar el contrato autenticado que usa esta
-pantalla.
+**Dependencia del backend:** catálogo y preferencias están implementados en esta
+rama y enrutados a `music-service` y `user-service`, respectivamente. Para
+usarlos en un entorno real deben desplegarse las versiones compatibles,
+configurarse Spotify y la base de datos, aplicar las migraciones y validar
+la sesión de Meloop. El perfil propio carga sus artistas desde preferencias;
+las preferencias de otros perfiles todavía no están disponibles en esta vista.
 
 ### Ficha musical
 
@@ -153,6 +162,31 @@ La Post Card abre la ficha cuando el post incluye `song_id` (o
 `spotify_track_id`); los resultados musicales y preferencias también navegan a
 ella. Las fichas se sirven por `music-service`; las preferencias requieren el
 endpoint autenticado descrito arriba.
+
+### Prueba en Windows contra staging
+
+Desde `app/flutter_app`, con Flutter y el dispositivo Windows configurados:
+
+```powershell
+flutter run -d windows --dart-define=FLUTTER_ENV=staging --dart-define=API_BASE_URL=https://meloop-acofre.dev.censei.cl
+```
+
+La URL solo selecciona el Gateway: no despliega servicios ni garantiza que
+staging tenga esta versión, migraciones o credenciales Spotify configuradas.
+No se deben pasar secretos Spotify por `--dart-define`. La publicación con
+canción continúa deshabilitada hasta integrar el endpoint y la autenticación
+de forma segura. Para pruebas aisladas sin backend real:
+
+```powershell
+flutter test --no-pub test\features\music test\features\search\global_search_screen_test.dart test\features\profile\profile_screen_test.dart
+```
+
+En Artistas y canciones, la búsqueda llama a `/v1/music/search` con el tipo,
+consulta y offset seleccionados; las fichas consultan
+`/v1/music/{tracks|artists|albums}/{id}`. El Gateway debe enrutar estas rutas a
+`music-service`, que necesita Spotify configurado. Recomendaciones, tendencias y
+actividad de amigos requieren contratos y datos adicionales; el endpoint
+existente de recomendaciones no es todavía el contrato de las tarjetas de álbum.
 
 ### Guardados y compartir publicaciones
 

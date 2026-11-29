@@ -16,12 +16,20 @@ class MusicSearchScreen extends StatefulWidget {
   final MusicSearchMode mode;
   final ApiClient? apiClient;
   final String initialType;
+  final String? initialQuery;
+  final bool embedded;
+  final ValueChanged<String>? onQueryChanged;
+  final double resultsBottomPadding;
 
   const MusicSearchScreen({
     super.key,
     required this.mode,
     this.apiClient,
     this.initialType = 'track',
+    this.initialQuery,
+    this.embedded = false,
+    this.onQueryChanged,
+    this.resultsBottomPadding = 20,
   });
 
   @override
@@ -38,14 +46,15 @@ class _MusicSearchScreenState extends State<MusicSearchScreen> {
     _MusicSearchType('Géneros', 'genre', Icons.category_outlined),
   ];
 
-  List<_MusicSearchType> get _availableTypes =>
-      widget.mode == MusicSearchMode.pickForPreference
-      ? _types
-            .where(
-              (type) => type.apiType == 'track' || type.apiType == 'artist',
-            )
-            .toList()
-      : _types;
+  List<_MusicSearchType> get _availableTypes => switch (widget.mode) {
+    MusicSearchMode.pickForPost =>
+      _types.where((type) => type.apiType == 'track').toList(),
+    MusicSearchMode.pickForPreference =>
+      _types
+          .where((type) => type.apiType == 'track' || type.apiType == 'artist')
+          .toList(),
+    MusicSearchMode.browse => _types,
+  };
 
   final TextEditingController _queryController = TextEditingController();
   late final ApiClient _apiClient;
@@ -73,6 +82,9 @@ class _MusicSearchScreenState extends State<MusicSearchScreen> {
       (type) => type.apiType == widget.initialType,
     );
     _selectedTypeIndex = initialIndex < 0 ? 0 : initialIndex;
+    final initialQuery = widget.initialQuery?.trim() ?? '';
+    _queryController.text = initialQuery;
+    if (initialQuery.length >= _minimumQueryLength) _scheduleSearch();
   }
 
   @override
@@ -85,6 +97,7 @@ class _MusicSearchScreenState extends State<MusicSearchScreen> {
   }
 
   void _onQueryChanged(String query) {
+    widget.onQueryChanged?.call(query);
     _debounce?.cancel();
     _invalidateRequest();
     setState(() {
@@ -181,7 +194,7 @@ class _MusicSearchScreenState extends State<MusicSearchScreen> {
       setState(() {
         _items = [..._items, ...uniqueItems];
         _nextOffset = pageOffset + page.items.length;
-        _hasMore = page.hasMore;
+        _hasMore = page.hasMore && page.items.isNotEmpty && _nextOffset <= 1000;
         _isLoading = false;
         _isLoadingMore = false;
         _errorMessage = null;
@@ -287,7 +300,9 @@ class _MusicSearchScreenState extends State<MusicSearchScreen> {
         textInputAction: TextInputAction.search,
         onChanged: _onQueryChanged,
         decoration: InputDecoration(
-          hintText: 'Canciones, artistas, álbumes o géneros…',
+          hintText: widget.mode == MusicSearchMode.pickForPost
+              ? 'Buscar canciones…'
+              : 'Canciones, artistas, álbumes o géneros…',
           hintStyle: const TextStyle(color: Color(0xFF8A9B98), fontSize: 14),
           prefixIcon: const Icon(
             Icons.search_rounded,
@@ -355,43 +370,50 @@ class _MusicSearchScreenState extends State<MusicSearchScreen> {
   @override
   Widget build(BuildContext context) {
     final insideDesktopShell = DesktopShellScope.maybeOf(context) != null;
-    return DefaultTabController(
-      length: _availableTypes.length,
-      initialIndex: _selectedTypeIndex,
-      child: Scaffold(
-        backgroundColor: insideDesktopShell
-            ? Colors.transparent
-            : const Color(0xFF0D5C5E),
-        appBar: insideDesktopShell ? null : _buildBrandedAppBar(),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 920),
-              child: Container(
-                color: Colors.white,
-                child: Column(
-                  children: [
-                    if (insideDesktopShell)
-                      const DesktopSubPageBar(title: 'Buscar música'),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
-                      child: _buildSearchInput(),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: _buildTabs(),
-                    ),
-                    if (_isLoading)
-                      const LinearProgressIndicator(color: Color(0xFF1ABC9C)),
-                    Expanded(child: _buildResults(context)),
-                  ],
+    final content = Center(
+      child: Padding(
+        padding: EdgeInsets.all(widget.embedded ? 0 : 20),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 920),
+          child: Container(
+            color: Colors.white,
+            child: Column(
+              children: [
+                if (insideDesktopShell && !widget.embedded)
+                  const DesktopSubPageBar(title: 'Buscar música'),
+                Padding(
+                  padding: widget.embedded
+                      ? const EdgeInsets.fromLTRB(4, 4, 4, 12)
+                      : const EdgeInsets.fromLTRB(24, 20, 24, 12),
+                  child: _buildSearchInput(),
                 ),
-              ),
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: widget.embedded ? 4 : 24,
+                  ),
+                  child: _buildTabs(),
+                ),
+                if (_isLoading)
+                  const LinearProgressIndicator(color: Color(0xFF1ABC9C)),
+                Expanded(child: _buildResults(context)),
+              ],
             ),
           ),
         ),
       ),
+    );
+    return DefaultTabController(
+      length: _availableTypes.length,
+      initialIndex: _selectedTypeIndex,
+      child: widget.embedded
+          ? content
+          : Scaffold(
+              backgroundColor: insideDesktopShell
+                  ? Colors.transparent
+                  : const Color(0xFF0D5C5E),
+              appBar: insideDesktopShell ? null : _buildBrandedAppBar(),
+              body: content,
+            ),
     );
   }
 
@@ -431,7 +453,7 @@ class _MusicSearchScreenState extends State<MusicSearchScreen> {
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.only(top: 8, bottom: 20),
+      padding: EdgeInsets.only(top: 8, bottom: widget.resultsBottomPadding),
       itemCount: _items.length + (_hasMore || _errorMessage != null ? 1 : 0),
       itemBuilder: (context, index) {
         if (index == _items.length) {
@@ -523,72 +545,74 @@ class _MessageState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 380),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: const Color(0xFFE4ECEA)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                height: 52,
-                width: 52,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE8F7F3),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Icon(
-                  icon,
-                  color: isError
-                      ? const Color(0xFFB65353)
-                      : const Color(0xFF0D7771),
-                  size: 30,
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (title != null) ...[
-                Text(
-                  title!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Color(0xFF183D3B),
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 380),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: const Color(0xFFE4ECEA)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  height: 52,
+                  width: 52,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE8F7F3),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Icon(
+                    icon,
+                    color: isError
+                        ? const Color(0xFFB65353)
+                        : const Color(0xFF0D7771),
+                    size: 30,
                   ),
                 ),
-                const SizedBox(height: 5),
-              ],
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Color(0xFF788A86),
-                  fontSize: 13,
-                  height: 1.45,
-                ),
-              ),
-              if (actionLabel != null && onAction != null) ...[
                 const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: onAction,
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: Text(actionLabel!),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF0D5C5E),
-                    side: const BorderSide(color: Color(0xFFBDE9E1)),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                if (title != null) ...[
+                  Text(
+                    title!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Color(0xFF183D3B),
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
+                  const SizedBox(height: 5),
+                ],
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Color(0xFF788A86),
+                    fontSize: 13,
+                    height: 1.45,
+                  ),
                 ),
+                if (actionLabel != null && onAction != null) ...[
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: onAction,
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: Text(actionLabel!),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF0D5C5E),
+                      side: const BorderSide(color: Color(0xFFBDE9E1)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

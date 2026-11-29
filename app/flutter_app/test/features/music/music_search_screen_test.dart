@@ -18,7 +18,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: MusicSearchScreen(
-          mode: MusicSearchMode.pickForPost,
+          mode: MusicSearchMode.browse,
           apiClient: apiClient,
         ),
       ),
@@ -168,6 +168,70 @@ void main() {
     apiClient.close();
   });
 
+  testWidgets('post selection only searches tracks', (tester) async {
+    final adapter = _MusicSearchAdapter();
+    final apiClient = ApiClient(dio: Dio()..httpClientAdapter = adapter);
+    addTearDown(apiClient.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MusicSearchScreen(
+          mode: MusicSearchMode.pickForPost,
+          apiClient: apiClient,
+        ),
+      ),
+    );
+
+    expect(find.text('Canciones'), findsOneWidget);
+    expect(find.text('Artistas'), findsNothing);
+    expect(find.text('Álbumes'), findsNothing);
+    expect(find.text('Géneros'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'Rosalía');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(adapter.requests.single.queryParameters['type'], 'track');
+  });
+
+  testWidgets('browse searches its initial query', (tester) async {
+    final adapter = _MusicSearchAdapter();
+    final apiClient = ApiClient(dio: Dio()..httpClientAdapter = adapter);
+    addTearDown(apiClient.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MusicSearchScreen(
+          mode: MusicSearchMode.browse,
+          initialQuery: '  Rosalía  ',
+          apiClient: apiClient,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(adapter.requests.single.queryParameters['q'], 'Rosalía');
+    expect(find.text('Canción de prueba'), findsOneWidget);
+  });
+
+  testWidgets('does not request a page beyond the catalog offset limit', (
+    tester,
+  ) async {
+    final adapter = _MusicSearchAdapter(finalPage: true);
+    final apiClient = ApiClient(dio: Dio()..httpClientAdapter = adapter);
+    addTearDown(apiClient.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MusicSearchScreen(
+          mode: MusicSearchMode.browse,
+          initialQuery: 'Radiohead',
+          apiClient: apiClient,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.text('Canción de prueba'), findsOneWidget);
+    expect(find.text('Cargar más'), findsNothing);
+    expect(adapter.requests, hasLength(1));
+  });
+
   test('parses genre names and pagination metadata', () {
     final page = MusicSearchPage.fromJson({
       'genres': [
@@ -188,11 +252,13 @@ class _MusicSearchAdapter implements HttpClientAdapter {
   final List<String> cancelledQueries = [];
   final bool unavailable;
   final bool holdFirstResponse;
+  final bool finalPage;
   Completer<ResponseBody>? firstResponse;
 
   _MusicSearchAdapter({
     this.unavailable = false,
     this.holdFirstResponse = false,
+    this.finalPage = false,
   });
 
   @override
@@ -241,8 +307,8 @@ class _MusicSearchAdapter implements HttpClientAdapter {
     final total = type == 'album' ? 2 : 1;
     return successResponse(
       items.first['name'] as String,
-      offset: offset,
-      total: total,
+      offset: finalPage ? 1000 : offset,
+      total: finalPage ? 2000 : total,
       items: items,
     );
   }

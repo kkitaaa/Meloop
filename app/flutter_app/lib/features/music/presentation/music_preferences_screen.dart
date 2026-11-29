@@ -80,7 +80,9 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
       ),
     );
     if (selected == null || !mounted) return;
-    await _addPreference(MusicPreference.fromTrack(selected, type: type));
+    await _addPreference(
+      MusicPreference.fromTrack(selected, type: selected.type),
+    );
   }
 
   Future<void> _openGenrePicker() async {

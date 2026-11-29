@@ -101,6 +101,27 @@ void main() {
     apiClient.close();
   });
 
+  testWidgets('uses the selected type when switching search tabs', (
+    tester,
+  ) async {
+    final adapter = _PreferencesAdapter();
+    final apiClient = ApiClient(dio: Dio()..httpClientAdapter = adapter);
+    addTearDown(apiClient.close);
+    await tester.pumpWidget(
+      MaterialApp(home: MusicPreferencesScreen(apiClient: apiClient)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Agregar').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Artistas'));
+    await tester.enterText(find.byType(TextField), 'artist');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Artista demo').first);
+    await tester.pumpAndSettle();
+    expect(adapter.addedTypes.last, 'artist');
+  });
+
   testWidgets('disables adding when backend limit is reached', (tester) async {
     final adapter = _PreferencesAdapter(trackLimit: 1, withSong: true);
     final apiClient = ApiClient(dio: Dio()..httpClientAdapter = adapter);

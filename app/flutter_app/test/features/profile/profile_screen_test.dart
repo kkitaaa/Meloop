@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_app/features/gamification/presentation/gamification_demo_controller.dart';
+import 'package:flutter_app/features/music/presentation/music_track_detail_screen.dart';
 import 'package:flutter_app/features/profile/models/profile_customization.dart';
 import 'package:flutter_app/features/profile/presentation/profile_screen.dart';
 import 'package:flutter_app/services/api_client.dart';
@@ -15,6 +16,104 @@ void main() {
     MeloopThemeController.instance.resetToDefault();
     GamificationDemoController.instance.level = 3;
     GamificationDemoController.instance.xp = 70;
+  });
+
+  testWidgets('own profile displays saved artists and opens their detail', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final requests = <String>[];
+    final dio = Dio();
+    dio.httpClientAdapter = _ProfilePostsAdapter((options) {
+      requests.add(options.path);
+      final data = switch (options.path) {
+        '/v1/music/preferences' => {
+          'preferences': {
+            'songs': [],
+            'artists': [
+              {'id': 'artist-1', 'name': 'Artista guardado'},
+            ],
+            'genres': [],
+          },
+        },
+        '/v1/music/artists/artist-1' => {
+          'spotify_id': 'artist-1',
+          'name': 'Artista guardado',
+          'genres': ['Rock'],
+        },
+        _ => throw StateError('Unexpected request: ${options.path}'),
+      };
+      return ResponseBody.fromString(
+        jsonEncode({'success': true, 'data': data, 'error': null}),
+        200,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    });
+    final client = ApiClient(dio: dio);
+    addTearDown(client.close);
+    await tester.pumpWidget(
+      MaterialApp(home: ProfileScreen(apiClient: client)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Artista guardado'), findsOneWidget);
+    expect(find.text('Travis Scott'), findsNothing);
+    await tester.tap(find.text('Artista guardado'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MusicDetailScreen), findsOneWidget);
+    expect(requests, contains('/v1/music/artists/artist-1'));
+  });
+
+  testWidgets('own profile shows preference errors and can retry', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var fail = true;
+    final dio = Dio();
+    dio.httpClientAdapter = _ProfilePostsAdapter((options) {
+      expect(options.path, '/v1/music/preferences');
+      return ResponseBody.fromString(
+        jsonEncode(
+          fail
+              ? {
+                  'success': false,
+                  'error': {'message': 'Preferencias no disponibles'},
+                }
+              : {
+                  'success': true,
+                  'data': {
+                    'preferences': {'songs': [], 'artists': [], 'genres': []},
+                  },
+                },
+        ),
+        fail ? 503 : 200,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    });
+    final client = ApiClient(dio: dio);
+    addTearDown(client.close);
+    await tester.pumpWidget(
+      MaterialApp(home: ProfileScreen(apiClient: client)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Preferencias no disponibles'), findsOneWidget);
+    fail = false;
+    await tester.tap(find.text('Reintentar preferencias'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Aún no agregas artistas a tus preferencias.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('shows persisted author posts instead of generated samples', (
@@ -51,6 +150,12 @@ void main() {
 
     expect(
       find.text('Publicación guardada en la base de datos'),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Las preferencias de otros usuarios aún no están disponibles.',
+      ),
       findsOneWidget,
     );
     expect(find.textContaining('Publicación número'), findsNothing);

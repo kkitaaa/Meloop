@@ -4,6 +4,8 @@ import 'package:flutter_app/core/navigation/artists_and_songs_screen.dart';
 import 'package:flutter_app/core/navigation/desktop_navigation_shell.dart';
 import 'package:flutter_app/core/navigation/responsive_navigation_shell.dart';
 import 'package:flutter_app/features/gamification/presentation/gamification_demo_controller.dart';
+import 'package:flutter_app/features/music/presentation/music_search_screen.dart';
+import 'package:flutter_app/features/music/presentation/music_track_detail_screen.dart';
 import 'package:flutter_app/features/profile/presentation/profile_screen.dart';
 import 'package:flutter_app/models/global_search.dart';
 import 'package:flutter_app/models/music_track.dart';
@@ -363,25 +365,14 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     }
   }
 
-  /// Abre la pestaña de "Artistas y canciones" con el término buscado para ver
-  /// el detalle completo del álbum, canciones y acciones.
-  void _openInArtistsTab(String? query) {
-    final normalized = query?.trim();
-    final desktopShell = DesktopShellScope.maybeOf(context);
-    if (desktopShell != null) {
-      desktopShell.openArtists(initialQuery: normalized);
-      return;
-    }
-    final mobileShell =
-        widget.mobileShellController ?? MobileShellScope.maybeOf(context);
-    if (mobileShell != null) {
-      Navigator.of(context).maybePop();
-      mobileShell.openArtists(initialQuery: normalized);
-      return;
-    }
+  void _openMusicBrowser(String? query) {
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => ArtistsAndSongsScreen(initialQuery: normalized),
+        builder: (_) => MusicSearchScreen(
+          mode: MusicSearchMode.browse,
+          initialQuery: query,
+          apiClient: _apiClient,
+        ),
       ),
     );
   }
@@ -674,8 +665,8 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
             _buildCombinedSectionHeader(
               icon: Icons.album_rounded,
               title: 'Canciones y artistas',
-              trailingLabel: 'Ver todo en Artistas',
-              onTrailingTap: () => _openInArtistsTab(_activeQuery),
+              trailingLabel: 'Explorar música',
+              onTrailingTap: () => _openMusicBrowser(_activeQuery),
             ),
             const SizedBox(height: 8),
             _buildInlineMusicSection(),
@@ -778,8 +769,8 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     if (_tracks.isEmpty) {
       return _buildCompactEmptyBanner(
         'No encontramos canciones para «$_activeQuery».',
-        actionLabel: 'Buscar en Artistas y canciones',
-        onAction: () => _openInArtistsTab(_activeQuery),
+        actionLabel: 'Explorar música',
+        onAction: () => _openMusicBrowser(_activeQuery),
       );
     }
     final preview = _tracks.take(4).toList();
@@ -1021,8 +1012,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
       return const _StateCard(
         icon: Icons.music_note_rounded,
         title: 'Encuentra música al instante',
-        message:
-            'Toca una canción o artista para abrirlo en Artistas y canciones.',
+        message: 'Toca una canción para abrir su ficha musical.',
       );
     }
     if (_tracks.isEmpty) {
@@ -1030,11 +1020,11 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
         child: _StateCard(
           icon: Icons.search_off_rounded,
           title: 'Sin resultados para «$_activeQuery»',
-          message: 'Prueba buscarlo directamente en Artistas y canciones.',
+          message: 'Prueba buscarlo en el catálogo musical.',
           action: OutlinedButton.icon(
-            onPressed: () => _openInArtistsTab(_activeQuery),
+            onPressed: () => _openMusicBrowser(_activeQuery),
             icon: const Icon(Icons.graphic_eq_rounded, size: 18),
-            label: const Text('Abrir Artistas y canciones'),
+            label: const Text('Explorar música'),
           ),
         ),
       );
@@ -1054,14 +1044,18 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
       if (track.type.trim().isNotEmpty && track.type != 'track')
         track.type.trim(),
     ];
-    final targetQuery = track.title.trim().isNotEmpty
-        ? track.title.trim()
-        : track.artist.trim();
-
     return Material(
       color: _themeCtrl.innerTileColor,
       child: InkWell(
-        onTap: () => _openInArtistsTab(targetQuery),
+        onTap: () => Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => MusicDetailScreen(
+              type: track.type,
+              spotifyId: track.id,
+              apiClient: _apiClient,
+            ),
+          ),
+        ),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(

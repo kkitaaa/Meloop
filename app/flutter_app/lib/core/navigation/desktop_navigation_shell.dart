@@ -445,6 +445,7 @@ class _DesktopNavigationShellState extends State<DesktopNavigationShell>
                                   initialQuery: _friendsInitialQuery,
                                 ),
                                 ArtistsAndSongsScreen(
+                                  apiClient: _apiClient,
                                   key: _artistsKey,
                                   initialQuery: _artistsInitialQuery,
                                 ),

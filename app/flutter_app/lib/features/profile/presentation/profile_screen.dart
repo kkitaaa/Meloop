@@ -8,6 +8,7 @@ import '../../../core/navigation/artists_and_songs_screen.dart';
 import '../../../core/navigation/desktop_navigation_shell.dart';
 import '../../../core/navigation/responsive_navigation_shell.dart';
 import '../../../models/feed_data.dart';
+import '../../../models/music_preferences.dart';
 import '../../../screens/friends_screen.dart';
 import '../../../services/api_client.dart';
 import '../../../services/auth_session.dart';
@@ -20,6 +21,8 @@ import '../../../widgets/mobile_app_header.dart';
 import '../../../widgets/paper/stacked_paper_card.dart';
 import '../../../widgets/post_card.dart';
 import '../../gamification/presentation/gamification_demo_controller.dart';
+import '../../music/presentation/music_preferences_screen.dart';
+import '../../music/presentation/music_track_detail_screen.dart';
 import '../../posts/presentation/post_editor_dialog.dart';
 import '../../posts/presentation/saved_posts_screen.dart';
 import '../../search/presentation/global_search_route.dart';
@@ -86,44 +89,10 @@ class _ProfileScreenState extends State<ProfileScreen>
   bool _isEditing = false;
   ProfileEditorTab _editorInitialTab = ProfileEditorTab.style;
   String? _selectedStickerId;
-  bool _songPlaying = false;
-
-  // TODO(backend): Reemplazar artistas y amigos de muestra con los endpoints
-  // reales de music-service (`GET /v1/music/preferences`) y social-service
-  // (`GET /v1/social/friends`).
-  static const List<({String name, String genres, String stats})>
-  _favoriteArtists = [
-    (
-      name: 'Travis Scott',
-      genres: 'Hip Hop · Trap · Experimental',
-      stats: '600+ Canciones · 6 Álbumes',
-    ),
-    (
-      name: 'JPEGMAFIA',
-      genres: 'Hip Hop Experimental · Alternativo',
-      stats: '100+ Canciones · 6 Álbumes',
-    ),
-    (
-      name: 'Hideki Naganuma',
-      genres: 'J-Pop · Electrónica · Funk · Breakbeat',
-      stats: '25+ Canciones · 5 Álbumes',
-    ),
-    (
-      name: 'Casiopea',
-      genres: 'Jazz Fusión · Ambiente',
-      stats: '25+ Canciones · 5 Álbumes',
-    ),
-    (
-      name: 'Daft Punk',
-      genres: 'Electrónica · French House · Funk',
-      stats: '90+ Canciones · 4 Álbumes',
-    ),
-    (
-      name: 'Kidd Voodoo',
-      genres: 'Urbano · Reggaetón · Pop',
-      stats: '60+ Canciones · 3 Álbumes',
-    ),
-  ];
+  List<MusicPreference> _favoriteArtists = const [];
+  bool _isLoadingFavoriteArtists = false;
+  String? _favoriteArtistsError;
+  int _favoriteArtistsRequest = 0;
 
   static const List<({String id, String name, bool online})> _profileFriends = [
     (id: '1', name: 'Vicente', online: true),
@@ -135,6 +104,13 @@ class _ProfileScreenState extends State<ProfileScreen>
   ProfileCustomizationConfig get _activeConfig => _profileStatus == 'own'
       ? MeloopThemeController.instance.ownConfig
       : (widget.initialCustomization ?? const ProfileCustomizationConfig());
+
+  bool get _isOwnMusicProfile {
+    if (widget.userId != null) {
+      return AuthSession.shared.user?.id == widget.userId;
+    }
+    return widget.username == null;
+  }
 
   @override
   void initState() {
@@ -153,6 +129,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     _bioController.text = _biography;
 
     _determineProfileStatus();
+    if (_isOwnMusicProfile) _loadFavoriteArtists();
 
     // Si se visita un perfil ajeno, mostramos su tema (o el tema por defecto
     // mientras no venga del backend) sin alterar la personalización propia.
@@ -204,6 +181,56 @@ class _ProfileScreenState extends State<ProfileScreen>
     } else {
       _profileStatus = 'public';
     }
+  }
+
+  Future<void> _loadFavoriteArtists() async {
+    final request = ++_favoriteArtistsRequest;
+    setState(() {
+      _isLoadingFavoriteArtists = true;
+      _favoriteArtistsError = null;
+    });
+    try {
+      final response = await _apiClient.getMusicPreferences();
+      final preferences = response.data;
+      if (preferences == null) {
+        throw const ApiException(
+          message: 'El servicio no devolvió tus preferencias musicales.',
+        );
+      }
+      if (!mounted || request != _favoriteArtistsRequest) return;
+      setState(() {
+        _favoriteArtists = preferences.artists;
+        _isLoadingFavoriteArtists = false;
+      });
+    } on ApiException catch (error) {
+      if (!mounted || request != _favoriteArtistsRequest) return;
+      setState(() {
+        _favoriteArtistsError = error.message;
+        _isLoadingFavoriteArtists = false;
+      });
+    }
+  }
+
+  Future<void> _openMusicPreferences() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => MusicPreferencesScreen(apiClient: _apiClient),
+      ),
+    );
+    if (mounted) await _loadFavoriteArtists();
+  }
+
+  Future<void> _openFavoriteArtist(MusicPreference artist) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => MusicDetailScreen(
+          type: 'artist',
+          spotifyId: artist.id,
+          apiClient: _apiClient,
+        ),
+      ),
+    );
+    if (mounted) await _loadFavoriteArtists();
   }
 
   String? get _profileAuthorId {
@@ -561,24 +588,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(builder: (_) => const FriendsScreen()),
-    );
-  }
-
-  void _openArtistsSection({String? query}) {
-    final desktopShell = DesktopShellScope.maybeOf(context);
-    if (desktopShell != null) {
-      desktopShell.openArtists(initialQuery: query);
-      return;
-    }
-    final mobileShell = MobileShellScope.maybeOf(context);
-    if (mobileShell != null) {
-      mobileShell.openArtists(initialQuery: query);
-      return;
-    }
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => ArtistsAndSongsScreen(initialQuery: query),
-      ),
     );
   }
 
@@ -1569,68 +1578,89 @@ class _ProfileScreenState extends State<ProfileScreen>
               ),
             ),
             const SizedBox(height: 12),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final twoCols = constraints.maxWidth >= 430;
-                if (!twoCols) {
-                  return Column(
+            if (!_isOwnMusicProfile)
+              const Text(
+                'Las preferencias de otros usuarios aún no están disponibles.',
+              )
+            else if (_isLoadingFavoriteArtists)
+              const CircularProgressIndicator()
+            else if (_favoriteArtistsError != null)
+              Column(
+                children: [
+                  Text(_favoriteArtistsError!, textAlign: TextAlign.center),
+                  TextButton(
+                    onPressed: _loadFavoriteArtists,
+                    child: const Text('Reintentar preferencias'),
+                  ),
+                ],
+              )
+            else if (_favoriteArtists.isEmpty)
+              const Text('Aún no agregas artistas a tus preferencias.')
+            else
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final twoCols = constraints.maxWidth >= 430;
+                  if (!twoCols) {
+                    return Column(
+                      children: [
+                        for (final artist in _favoriteArtists.take(4))
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: _buildArtistMiniTile(artist, config),
+                          ),
+                      ],
+                    );
+                  }
+                  final leftCol = <Widget>[];
+                  final rightCol = <Widget>[];
+                  for (var i = 0; i < _favoriteArtists.length; i++) {
+                    final tile = Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _buildArtistMiniTile(_favoriteArtists[i], config),
+                    );
+                    if (i.isEven) {
+                      leftCol.add(tile);
+                    } else {
+                      rightCol.add(tile);
+                    }
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final artist in _favoriteArtists.take(4))
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: _buildArtistMiniTile(artist, config),
-                        ),
+                      Expanded(child: Column(children: leftCol)),
+                      const SizedBox(width: 10),
+                      Expanded(child: Column(children: rightCol)),
                     ],
                   );
-                }
-                final leftCol = <Widget>[];
-                final rightCol = <Widget>[];
-                for (var i = 0; i < _favoriteArtists.length; i++) {
-                  final tile = Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: _buildArtistMiniTile(_favoriteArtists[i], config),
-                  );
-                  if (i.isEven) {
-                    leftCol.add(tile);
-                  } else {
-                    rightCol.add(tile);
-                  }
-                }
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: Column(children: leftCol)),
-                    const SizedBox(width: 10),
-                    Expanded(child: Column(children: rightCol)),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 6),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: accent,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 6,
+                },
+              ),
+            if (_isOwnMusicProfile) ...[
+              const SizedBox(height: 6),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: accent,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 6,
+                  ),
+                  minimumSize: const Size(0, 32),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
                 ),
-                minimumSize: const Size(0, 32),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
+                onPressed: _openMusicPreferences,
+                child: Text(
+                  'Administrar preferencias',
+                  style: MeloopTypography.lexend(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
                 ),
               ),
-              onPressed: () => _openArtistsSection(),
-              child: Text(
-                'Ver más',
-                style: MeloopTypography.lexend(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white,
-                ),
-              ),
-            ),
+            ],
           ],
         ),
       ),
@@ -1638,7 +1668,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Widget _buildArtistMiniTile(
-    ({String name, String genres, String stats}) artist,
+    MusicPreference artist,
     ProfileCustomizationConfig config,
   ) {
     final isDark = config.appStyle == MeloopAppStyle.neonNight;
@@ -1647,7 +1677,7 @@ class _ProfileScreenState extends State<ProfileScreen>
           ? Colors.white.withValues(alpha: 0.06)
           : Colors.white.withValues(alpha: 0.92),
       child: InkWell(
-        onTap: () => _openArtistsSection(query: artist.name),
+        onTap: () => _openFavoriteArtist(artist),
         child: Container(
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
@@ -1659,12 +1689,26 @@ class _ProfileScreenState extends State<ProfileScreen>
           ),
           child: Row(
             children: [
-              const MeloopImagePlaceholder(
-                width: 40,
-                height: 40,
-                iconSize: 18,
-                borderColor: null,
-              ),
+              if (artist.artworkUrl != null)
+                Image.network(
+                  artist.artworkUrl!,
+                  width: 40,
+                  height: 40,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const MeloopImagePlaceholder(
+                    width: 40,
+                    height: 40,
+                    iconSize: 18,
+                    borderColor: null,
+                  ),
+                )
+              else
+                const MeloopImagePlaceholder(
+                  width: 40,
+                  height: 40,
+                  iconSize: 18,
+                  borderColor: null,
+                ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -1678,28 +1722,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
                         color: isDark ? Colors.white : const Color(0xFF1A2525),
-                      ),
-                    ),
-                    Text(
-                      artist.genres,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: MeloopTypography.lexend(
-                        fontSize: 10,
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.65)
-                            : const Color(0xFF6B807D),
-                      ),
-                    ),
-                    Text(
-                      artist.stats,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: MeloopTypography.lexend(
-                        fontSize: 9.5,
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.5)
-                            : const Color(0xFF889A97),
                       ),
                     ),
                   ],
@@ -1734,7 +1756,11 @@ class _ProfileScreenState extends State<ProfileScreen>
           const SizedBox(height: 10),
           InkWell(
             borderRadius: BorderRadius.circular(12),
-            onTap: () => setState(() => _songPlaying = !_songPlaying),
+            onTap: () => ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Esta tarjeta no reproduce música.'),
+              ),
+            ),
             child: Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
@@ -1762,9 +1788,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Icon(
-                      _songPlaying
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
+                      Icons.music_note_rounded,
                       color: Colors.white,
                       size: 24,
                     ),
@@ -1797,13 +1821,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Icon(
-                    _songPlaying
-                        ? Icons.graphic_eq_rounded
-                        : Icons.music_note_rounded,
-                    color: Colors.white,
-                    size: 18,
-                  ),
+                  Icon(Icons.music_note_rounded, color: Colors.white, size: 18),
                 ],
               ),
             ),

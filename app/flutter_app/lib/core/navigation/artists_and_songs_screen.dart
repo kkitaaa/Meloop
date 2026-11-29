@@ -4,9 +4,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../features/gamification/presentation/gamification_demo_controller.dart';
+import '../../features/music/presentation/music_search_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/search/presentation/global_search_route.dart';
 import '../../screens/friends_screen.dart';
+import '../../services/api_client.dart';
 import '../../theme/meloop_theme_controller.dart';
 import '../../theme/meloop_typography.dart';
 import '../../widgets/desktop_app_header.dart';
@@ -17,18 +19,20 @@ import '../../widgets/paper/stacked_paper_card.dart';
 import 'desktop_navigation_shell.dart';
 import 'responsive_navigation_shell.dart';
 
-enum _MusicFeedTab { recommended, trending, friendsArtists }
+enum _MusicFeedTab { search, recommended, trending, friendsArtists }
 
 class ArtistsAndSongsScreen extends StatefulWidget {
-  const ArtistsAndSongsScreen({super.key, this.initialQuery});
+  const ArtistsAndSongsScreen({super.key, this.initialQuery, this.apiClient});
 
   final String? initialQuery;
+  final ApiClient? apiClient;
 
   @override
   State<ArtistsAndSongsScreen> createState() => ArtistsAndSongsScreenState();
 }
 
 class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
+  static const _showDemo = bool.fromEnvironment('MUSIC_DEMO');
   Color get _tealAccent => MeloopThemeController.instance.primaryColor;
   Color get _pillTrackColor => MeloopThemeController.instance.pillTrackColor;
   static const int _pageSize = 15; // 3 filas completas de 5 álbumes en desktop
@@ -36,8 +40,9 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _gridScrollController = ScrollController();
 
-  _MusicFeedTab _activeTab = _MusicFeedTab.recommended;
+  _MusicFeedTab _activeTab = _MusicFeedTab.search;
   String _query = '';
+  int _searchRevision = 0;
   String? _selectedFriendFilter;
   int _loadedCount = _pageSize;
   bool _isLoadingMore = false;
@@ -410,10 +415,11 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
   void applySearchQuery(String query) {
     final trimmed = query.trim();
     setState(() {
-      _activeTab = _MusicFeedTab.recommended;
+      _activeTab = _MusicFeedTab.search;
       _selectedFriendFilter = null;
       _searchController.text = trimmed;
       _query = trimmed;
+      _searchRevision++;
       _loadedCount = _pageSize;
     });
     if (_gridScrollController.hasClients) {
@@ -517,7 +523,8 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
     setState(() {
       _searchController.text = artistName;
       _query = artistName;
-      if (_activeTab == _MusicFeedTab.friendsArtists) {
+      if (_activeTab == _MusicFeedTab.friendsArtists ||
+          _activeTab == _MusicFeedTab.search) {
         _activeTab = _MusicFeedTab.recommended;
       }
     });
@@ -631,7 +638,7 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
     final hideTopBar = insideDesktopShell || insideMobileShell;
 
     if (isDesktop && _activeTab == _MusicFeedTab.friendsArtists) {
-      _activeTab = _MusicFeedTab.recommended;
+      _activeTab = _MusicFeedTab.search;
     }
 
     return AnimatedBuilder(
@@ -721,9 +728,7 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
                           children: [
                             _buildDesktopLeftHeader(),
                             const SizedBox(height: 16),
-                            _buildSearchBar(isMobile: false),
-                            const SizedBox(height: 18),
-                            Expanded(child: _buildAlbumGrid(isMobile: false)),
+                            Expanded(child: _buildMainContent(isMobile: false)),
                           ],
                         ),
                       ),
@@ -768,7 +773,9 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    'Artistas en tendencia dentro de tu red',
+                                    _showDemo
+                                        ? 'Actividad de ejemplo'
+                                        : 'Actividad de tu red',
                                     textAlign: TextAlign.center,
                                     style: MeloopTypography.lexend(
                                       fontSize: 11.5,
@@ -778,20 +785,26 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
                                     ),
                                   ),
                                   const SizedBox(height: 12),
-                                  _buildFriendFilterChips(),
-                                  const SizedBox(height: 12),
-                                  Divider(
-                                    height: 1,
-                                    thickness: 1,
-                                    color: MeloopThemeController
-                                        .instance
-                                        .cardDividerColor,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Expanded(
-                                    child: _buildFriendArtistsList(
-                                      isMobile: false,
+                                  if (_showDemo) ...[
+                                    _buildFriendFilterChips(),
+                                    const SizedBox(height: 12),
+                                    Divider(
+                                      height: 1,
+                                      thickness: 1,
+                                      color: MeloopThemeController
+                                          .instance
+                                          .cardDividerColor,
                                     ),
+                                    const SizedBox(height: 12),
+                                  ],
+                                  Expanded(
+                                    child: _showDemo
+                                        ? _buildFriendArtistsList(
+                                            isMobile: false,
+                                          )
+                                        : _buildUnavailable(
+                                            'La actividad musical de amigos aún no está disponible.',
+                                          ),
                                   ),
                                 ],
                               ),
@@ -849,11 +862,12 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
 
     final pillTabs = MeloopPillTabs<_MusicFeedTab>(
       items: const [
+        MeloopPillItem(value: _MusicFeedTab.search, label: 'Buscar'),
         MeloopPillItem(value: _MusicFeedTab.recommended, label: 'Recomendados'),
         MeloopPillItem(value: _MusicFeedTab.trending, label: 'Tendencia'),
       ],
       selectedValue: _activeTab == _MusicFeedTab.friendsArtists
-          ? _MusicFeedTab.recommended
+          ? _MusicFeedTab.search
           : _activeTab,
       onSelected: _selectTab,
       height: 44,
@@ -927,54 +941,62 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
               const SizedBox(height: 12),
               LayoutBuilder(
                 builder: (context, tabConstraints) {
-                  final buttonWidth = ((tabConstraints.maxWidth - 8) / 3).clamp(
-                    84.0,
+                  final buttonWidth = ((tabConstraints.maxWidth - 8) / 4).clamp(
+                    80.0,
                     140.0,
                   );
                   return Center(
-                    child: MeloopPillTabs<_MusicFeedTab>(
-                      items: const [
-                        MeloopPillItem(
-                          value: _MusicFeedTab.recommended,
-                          label: 'Recomendados',
-                        ),
-                        MeloopPillItem(
-                          value: _MusicFeedTab.trending,
-                          label: 'Tendencia',
-                        ),
-                        MeloopPillItem(
-                          value: _MusicFeedTab.friendsArtists,
-                          label: 'De amigos',
-                        ),
-                      ],
-                      selectedValue: _activeTab,
-                      onSelected: _selectTab,
-                      height: 38,
-                      padding: 4,
-                      fontSize: 11.5,
-                      horizontalItemPadding: 6,
-                      fixedButtonWidth: buttonWidth,
-                      pillColor: _pillTrackColor,
-                      equalWidths: true,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: MeloopPillTabs<_MusicFeedTab>(
+                        items: const [
+                          MeloopPillItem(
+                            value: _MusicFeedTab.search,
+                            label: 'Buscar',
+                          ),
+                          MeloopPillItem(
+                            value: _MusicFeedTab.recommended,
+                            label: 'Recomendados',
+                          ),
+                          MeloopPillItem(
+                            value: _MusicFeedTab.trending,
+                            label: 'Tendencia',
+                          ),
+                          MeloopPillItem(
+                            value: _MusicFeedTab.friendsArtists,
+                            label: 'De amigos',
+                          ),
+                        ],
+                        selectedValue: _activeTab,
+                        onSelected: _selectTab,
+                        height: 38,
+                        padding: 4,
+                        fontSize: 11.5,
+                        horizontalItemPadding: 6,
+                        fixedButtonWidth: buttonWidth,
+                        pillColor: _pillTrackColor,
+                        equalWidths: true,
+                      ),
                     ),
                   );
                 },
               ),
               const SizedBox(height: 12),
-              if (_activeTab != _MusicFeedTab.friendsArtists) ...[
-                _buildSearchBar(isMobile: true),
-                const SizedBox(height: 12),
-              ] else ...[
-                _buildFriendFilterChips(),
-                const SizedBox(height: 10),
-              ],
               Expanded(
-                child: _activeTab == _MusicFeedTab.friendsArtists
-                    ? _buildFriendArtistsList(
-                        isMobile: true,
-                        bottomPadding: isAndroid ? 142 : 24,
+                child: _activeTab == _MusicFeedTab.friendsArtists && _showDemo
+                    ? Column(
+                        children: [
+                          const Text('Actividad de amigos: ejemplos'),
+                          _buildFriendFilterChips(),
+                          Expanded(
+                            child: _buildFriendArtistsList(
+                              isMobile: true,
+                              bottomPadding: isAndroid ? 142 : 24,
+                            ),
+                          ),
+                        ],
                       )
-                    : _buildAlbumGrid(
+                    : _buildMainContent(
                         isMobile: true,
                         bottomPadding: isAndroid ? 142 : 24,
                       ),
@@ -1017,7 +1039,7 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
           color: themeCtrl.cardTitleColor,
         ),
         decoration: InputDecoration(
-          hintText: 'Buscar por álbum, artista o canción...',
+          hintText: 'Buscar en los ejemplos...',
           hintStyle: MeloopTypography.lexend(
             fontSize: isMobile ? 12.5 : 13.5,
             color: themeCtrl.cardSubtleMutedColor,
@@ -1051,6 +1073,63 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
             horizontal: 8,
           ),
           isDense: true,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMainContent({
+    required bool isMobile,
+    double bottomPadding = 20,
+  }) {
+    if (_activeTab == _MusicFeedTab.search) {
+      return MusicSearchScreen(
+        key: ValueKey(_searchRevision),
+        mode: MusicSearchMode.browse,
+        initialQuery: _query,
+        apiClient: widget.apiClient,
+        embedded: true,
+        onQueryChanged: (value) => _query = value,
+        resultsBottomPadding: bottomPadding,
+      );
+    }
+    if (!_showDemo) {
+      return _buildUnavailable(switch (_activeTab) {
+        _MusicFeedTab.recommended =>
+          'Las recomendaciones musicales aún no están disponibles.',
+        _MusicFeedTab.trending =>
+          'Las tendencias musicales aún no están disponibles.',
+        _MusicFeedTab.friendsArtists =>
+          'La actividad musical de amigos aún no está disponible.',
+        _MusicFeedTab.search => throw StateError('Búsqueda ya procesada'),
+      });
+    }
+    return Column(
+      children: [
+        _buildSearchBar(isMobile: isMobile),
+        const Text('Recomendaciones y tendencias: ejemplos'),
+        const SizedBox(height: 12),
+        Expanded(
+          child: _buildAlbumGrid(
+            isMobile: isMobile,
+            bottomPadding: bottomPadding,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildUnavailable(String message) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: MeloopTypography.lexend(
+            fontSize: 13,
+            color: MeloopThemeController.instance.cardMutedColor,
+          ),
         ),
       ),
     );
