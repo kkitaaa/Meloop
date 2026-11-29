@@ -2,7 +2,6 @@ package services
 
 import (
 	"os"
-	"regexp"
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
@@ -34,8 +33,6 @@ func NewTermDetector(path string) (*TermDetector, error) {
 	return d, nil
 }
 
-var repeatedLetters = regexp.MustCompile(`(.)\1+`)
-
 func normalizeText(value string) string {
 	value = strings.ToLower(norm.NFD.String(value))
 	var plain strings.Builder
@@ -45,7 +42,15 @@ func normalizeText(value string) string {
 		}
 	}
 	value = strings.NewReplacer("4", "a", "0", "o").Replace(plain.String())
-	return repeatedLetters.ReplaceAllString(value, "$1")
+	var collapsed strings.Builder
+	var previous rune
+	for _, current := range value {
+		if current != previous {
+			collapsed.WriteRune(current)
+			previous = current
+		}
+	}
+	return collapsed.String()
 }
 
 func (d *TermDetector) Analyze(text string) (bool, string) {
