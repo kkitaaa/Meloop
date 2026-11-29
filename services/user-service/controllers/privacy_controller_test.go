@@ -29,7 +29,6 @@ func (m *mockPrivacyService) GetPrivacy(ctx context.Context, userID string) (*mo
 		VisibilidadPublicaciones:    models.VisibilidadPublico,
 		VisibilidadInteracciones:    models.VisibilidadPublico,
 		VisibilidadAmigos:           models.VisibilidadPublico,
-		RecepcionMensajes:           models.RecepcionTodos,
 		RecepcionSolicitudesAmistad: models.RecepcionTodos,
 	}, nil
 }
@@ -52,7 +51,6 @@ func (m *mockPrivacyService) UpdatePrivacy(ctx context.Context, userID string, r
 		VisibilidadPublicaciones:    models.VisibilidadPublico,
 		VisibilidadInteracciones:    models.VisibilidadPublico,
 		VisibilidadAmigos:           visAmigos,
-		RecepcionMensajes:           models.RecepcionTodos,
 		RecepcionSolicitudesAmistad: models.RecepcionTodos,
 	}, nil
 }

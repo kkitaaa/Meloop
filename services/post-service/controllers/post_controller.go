@@ -1,12 +1,14 @@
 package controllers
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/post-service/messaging"
+	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/services"
 )
 
@@ -47,8 +49,12 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 	}
 
 	// 3. ENVIAR A GUARDAR
-	post, err := ctrl.postService.CreatePost(c.Request.Context(), authorID, req.Content, req.MediaURLs)
+	post, err := ctrl.postService.CreatePost(c.Request.Context(), authorID, req.Content, req.MusicID, req.MediaURLs)
 	if err != nil {
+		if errors.Is(err, repositories.ErrPostingRestricted) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "cuenta temporalmente restringida para publicar"})
+			return
+		}
 		println("ERROR AL GUARDAR POST:", err.Error())
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo guardar la publicación en la base de datos"})
 		return
@@ -87,8 +93,12 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 
 	err := ctrl.postService.EditPost(c.Request.Context(), postID, authorID, req.Content)
 	if err != nil {
-		if err.Error() == "publicación no encontrada o no tienes permisos de autor" {
-			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()}) // 403 Forbidden
+		if errors.Is(err, repositories.ErrPostNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, repositories.ErrUnauthorized) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno al actualizar"})
@@ -111,8 +121,12 @@ func (ctrl *PostController) DeletePost(c *gin.Context) {
 
 	err := ctrl.postService.DeletePost(c.Request.Context(), postID, authorID)
 	if err != nil {
-		if err.Error() == "publicación no encontrada o no tienes permisos de autor" {
-			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()}) // 403 Forbidden
+		if errors.Is(err, repositories.ErrPostNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, repositories.ErrUnauthorized) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno al eliminar"})
@@ -136,8 +150,11 @@ func (ctrl *PostController) GetPostByID(c *gin.Context) {
 
 	post, err := ctrl.postService.GetPost(c.Request.Context(), postID, requesterID)
 	if err != nil {
-		println("ERROR REAL DE BD (GetPostByID):", err.Error())
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		if errors.Is(err, repositories.ErrPostNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo cargar la publicación"})
 		return
 	}
 
@@ -188,6 +205,10 @@ func (ctrl *PostController) LikePost(c *gin.Context) {
 
 	err := ctrl.postService.AddLike(c.Request.Context(), postID, userID)
 	if err != nil {
+		if errors.Is(err, services.ErrBlocked) {
+			writeBlockedError(c)
+			return
+		}
 		if err.Error() == "el usuario ya dio me gusta a esta publicación" {
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error()}) // 409 Conflict si ya existe
 			return
