@@ -29,6 +29,35 @@ func insertSQLOutbox(ctx context.Context, tx *sql.Tx, routingKey, eventID string
 	return err
 }
 
+// resolveCommentTargetAuthor resolves the owner of the post or parent comment
+// inside the same transaction that persists the comment and its Outbox event.
+func resolveCommentTargetAuthor(tx *gorm.DB, targetType, targetID, postID string) (string, error) {
+	var table, idColumn string
+	switch targetType {
+	case "post":
+		table, idColumn = "publicacion", "id_publicacion"
+	case "comment":
+		table, idColumn = "comentario", "id_comentario"
+	default:
+		return "", fmt.Errorf("tipo de objetivo de comentario no soportado: %s", targetType)
+	}
+
+	query := tx.Table(table).Select("id_usuario").Where(idColumn+" = ?", targetID)
+	if targetType == "comment" {
+		query = query.Where("id_publicacion = ?", postID)
+	}
+
+	var authorID string
+	result := query.Limit(1).Scan(&authorID)
+	if result.Error != nil {
+		return "", fmt.Errorf("resolver autor del objetivo %s %s: %w", targetType, targetID, result.Error)
+	}
+	if result.RowsAffected == 0 || authorID == "" {
+		return "", fmt.Errorf("no se encontró el autor del objetivo %s %s", targetType, targetID)
+	}
+	return authorID, nil
+}
+
 func resolveLikeTargetAuthor(tx *gorm.DB, targetType, targetID string) (string, error) {
 	var table, idColumn string
 
@@ -42,7 +71,6 @@ func resolveLikeTargetAuthor(tx *gorm.DB, targetType, targetID string) (string, 
 	}
 
 	var authorID string
-
 	result := tx.Table(table).
 		Select("id_usuario").
 		Where(idColumn+" = ?", targetID).

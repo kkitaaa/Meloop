@@ -35,15 +35,20 @@ func (r *PostgresCommentRepository) Create(comment models.Comment) (models.Comme
 		if comment.ParentCommentID != nil {
 			targetType, targetID = "comment", *comment.ParentCommentID
 		}
+		targetAuthorID, err := resolveCommentTargetAuthor(tx, targetType, targetID, comment.PostID)
+		if err != nil {
+			return err
+		}
 		eventID := uuid.NewString()
 		payload, err := json.Marshal(struct {
 			EventID         string `json:"event_id"`
 			CommentID       string `json:"comment_id"`
 			CommentAuthorID string `json:"comment_author_id"`
+			TargetAuthorID  string `json:"target_author_id"`
 			TargetType      string `json:"target_type"`
 			TargetID        string `json:"target_id"`
 			CreatedAt       string `json:"fecha"`
-		}{eventID, comment.ID, comment.AuthorID, targetType, targetID, comment.CreatedAt.UTC().Format(time.RFC3339Nano)})
+		}{eventID, comment.ID, comment.AuthorID, targetAuthorID, targetType, targetID, comment.CreatedAt.UTC().Format(time.RFC3339Nano)})
 		if err != nil {
 			return err
 		}
@@ -64,17 +69,17 @@ func (r *PostgresCommentRepository) ListPendingOutbox(ctx context.Context, limit
 }
 
 func (r *PostgresCommentRepository) MarkOutboxPublished(ctx context.Context, eventID string) error {
-    return r.db.WithContext(ctx).
-        Model(&models.OutboxEvent{}).
-        Where(
-            "productor = ? AND id_evento = ? AND fecha_publicacion IS NULL",
-            "post-service",
-            eventID,
-        ).
-        Updates(map[string]any{
-            "fecha_publicacion": time.Now().UTC(),
-            "ultimo_error":      "",
-        }).Error
+	return r.db.WithContext(ctx).
+		Model(&models.OutboxEvent{}).
+		Where(
+			"productor = ? AND id_evento = ? AND fecha_publicacion IS NULL",
+			"post-service",
+			eventID,
+		).
+		Updates(map[string]any{
+			"fecha_publicacion": time.Now().UTC(),
+			"ultimo_error":      "",
+		}).Error
 }
 
 func (r *PostgresCommentRepository) RecordOutboxFailure(ctx context.Context, eventID, message string) error {
@@ -107,33 +112,19 @@ func (r *PostgresCommentRepository) RecordOutboxFailure(ctx context.Context, eve
 // GetThreadedComments obtiene comentarios principales con sus respuestas anidadas
 func (r *PostgresCommentRepository) GetThreadedComments(postID string, cursor time.Time, limit int, excludedUserIDs []string) ([]models.Comment, error) {
 	var comments []models.Comment
-
-	// Query base: Solo comentarios principales (ParentCommentID IS NULL) del Post
 	query := r.db.Where("id_publicacion = ? AND id_comentario_padre IS NULL", postID)
-
-	// Paginación por cursor (fecha de creación)
 	if !cursor.IsZero() {
 		query = query.Where("fecha_creacion < ?", cursor)
 	}
-
-	// Exclusión de usuarios (bloqueados o inactivos) (RF-64, RN-17, RN-05)
 	if len(excludedUserIDs) > 0 {
 		query = query.Where("id_usuario NOT IN ?", excludedUserIDs)
 	}
-
-	// Ejecutar consulta principal y hacer Preload de las respuestas (también filtrando respuestas de usuarios excluidos)
 	preloadQuery := func(db *gorm.DB) *gorm.DB {
 		if len(excludedUserIDs) > 0 {
 			return db.Where("id_usuario NOT IN ?", excludedUserIDs).Order("fecha_creacion ASC")
 		}
 		return db.Order("fecha_creacion ASC")
 	}
-
-	err := query.
-		Preload("Replies", preloadQuery). // Magia de GORM: trae las respuestas anidadas automáticamente
-		Order("fecha_creacion DESC").
-		Limit(limit).
-		Find(&comments).Error
-
+	err := query.Preload("Replies", preloadQuery).Order("fecha_creacion DESC").Limit(limit).Find(&comments).Error
 	return comments, err
 }
