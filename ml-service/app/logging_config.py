@@ -4,13 +4,12 @@ import os
 import sys
 import traceback
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
+from numpy import record
 
-REQUEST_CONTEXT: ContextVar[dict[str, Any] | None] = ContextVar(
-    "ml_request_context", default=None
-)
+REQUEST_CONTEXT: ContextVar[dict[str, Any] | None] = ContextVar("ml_request_context", default=None)
 CONTEXT_FIELDS = (
     "request_id",
     "endpoint",
@@ -41,7 +40,7 @@ class JsonLogFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         payload = {
-            "timestamp": datetime.fromtimestamp(record.created, tz=timezone.utc)
+            "timestamp": datetime.fromtimestamp(record.created, tz=UTC)
             .isoformat(timespec="milliseconds")
             .replace("+00:00", "Z"),
             "level": record.levelname,
@@ -54,8 +53,13 @@ class JsonLogFormatter(logging.Formatter):
             exception_type, _, exception_traceback = record.exc_info
             payload["exception"] = {
                 "type": exception_type.__name__ if exception_type else "Exception",
-                # Keep stack frames but omit exception text, which may contain user data.
-                "traceback": "".join(traceback.format_tb(exception_traceback)),
+                "traceback": [
+                    {
+                        "function": frame.name,
+                        "line": frame.lineno,
+                    }
+                    for frame in traceback.extract_tb(exception_traceback)
+                ],
             }
 
         return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))

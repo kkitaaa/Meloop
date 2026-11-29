@@ -27,11 +27,7 @@ recommendation_service = RecommendationService()
 
 def _resolve_request_id(request: Request) -> str:
     request_id = request.headers.get("X-Request-ID", "").strip()
-    if (
-        not request_id
-        or len(request_id) > 128
-        or not request_id.isprintable()
-    ):
+    if not request_id or len(request_id) > 128 or not request_id.isprintable():
         return uuid4().hex
     return request_id
 
@@ -148,9 +144,7 @@ def predict_demo(payload: RecommendationRequest, request: Request):
 def recommend_friends(payload: RecommendationRequest, request: Request):
     """Return the best compatible friend candidates for a user profile."""
     result = recommendation_service.generate_friend_recommendations(payload)
-    return _track_recommendation_result(
-        request, result, len(payload.candidate_profiles)
-    )
+    return _track_recommendation_result(request, result, len(payload.candidate_profiles))
 
 
 @app.post("/recommendations/music", response_model=RecommendationResponse)

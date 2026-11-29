@@ -28,10 +28,15 @@ def json_log_output():
 
 def _request_log(stream: StringIO) -> dict:
     records = [json.loads(line) for line in stream.getvalue().splitlines()]
-    return next(record for record in records if record["event"] in {
-        "http_request",
-        "http_request_failed",
-    })
+    return next(
+        record
+        for record in records
+        if record["event"]
+        in {
+            "http_request",
+            "http_request_failed",
+        }
+    )
 
 
 def test_health_reports_live_process():
@@ -208,17 +213,14 @@ def test_request_id_is_generated_when_header_is_missing():
     assert len(response.headers["X-Request-ID"]) == 32
 
 
-def test_failed_request_logs_trace_without_exception_message(
-    json_log_output, monkeypatch
-):
+def test_failed_request_logs_trace_without_exception_message(json_log_output, monkeypatch):
     def fail_generation(_payload):
         raise RuntimeError("private@example.com")
 
-    monkeypatch.setattr(
-        main_module.recommendation_service, "generate", fail_generation
-    )
+    monkeypatch.setattr(main_module.recommendation_service, "generate", fail_generation)
 
-    response = client.post("/predict", json={"user_id": 42})
+    error_client = TestClient(app, raise_server_exceptions=False)
+    response = error_client.post("/predict", json={"user_id": 42})
 
     assert response.status_code == 500
 
