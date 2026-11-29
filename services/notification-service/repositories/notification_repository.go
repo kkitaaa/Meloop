@@ -29,8 +29,52 @@ func (r *NotificationRepository) ResolvePostOwner(ctx context.Context, postID st
 
 func (r *NotificationRepository) ResolveInteractionOwner(ctx context.Context, interactionID string) (string, error) {
 	var userID string
-	err := r.pool.QueryRow(ctx, `SELECT id_usuario FROM interaccion WHERE id_interaccion = $1`, interactionID).Scan(&userID)
+	err := r.pool.QueryRow(ctx, `SELECT id_usuario FROM comentario WHERE id_comentario = $1`, interactionID).Scan(&userID)
 	return userID, err
+}
+
+// ResolveReportOwner obtains the user who submitted a report. The event payload
+// only needs report_id; it must not be trusted to choose its own recipient.
+func (r *NotificationRepository) ResolveReportOwner(ctx context.Context, reportID string) (string, error) {
+	if r.pool == nil {
+		return "", errors.New("database pool is not initialized")
+	}
+	var userID string
+	err := r.pool.QueryRow(ctx,
+		`SELECT id_usuario FROM reporte WHERE id_reporte = $1`,
+		reportID,
+	).Scan(&userID)
+	return userID, err
+}
+
+// ListAdminIDs returns active users with the canonical admin role.
+func (r *NotificationRepository) ListAdminIDs(ctx context.Context) ([]string, error) {
+	if r.pool == nil {
+		return nil, errors.New("database pool is not initialized")
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT id_usuario
+		FROM usuario
+		WHERE rol = 'admin' AND suspendido = FALSE
+		ORDER BY id_usuario
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	adminIDs := make([]string, 0)
+	for rows.Next() {
+		var userID string
+		if err := rows.Scan(&userID); err != nil {
+			return nil, err
+		}
+		adminIDs = append(adminIDs, userID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return adminIDs, nil
 }
 
 func (r *NotificationRepository) Create(ctx context.Context, notification models.Notification) error {
@@ -45,17 +89,17 @@ func (r *NotificationRepository) Create(ctx context.Context, notification models
 		notification.ID = id
 	}
 	_, err := r.pool.Exec(ctx, `
-		INSERT INTO notificacion
-			(id_notificacion, id_usuario, id_emisor, tipo, id_objetivo, leida, contador, id_evento, datos)
-		SELECT $1, $2, $3, $4, $5, FALSE, 1, $6, $7::jsonb
-		WHERE NOT EXISTS (
-			SELECT 1
-			FROM configuracion_notificacion
-			WHERE id_usuario = $2
-				AND UPPER(TRIM(tipo_notificacion)) = $8
-				AND habilitada = FALSE
-		)
-		ON CONFLICT (id_evento) DO NOTHING`,
+    INSERT INTO notificacion
+        (id_notificacion, id_usuario, id_emisor, tipo, id_objetivo, leida, contador, id_evento, datos)
+    SELECT $1, $2::varchar, $3, $4, $5, FALSE, 1, $6, $7::jsonb
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM configuracion_notificacion
+        WHERE id_usuario = $2::varchar
+            AND UPPER(TRIM(tipo_notificacion)) = $8
+            AND habilitada = FALSE
+    )
+    ON CONFLICT (id_evento) DO NOTHING`,
 		notification.ID,
 		notification.Recipient,
 		notification.Actor,

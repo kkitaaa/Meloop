@@ -16,18 +16,20 @@ import (
 )
 
 type controllerPostRepositoryFake struct {
-	post          *repositories.Post
-	createErr     error
-	updateErr     error
-	saveErr       error
-	unsaveErr     error
-	authorID      string
+	post       *repositories.Post
+	createErr  error
+	updateErr  error
+	saveErr    error
+	unsaveErr  error
+	authorErr  error
+	authorID   string
+	createArgs []any
+	updateArgs []any
+	saveArgs   []any
+	unsaveArgs []any
 	postAccessErr error
-	createArgs    []any
-	updateArgs    []any
-	saveArgs      []any
-	savedArgs     []any
-	savedCalls    int
+	savedArgs  []any
+	savedCalls int
 }
 
 func (repo *controllerPostRepositoryFake) CreatePost(_ context.Context, authorID, content string, mediaURL *string) (*repositories.Post, error) {
@@ -57,18 +59,25 @@ func (*controllerPostRepositoryFake) GetPostsByAuthorExcluding(context.Context, 
 func (*controllerPostRepositoryFake) SearchPostsExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) {
 	return nil, nil
 }
+func (*controllerPostRepositoryFake) ListSearchPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+func (*controllerPostRepositoryFake) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
 func (*controllerPostRepositoryFake) AddLike(context.Context, string, string) error { return nil }
 func (repo *controllerPostRepositoryFake) GetPostAuthorID(context.Context, string) (string, error) {
 	if repo.authorID == "" {
-		return "author-1", nil
+		return "author-1", repo.authorErr
 	}
-	return repo.authorID, nil
+	return repo.authorID, repo.authorErr
 }
 func (repo *controllerPostRepositoryFake) SavePost(_ context.Context, userID, postID string) error {
 	repo.saveArgs = []any{userID, postID}
 	return repo.saveErr
 }
-func (repo *controllerPostRepositoryFake) UnsavePost(context.Context, string, string) error {
+func (repo *controllerPostRepositoryFake) UnsavePost(_ context.Context, userID, postID string) error {
+	repo.unsaveArgs = []any{userID, postID}
 	return repo.unsaveErr
 }
 func (repo *controllerPostRepositoryFake) GetSavedPosts(_ context.Context, userID string, excluded []string, limit, offset int) ([]repositories.Post, error) {
@@ -104,15 +113,13 @@ func newPostControllerRequest(method, path, body, userID string, repo *controlle
 
 type testBlockedUsers struct{}
 
-func (testBlockedUsers) BlockedWith(context.Context, string) ([]string, error) { return nil, nil }
+func (testBlockedUsers) BlockedWith(context.Context, string, []string) ([]string, error) {
+	return nil, nil
+}
 
 type testBlockedUsersList []string
 
-func (users testBlockedUsersList) BlockedWith(context.Context, string) ([]string, error) {
-	return users, nil
-}
-
-func (users testBlockedUsersList) BlockedWithFresh(context.Context, string) ([]string, error) {
+func (users testBlockedUsersList) BlockedWith(context.Context, string, []string) ([]string, error) {
 	return users, nil
 }
 

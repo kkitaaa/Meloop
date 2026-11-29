@@ -14,11 +14,28 @@ func TestRegisteredRoutesRequireAuthenticationExceptHealth(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	authMiddleware := controllers.AuthRequired(nil)
-	SetupRoutes(router, authMiddleware, nil, nil, nil, nil, nil)
+	SetupRoutes(router, authMiddleware, nil, nil, nil, nil, nil, nil)
 
 	routes := router.Routes()
 	if len(routes) < 2 {
 		t.Fatalf("registered routes = %d, expected service routes", len(routes))
+	}
+
+	registered := make(map[string]bool, len(routes))
+	for _, route := range routes {
+		registered[route.Method+" "+route.Path] = true
+	}
+	for _, expected := range []string{
+		"POST /api/v1/posts/:id/save",
+		"DELETE /api/v1/posts/:id/save",
+		"GET /api/v1/users/me/saved",
+		"GET /api/v1/posts/search",
+		"GET /api/v1/posts/:id",
+		"GET /api/v1/posts/author/:authorId",
+	} {
+		if !registered[expected] {
+			t.Errorf("missing registered route %s", expected)
+		}
 	}
 
 	for _, route := range routes {

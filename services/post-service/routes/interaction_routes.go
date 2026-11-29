@@ -6,14 +6,28 @@ import (
 )
 
 func SetupInteractionRoutes(router *gin.Engine, ctrl *controllers.InteractionController, authMiddleware gin.HandlerFunc) {
-	// Rutas oficiales consumidas por Flutter.
-	savedGroup := router.Group("/v1/me", authMiddleware)
+	protected := router.Group("")
+	protected.Use(authMiddleware)
+	postsGroup := protected.Group("/api/v1/posts")
+	{
+		postsGroup.POST("/:id/save", ctrl.SavePost)     // Guardar (RF-23)[cite: 8]
+		postsGroup.DELETE("/:id/save", ctrl.UnsavePost) // Quitar de guardados (RF-23)[cite: 8]
+		postsGroup.POST("/:id/share", ctrl.SharePost)   // Compartir contenido (RF-24)[cite: 8]
+	}
+
+	// Grupo de rutas para el perfil del usuario
+	usersGroup := protected.Group("/api/v1/users")
+	{
+		usersGroup.GET("/me/saved", ctrl.GetSavedPosts) // Consultar lista de guardados (RF-23)[cite: 8]
+	}
+
+	savedGroup := protected.Group("/v1/me")
 	{
 		savedGroup.GET("/saved", ctrl.GetSavedPosts)
 		savedGroup.POST("/saved", ctrl.SavePost)
 		savedGroup.DELETE("/saved/:id", ctrl.UnsavePost)
 	}
 
-	versionedPosts := router.Group("/v1/posts", authMiddleware)
+	versionedPosts := protected.Group("/v1/posts")
 	versionedPosts.POST("/:id/share", ctrl.SharePost)
 }

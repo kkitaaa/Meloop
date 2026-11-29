@@ -77,6 +77,14 @@ func (repo *postRepositoryFake) SearchPostsExcluding(_ context.Context, query, r
 	return repo.posts, nil
 }
 
+func (*postRepositoryFake) ListSearchPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
+func (*postRepositoryFake) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
 func (repo *postRepositoryFake) AddLike(_ context.Context, postID, userID string) error {
 	repo.likeArgs = []any{postID, userID}
 	return repo.likeErr
@@ -116,7 +124,7 @@ type blockedUsersFake struct {
 	err error
 }
 
-func (provider blockedUsersFake) BlockedWith(context.Context, string) ([]string, error) {
+func (provider blockedUsersFake) BlockedWith(context.Context, string, []string) ([]string, error) {
 	return provider.ids, provider.err
 }
 
@@ -147,15 +155,10 @@ func (sender *postShareSenderFake) SendPostShare(_ context.Context, senderID, fr
 	return sender.messageID, sender.err
 }
 
-func (provider *freshBlockedUsersFake) BlockedWith(context.Context, string) ([]string, error) {
-	return provider.cachedIDs, nil
-}
-
-func (provider *freshBlockedUsersFake) BlockedWithFresh(context.Context, string) ([]string, error) {
+func (provider *freshBlockedUsersFake) BlockedWith(context.Context, string, []string) ([]string, error) {
 	provider.calls++
 	return provider.freshIDs, nil
 }
-
 func TestCreatePostPersistsContentAndMediaURL(t *testing.T) {
 	mediaURL := "https://cdn.example/post.png"
 	wantPost := &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", UrlMultimedia: &mediaURL}

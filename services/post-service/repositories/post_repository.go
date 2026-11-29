@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -11,9 +12,10 @@ import (
 )
 
 var (
+	ErrPostNotFound               = errors.New("publicación no encontrada")
+	ErrPostNotOwned               = errors.New("no tienes permisos de autor sobre esta publicación")
 	ErrPostNotFoundOrUnauthorized = errors.New("publicación no encontrada o no tienes permisos de autor")
 	ErrAlreadyLiked               = errors.New("el usuario ya dio me gusta a esta publicación")
-	ErrPostNotFound               = errors.New("publicación no encontrada")
 	ErrSavedPostNotFound          = errors.New("publicación no encontrada en guardados")
 )
 
@@ -21,12 +23,14 @@ var (
 type Post struct {
 	ID            string    `json:"id"`
 	AuthorID      string    `json:"author_id"`
+	AuthorName    string    `json:"author_name"`
 	Content       string    `json:"content"`
 	MusicID       *string   `json:"music_id,omitempty"`
 	UrlMultimedia *string   `json:"url_multimedia,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	LikesCount    int       `json:"likes_count"`
 	IsLiked       bool      `json:"is_liked"`
+	CommentsCount int       `json:"comments_count"`
 }
 
 // SQLPostRepository maneja la persistencia de las publicaciones
@@ -58,7 +62,7 @@ func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID string, autho
 	}
 
 	if rowsAffected == 0 {
-		return ErrPostNotFoundOrUnauthorized
+		return r.classifyPostMutation(ctx, postID)
 	}
 
 	return nil
@@ -82,10 +86,21 @@ func (r *SQLPostRepository) DeletePost(ctx context.Context, postID string, autho
 	}
 
 	if rowsAffected == 0 {
-		return ErrPostNotFoundOrUnauthorized
+		return r.classifyPostMutation(ctx, postID)
 	}
 
 	return nil
+}
+
+func (r *SQLPostRepository) classifyPostMutation(ctx context.Context, postID string) error {
+	var exists bool
+	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM publicacion WHERE id_publicacion = $1)`, postID).Scan(&exists); err != nil {
+		return fmt.Errorf("error al verificar la publicación: %w", err)
+	}
+	if !exists {
+		return ErrPostNotFound
+	}
+	return ErrPostNotOwned
 }
 
 // GetPostByID obtiene un post por su ID
@@ -268,24 +283,54 @@ func (r *SQLPostRepository) SearchPostsExcluding(ctx context.Context, searchTerm
 	return posts, nil
 }
 
-func (r *SQLPostRepository) ListUserIDs(ctx context.Context) ([]string, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id_usuario FROM usuario`)
+func (r *SQLPostRepository) ListSearchPostAuthorIDs(ctx context.Context, searchTerm string) ([]string, error) {
+	searchPattern := "%" + searchTerm + "%"
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT DISTINCT id_usuario::text
+		FROM publicacion
+		WHERE texto ILIKE $1 OR id_cancion ILIKE $1
+	`, searchPattern)
 	if err != nil {
-		return nil, fmt.Errorf("list user IDs: %w", err)
+		return nil, fmt.Errorf("list search post authors: %w", err)
 	}
 	defer rows.Close()
-	userIDs := []string{}
+	authorIDs := []string{}
 	for rows.Next() {
-		var userID string
-		if err := rows.Scan(&userID); err != nil {
-			return nil, fmt.Errorf("scan user ID: %w", err)
+		var authorID string
+		if err := rows.Scan(&authorID); err != nil {
+			return nil, fmt.Errorf("scan search post author: %w", err)
 		}
-		userIDs = append(userIDs, userID)
+		authorIDs = append(authorIDs, authorID)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate user IDs: %w", err)
+		return nil, fmt.Errorf("iterate search post authors: %w", err)
 	}
-	return userIDs, nil
+	return authorIDs, nil
+}
+
+func (r *SQLPostRepository) ListSavedPostAuthorIDs(ctx context.Context, userID string) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT DISTINCT p.id_usuario::text
+		FROM interaccion saved
+		JOIN publicacion p ON p.id_publicacion = saved.id_publicacion
+		WHERE saved.id_usuario = $1 AND LOWER(saved.tipo) = 'save'
+	`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list saved post authors: %w", err)
+	}
+	defer rows.Close()
+	authorIDs := []string{}
+	for rows.Next() {
+		var authorID string
+		if err := rows.Scan(&authorID); err != nil {
+			return nil, fmt.Errorf("scan saved post author: %w", err)
+		}
+		authorIDs = append(authorIDs, authorID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate saved post authors: %w", err)
+	}
+	return authorIDs, nil
 }
 
 func (r *SQLPostRepository) GetPostAuthorID(ctx context.Context, postID string) (string, error) {
@@ -398,6 +443,7 @@ func (r *SQLPostRepository) GetSavedPosts(ctx context.Context, userID string, ex
 
 // CreatePost inserta una nueva publicación en la base de datos
 func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID string, content string, urlMultimedia *string) (*Post, error) {
+	// Generamos un ID simple basado en el timestamp actual (puedes cambiarlo a UUID si tu BD lo usa)
 	newID := uuid.NewString()
 
 	query := `
@@ -405,13 +451,34 @@ func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID string, con
 		VALUES ($1, $2, $3, $4, NOW())
 		RETURNING id_publicacion, id_usuario, texto, url_multimedia, fecha_creacion
 	`
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin post transaction: %w", err)
+	}
+	defer tx.Rollback()
 	var post Post
-	err := r.db.QueryRowContext(ctx, query, newID, authorID, content, urlMultimedia).Scan(
+	err = tx.QueryRowContext(ctx, query, newID, authorID, content, urlMultimedia).Scan(
 		&post.ID, &post.AuthorID, &post.Content, &post.UrlMultimedia, &post.CreatedAt,
 	)
 
 	if err != nil {
 		return nil, fmt.Errorf("error insertando publicación: %w", err)
+	}
+	eventID := uuid.NewString()
+	body, err := json.Marshal(struct {
+		EventID   string `json:"event_id"`
+		UserID    string `json:"user_id"`
+		PostID    string `json:"post_id"`
+		CreatedAt string `json:"fecha"`
+	}{eventID, authorID, post.ID, post.CreatedAt.UTC().Format(time.RFC3339Nano)})
+	if err != nil {
+		return nil, fmt.Errorf("marshal post.created outbox event: %w", err)
+	}
+	if err := insertSQLOutbox(ctx, tx, "post.created", eventID, body); err != nil {
+		return nil, fmt.Errorf("insert post.created outbox event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit post and outbox event: %w", err)
 	}
 
 	return &post, nil
@@ -419,10 +486,15 @@ func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID string, con
 
 // AddLike inserta una interacción de tipo 'like' validando que no exista previamente (RF-20)
 func (r *SQLPostRepository) AddLike(ctx context.Context, postID string, userID string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin like transaction: %w", err)
+	}
+	defer tx.Rollback()
 	// 1. Verificamos si ya existe para evitar duplicados
 	checkQuery := `SELECT COUNT(1) FROM interaccion WHERE id_usuario = $1 AND id_publicacion = $2 AND tipo = 'like'`
 	var count int
-	if err := r.db.QueryRowContext(ctx, checkQuery, userID, postID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, checkQuery, userID, postID).Scan(&count); err != nil {
 		return fmt.Errorf("error al verificar el estado del like: %w", err)
 	}
 
@@ -431,18 +503,33 @@ func (r *SQLPostRepository) AddLike(ctx context.Context, postID string, userID s
 	}
 
 	// 2. Generamos un ID simple para la interacción y la insertamos
-	interaccionID := fmt.Sprintf("like-%s-%d", userID, time.Now().UnixMilli())
+	interaccionID := uuid.NewString()
 
 	query := `
 		INSERT INTO interaccion (id_interaccion, id_usuario, id_publicacion, tipo, fecha_creacion)
 		VALUES ($1, $2, $3, 'like', NOW())
 	`
 
-	_, err := r.db.ExecContext(ctx, query, interaccionID, userID, postID)
+	_, err = tx.ExecContext(ctx, query, interaccionID, userID, postID)
 	if err != nil {
 		return fmt.Errorf("error al registrar el like: %w", err)
 	}
-
+	eventID := uuid.NewString()
+	body, err := json.Marshal(struct {
+		Event   string `json:"event"`
+		EventID string `json:"event_id"`
+		UserID  string `json:"userId"`
+		PostID  string `json:"postId"`
+	}{"PostLiked", eventID, userID, postID})
+	if err != nil {
+		return fmt.Errorf("marshal post.liked outbox event: %w", err)
+	}
+	if err := insertSQLOutbox(ctx, tx, "post.liked", eventID, body); err != nil {
+		return fmt.Errorf("insert post.liked outbox event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit like and outbox event: %w", err)
+	}
 	return nil
 }
 

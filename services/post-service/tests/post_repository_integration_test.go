@@ -72,6 +72,17 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 	require.Equal(t, "persisted post", persistedContent)
 	require.Equal(t, mediaURL, persistedMediaURL)
 
+	require.ErrorIs(t,
+		repository.UpdatePost(ctx, post.ID, readerID, "unauthorized edit"),
+		repositories.ErrPostNotOwned,
+	)
+	err = db.QueryRowContext(ctx, `SELECT texto FROM publicacion WHERE id_publicacion = $1`, post.ID).Scan(&persistedContent)
+	require.NoError(t, err)
+	require.Equal(t, "persisted post", persistedContent)
+
+	_, err = repository.GetPostByIDExcluding(ctx, post.ID, readerID, []string{authorID})
+	require.ErrorIs(t, err, repositories.ErrPostNotFound)
+
 	require.NoError(t, repository.AddLike(ctx, post.ID, readerID))
 	require.ErrorIs(t, repository.AddLike(ctx, post.ID, readerID), repositories.ErrAlreadyLiked)
 	require.NoError(t, repository.SavePost(ctx, readerID, post.ID))
