@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -105,15 +104,15 @@ func TestFeedIdentityVerifierUsesAuthenticatedSession(t *testing.T) {
 	}
 }
 
-func TestFeedIdentityVerifierPropagatesForbiddenAccount(t *testing.T) {
+func TestFeedIdentityVerifierTreatsUncontractedForbiddenAsServiceError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		http.Error(writer, `{"code":"ACCOUNT_SUSPENDED"}`, http.StatusForbidden)
 	}))
 	defer server.Close()
 
 	verifier := NewHTTPFeedIdentityVerifier(server.URL, time.Second)
-	if _, err := verifier.AuthenticatedUserID(context.Background(), "Bearer suspended-session"); !errors.Is(err, ErrSuspendedFeedAccount) {
-		t.Fatalf("validation error = %v, want ErrSuspendedFeedAccount", err)
+	if _, err := verifier.AuthenticatedUserID(context.Background(), "Bearer suspended-session"); err == nil {
+		t.Fatal("expected an error for an unsupported forbidden response")
 	}
 }
 

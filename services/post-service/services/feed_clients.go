@@ -157,9 +157,6 @@ func (verifier *HTTPFeedIdentityVerifier) AuthenticatedUserID(ctx context.Contex
 	if response.StatusCode == http.StatusUnauthorized {
 		return "", ErrInvalidFeedIdentity
 	}
-	if response.StatusCode == http.StatusForbidden {
-		return "", ErrSuspendedFeedAccount
-	}
 	if response.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("auth-service returned status %d during feed session validation", response.StatusCode)
 	}

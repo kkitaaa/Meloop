@@ -53,3 +53,11 @@ func SetupRoutes(
 	setupPostRoutes(protected.Group("/api/v1"), postController)
 	setupInteractionRoutes(protected, interactionController)
 }
+
+// SetupCommentLikeRoutes registers comment-like operations behind identity authentication.
+func SetupCommentLikeRoutes(router *gin.Engine, controller *controllers.CommentLikeController, authMiddleware gin.HandlerFunc) {
+	protected := router.Group("")
+	protected.Use(authMiddleware)
+	protected.POST("/comments/:id/likes", controller.AddLike)
+	protected.DELETE("/comments/:id/likes/:userId", controller.RemoveLike)
+}

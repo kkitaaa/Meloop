@@ -138,8 +138,7 @@ func main() {
 		minioClient,
 	)
 
-	router.POST("/comments/:id/likes", commentLikeController.AddLike)
-	router.DELETE("/comments/:id/likes/:userId", commentLikeController.RemoveLike)
+	routes.SetupCommentLikeRoutes(router, commentLikeController, authMiddleware)
 
 	// Nota: Tu puerto actual en este archivo es 8084
 	logger.Info("http_server_started", "port", "8084")
