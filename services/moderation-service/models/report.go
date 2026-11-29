@@ -72,3 +72,14 @@ type ReportStatusResult struct {
 	Status     string  `json:"status"`
 	Resolution *string `json:"resolution,omitempty"`
 }
+
+type ModerationAction struct {
+	ID          string    `json:"id"`
+	ReportID    string    `json:"report_id"`
+	ModeratorID string    `json:"moderator_id"`
+	Action      string    `json:"action"`
+	TargetType  string    `json:"target_type"`
+	TargetID    string    `json:"target_id"`
+	Reason      string    `json:"reason"`
+	CreatedAt   time.Time `json:"created_at"`
+}

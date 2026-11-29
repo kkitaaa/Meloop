@@ -31,7 +31,7 @@ func (r *PostgresModerationContentRepository) GetPostModerationContent(ctx conte
 
 	err := r.db.QueryRowContext(ctx, `
 		SELECT p.id_usuario, p.texto, p.url_multimedia, song.spotify_id,
-			p.fecha_creacion, p.edited_at, p.deleted_at IS NOT NULL,
+			p.fecha_creacion, p.edited_at, (p.deleted_at IS NOT NULL OR p.hidden_at IS NOT NULL),
 			(
 				p.id_usuario = $2
 				OR UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'PUBLICO'

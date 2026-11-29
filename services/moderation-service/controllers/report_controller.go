@@ -118,3 +118,37 @@ func (ctrl *ReportController) UpdateStatus(c *gin.Context) {
 		httpresponse.SuccessGin(c, http.StatusOK, result)
 	}
 }
+
+func (ctrl *ReportController) ApplyAction(c *gin.Context) {
+	var req struct {
+		Action       string `json:"action"`
+		Reason       string `json:"reason"`
+		Note         string `json:"note"`
+		DurationDays int    `json:"duration_days"`
+		Resolve      bool   `json:"resolve"`
+	}
+	if err := json.NewDecoder(io.LimitReader(c.Request.Body, 1<<20)).Decode(&req); err != nil {
+		httpresponse.BadRequestGin(c, "El cuerpo debe ser JSON válido")
+		return
+	}
+	result, err := ctrl.service.ApplyAction(c.Request.Context(), services.ApplyActionInput{ReportID: c.Param("id"), ModeratorID: c.GetString(ContextUserIDKey), Action: req.Action, Reason: req.Reason, Note: req.Note, DurationDays: req.DurationDays, Resolve: req.Resolve})
+	switch {
+	case errors.Is(err, repositories.ErrSanctionTooLow):
+		httpresponse.ErrorGin(c, 422, "SANCTION_TOO_LOW", "La sanción no puede ser inferior a la última")
+	case errors.Is(err, repositories.ErrNotAssignedModerator):
+		httpresponse.ErrorGin(c, 403, "NOT_ASSIGNED", "El reporte no está asignado al moderador")
+	case errors.Is(err, repositories.ErrReportStatusConflict):
+		httpresponse.ErrorGin(c, 409, "INVALID_REPORT_STATUS", "El reporte debe estar en_revision")
+	case errors.Is(err, repositories.ErrInvalidModerationAction), errors.Is(err, services.ErrInvalidAction):
+		httpresponse.BadRequestGin(c, "La acción no corresponde al objetivo o sus parámetros son inválidos")
+	case errors.Is(err, services.ErrActionEffectFailed):
+		httpresponse.ErrorGin(c, 502, "MODERATION_TARGET_FAILED", "El servicio destino no pudo aplicar la acción")
+	case errors.Is(err, repositories.ErrConflictOfInterest):
+		httpresponse.ErrorGin(c, 403, "CONFLICT_OF_INTEREST", "No puedes moderar tu propio contenido")
+	case err != nil:
+		ctrl.logger.Error("moderation_action_failed", "error", err)
+		httpresponse.InternalErrorGin(c)
+	default:
+		httpresponse.SuccessGin(c, http.StatusCreated, result)
+	}
+}

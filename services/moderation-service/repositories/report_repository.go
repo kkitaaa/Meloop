@@ -39,6 +39,140 @@ func NewReportRepository(pool *pgxpool.Pool) *ReportRepository {
 	return &ReportRepository{pool: pool}
 }
 
+func (r *ReportRepository) ActionTarget(ctx context.Context, reportID, moderatorID, action string, duration int) (string, string, error) {
+	if r.pool == nil {
+		return "", "", errors.New("database pool is not initialized")
+	}
+	if action != "hide_post" && action != "delete_post" && action != "delete_comment" && action != "warn_user" && action != "restrict_user" {
+		return "", "", ErrInvalidModerationAction
+	}
+	if action == "restrict_user" && duration <= 0 {
+		return "", "", ErrInvalidModerationAction
+	}
+	var status, reportType, targetID string
+	var ownerID *string
+	err := r.pool.QueryRow(ctx, `SELECT LOWER(r.estado), LOWER(r.tipo_objetivo), r.id_objetivo, COALESCE(p.id_usuario,c.id_usuario) FROM reporte r LEFT JOIN publicacion p ON LOWER(r.tipo_objetivo) IN ('post','publicacion') AND p.id_publicacion::text=r.id_objetivo LEFT JOIN comentario c ON LOWER(r.tipo_objetivo) IN ('comment','comentario') AND c.id_comentario::text=r.id_objetivo WHERE r.id_reporte=$1 AND r.id_moderador_asignado=$2`, reportID, moderatorID).Scan(&status, &reportType, &targetID, &ownerID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", ErrNotAssignedModerator
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if status != "en_revision" {
+		return "", "", ErrReportStatusConflict
+	}
+	targetType := ""
+	switch action {
+	case "hide_post", "delete_post":
+		if reportType == "post" || reportType == "publicacion" {
+			targetType = "post"
+		}
+	case "delete_comment":
+		if reportType == "comment" || reportType == "comentario" {
+			targetType = "comment"
+		}
+	case "warn_user", "restrict_user":
+		if reportType == "user" {
+			targetType = "user"
+			targetID = strings.TrimSpace(targetID)
+		}
+	}
+	if targetType == "" {
+		return "", "", ErrInvalidModerationAction
+	}
+	if targetType == "user" {
+		targetID = reportID /* replaced below from report target */
+	}
+	if targetType == "user" {
+		err = r.pool.QueryRow(ctx, `SELECT id_objetivo FROM reporte WHERE id_reporte=$1`, reportID).Scan(&targetID)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	if targetType != "user" && targetID == "" {
+		return "", "", ErrInvalidModerationAction
+	}
+	if ownerID != nil && *ownerID == moderatorID {
+		return "", "", ErrConflictOfInterest
+	}
+	if action == "warn_user" || action == "restrict_user" {
+		level := "warning"
+		if action == "restrict_user" {
+			level = "temp_restriction"
+		}
+		var latest string
+		e := r.pool.QueryRow(ctx, `SELECT level FROM sanctions WHERE user_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`, targetID).Scan(&latest)
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			return "", "", e
+		}
+		if sanctionLevel(level) < sanctionLevel(latest) {
+			return "", "", ErrSanctionTooLow
+		}
+	}
+	return targetType, targetID, nil
+}
+
+var ErrInvalidModerationAction = errors.New("invalid moderation action for report")
+
+func sanctionLevel(v string) int {
+	switch v {
+	case "warning":
+		return 1
+	case "temp_restriction":
+		return 2
+	case "suspension":
+		return 3
+	}
+	return 0
+}
+
+func (r *ReportRepository) RecordAction(ctx context.Context, reportID, moderatorID, action, reason, note string, durationDays int, resolve bool, targetType, targetID string) (models.ModerationAction, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return models.ModerationAction{}, err
+	}
+	defer tx.Rollback(ctx)
+	var item models.ModerationAction
+	err = tx.QueryRow(ctx, `INSERT INTO moderation_actions(report_id,moderator_id,action,target_type,target_id,reason) SELECT $1,$2,$3,$4,$5,$6 WHERE EXISTS(SELECT 1 FROM reporte WHERE id_reporte=$1 AND LOWER(estado)='en_revision' AND id_moderador_asignado=$2) RETURNING id::text,report_id,moderator_id,action,target_type,target_id,reason,created_at`, reportID, moderatorID, action, targetType, targetID, reason).Scan(&item.ID, &item.ReportID, &item.ModeratorID, &item.Action, &item.TargetType, &item.TargetID, &item.Reason, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return item, ErrReportStatusConflict
+	}
+	if action == "warn_user" || action == "restrict_user" {
+		level := "warning"
+		if action == "restrict_user" {
+			level = "temp_restriction"
+		}
+		var ends any
+		if level == "temp_restriction" {
+			ends = time.Now().UTC().Add(time.Duration(durationDays) * 24 * time.Hour)
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO sanctions(user_id,level,report_id,issued_by,reason,starts_at,ends_at) VALUES($1,$2,$3,$4,$5,NOW(),$6)`, targetID, level, reportID, moderatorID, reason, ends); err != nil {
+			return item, err
+		}
+	}
+	if err != nil {
+		return item, err
+	}
+	if resolve {
+		_, err = tx.Exec(ctx, `UPDATE reporte SET estado='RESUELTO',resolution='accion_aplicada',version=version+1 WHERE id_reporte=$1 AND LOWER(estado)='en_revision' AND id_moderador_asignado=$2`, reportID, moderatorID)
+		if err != nil {
+			return item, err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO report_history(report_id,actor_id,from_status,to_status,note) VALUES($1,$2,'en_revision','resuelto',NULLIF($3,''))`, reportID, moderatorID, note)
+		if err != nil {
+			return item, err
+		}
+	}
+	payload, _ := json.Marshal(item)
+	if _, err = tx.Exec(ctx, `INSERT INTO moderation_event_outbox(event_type,payload) VALUES('moderation.action.applied',$1::jsonb)`, string(payload)); err != nil {
+		return item, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return item, err
+	}
+	return item, nil
+}
+
 func (r *ReportRepository) List(ctx context.Context, userID, role string, filter ReportFilter) ([]models.ReportListItem, error) {
 	if r.pool == nil {
 		return nil, errors.New("database pool is not initialized")

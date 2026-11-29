@@ -21,8 +21,24 @@ type ReportRepository interface {
 	UpdateStatus(context.Context, string, string, string, string, string) (models.ReportStatusResult, error)
 }
 
+type ActionRepository interface {
+	ActionTarget(context.Context, string, string, string, int) (string, string, error)
+	RecordAction(context.Context, string, string, string, string, string, int, bool, string, string) (models.ModerationAction, error)
+}
+
 type ReportService struct {
 	repository ReportRepository
+	actions    ActionRepository
+	effects    ActionEffects
+}
+
+type ActionEffects interface {
+	Apply(context.Context, string, string, string, int, string) error
+}
+type ApplyActionInput struct {
+	ReportID, ModeratorID, Action, Reason, Note string
+	DurationDays                                int
+	Resolve                                     bool
 }
 
 type ListReportsInput struct {
@@ -51,6 +67,29 @@ type reportCursor struct {
 func NewReportService(repository ReportRepository) *ReportService {
 	return &ReportService{repository: repository}
 }
+
+func NewReportActionService(repository ReportRepository, actions ActionRepository, effects ActionEffects) *ReportService {
+	return &ReportService{repository: repository, actions: actions, effects: effects}
+}
+
+func (s *ReportService) ApplyAction(ctx context.Context, input ApplyActionInput) (models.ModerationAction, error) {
+	input.ReportID, input.ModeratorID = strings.TrimSpace(input.ReportID), strings.TrimSpace(input.ModeratorID)
+	input.Action, input.Reason = strings.TrimSpace(input.Action), strings.TrimSpace(input.Reason)
+	if input.Reason == "" {
+		return models.ModerationAction{}, ErrInvalidAction
+	}
+	targetType, targetID, err := s.actions.ActionTarget(ctx, input.ReportID, input.ModeratorID, input.Action, input.DurationDays)
+	if err != nil {
+		return models.ModerationAction{}, err
+	}
+	if err = s.effects.Apply(ctx, input.Action, targetType, targetID, input.DurationDays, input.Reason); err != nil {
+		return models.ModerationAction{}, ErrActionEffectFailed
+	}
+	return s.actions.RecordAction(ctx, input.ReportID, input.ModeratorID, input.Action, input.Reason, input.Note, input.DurationDays, input.Resolve, targetType, targetID)
+}
+
+var ErrInvalidAction = errors.New("invalid moderation action")
+var ErrActionEffectFailed = errors.New("moderation action effect failed")
 
 func (s *ReportService) List(ctx context.Context, input ListReportsInput) (models.ReportList, error) {
 	if input.Limit < 1 || input.Limit > 100 {

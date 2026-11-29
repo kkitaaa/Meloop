@@ -43,7 +43,8 @@ func run(logger interface {
 	}
 	defer db.Close()
 
-	reportService := services.NewReportService(repositories.NewReportRepository(db))
+	reportRepository := repositories.NewReportRepository(db)
+	reportService := services.NewReportActionService(reportRepository, reportRepository, client.NewActionEffects(cfg.PostServiceURL, cfg.UserServiceURL, cfg.InternalServiceToken))
 	controller := controllers.NewReportController(reportService)
 	sanctionRepository := repositories.NewSanctionRepository(db)
 	sanctionService := services.NewSanctionService(sanctionRepository, cfg.TempRestrictionDuration)

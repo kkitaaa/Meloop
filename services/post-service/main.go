@@ -138,7 +138,7 @@ func main() {
 	// Rutas de módulos (Mezclado: con middleware de tu rama y likeController de la rama main)
 	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, minioClient)
 	routes.SetupInteractionRoutes(router, controllers.NewInteractionController(postService), authMiddleware)
-	routes.SetupInternalContentRoutes(router, moderationContentController, os.Getenv("POST_SERVICE_INTERNAL_TOKEN"))
+	routes.SetupInternalContentRoutes(router, moderationContentController, os.Getenv("POST_SERVICE_INTERNAL_TOKEN"), sqlDB)
 
 	// Nota: Tu puerto actual en este archivo es 8084
 	logger.Info("http_server_started", "port", "8084")

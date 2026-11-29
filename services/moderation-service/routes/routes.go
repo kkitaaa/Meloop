@@ -19,6 +19,7 @@ func SetupRoutes(router *gin.Engine, controller *controllers.ReportController, v
 		reports.GET("", controller.List)
 		reports.GET("/:id", controller.Detail)
 		reports.PATCH("/:id/status", controller.UpdateStatus)
+		reports.POST("/:id/actions", controller.ApplyAction)
 	}
 	if len(sanctions) > 0 && sanctions[0] != nil {
 		users := router.Group("/v1/moderation/users/:id")
