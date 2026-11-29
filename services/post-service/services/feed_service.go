@@ -131,17 +131,13 @@ func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cur
 		return FeedPage{}, ErrInvalidFeedCursor
 	}
 	pageIDs := remainingIDs
-	posts, err := s.repo.GetPostsByIDs(ctx, userID, pageIDs, nil)
-	if err != nil {
-		return FeedPage{}, err
-	}
-	candidateAuthorIDs := make([]string, 0, len(posts))
-	for _, post := range posts {
-		candidateAuthorIDs = append(candidateAuthorIDs, post.AuthorID)
-	}
-	blockedAuthorIDs, err := s.blockedUsers.BlockedWith(ctx, userID, candidateAuthorIDs)
+	blockedAuthorIDs, err := s.blockedUsers.BlockedWith(ctx, userID, nil)
 	if err != nil {
 		return FeedPage{}, fmt.Errorf("get blocked feed authors: %w", err)
+	}
+	posts, err := s.repo.GetPostsByIDs(ctx, userID, pageIDs, blockedAuthorIDs)
+	if err != nil {
+		return FeedPage{}, err
 	}
 	blocked := blockedUserSet(blockedAuthorIDs)
 	filteredPosts := make([]repositories.Post, 0, len(posts))
@@ -192,17 +188,13 @@ func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models
 		}
 	}
 
-	candidates, err := s.repo.ListCandidates(ctx, userID, recommendedIDs, nil, maxFeedCandidates)
-	if err != nil {
-		return models.FeedSnapshot{}, err
-	}
-	candidateAuthorIDs := make([]string, 0, len(candidates))
-	for _, candidate := range candidates {
-		candidateAuthorIDs = append(candidateAuthorIDs, candidate.AuthorID)
-	}
-	blockedAuthorIDs, err := s.blockedUsers.BlockedWith(ctx, userID, candidateAuthorIDs)
+	blockedAuthorIDs, err := s.blockedUsers.BlockedWith(ctx, userID, nil)
 	if err != nil {
 		return models.FeedSnapshot{}, fmt.Errorf("get blocked feed candidates: %w", err)
+	}
+	candidates, err := s.repo.ListCandidates(ctx, userID, recommendedIDs, blockedAuthorIDs, maxFeedCandidates)
+	if err != nil {
+		return models.FeedSnapshot{}, err
 	}
 	blocked := blockedUserSet(blockedAuthorIDs)
 	filteredCandidates := make([]repositories.FeedCandidate, 0, len(candidates))

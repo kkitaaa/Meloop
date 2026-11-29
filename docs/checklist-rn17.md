@@ -1,4 +1,4 @@
-# Checklist RN-17
+﻿# Checklist RN-17
 
 | Endpoint | ¿Excluye bloqueados? | ¿Excluye inactivos? | Estado |
 |---|---|---|---|

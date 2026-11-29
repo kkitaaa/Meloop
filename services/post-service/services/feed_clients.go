@@ -39,10 +39,6 @@ func (client *SocialFeedClient) GetBlockedCandidateIDs(ctx context.Context, user
 }
 
 func (client *SocialFeedClient) getExcludedAndAllowed(ctx context.Context, userID string, authorIDs []string) ([]string, []string, error) {
-	if len(authorIDs) == 0 {
-		return []string{}, []string{}, nil
-	}
-
 	payload, err := json.Marshal(struct {
 		UserID       string   `json:"user_id"`
 		CandidateIDs []string `json:"candidate_ids"`

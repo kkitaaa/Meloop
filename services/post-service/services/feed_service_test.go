@@ -82,7 +82,7 @@ func (filter feedBlockFilterFake) BlockedWith(_ context.Context, _ string, candi
 	}
 	blocked := make([]string, 0, len(filter.blocked))
 	for authorID, isBlocked := range filter.blocked {
-		if isBlocked && containsString(candidateIDs, authorID) {
+		if isBlocked && (len(candidateIDs) == 0 || containsString(candidateIDs, authorID)) {
 			blocked = append(blocked, authorID)
 		}
 	}

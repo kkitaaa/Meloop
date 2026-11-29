@@ -47,7 +47,7 @@ func TestBlockedWithQueriesOnlyRequestedCandidates(t *testing.T) {
 	}
 }
 
-func TestBlockedWithReadsUpdatedBlockStateWithoutCache(t *testing.T) {
+func TestBlockedWithReadsCandidateStateWithoutCache(t *testing.T) {
 	social := &blockedCandidatesFake{
 		responses: [][]string{
 			{},
@@ -78,16 +78,16 @@ func TestBlockedWithPropagatesSocialErrors(t *testing.T) {
 	}
 }
 
-func TestBlockedWithSkipsSocialForNoCandidates(t *testing.T) {
-	social := &blockedCandidatesFake{}
+func TestBlockedWithLoadsAllBlockedUsersWhenCandidatesAreEmpty(t *testing.T) {
+	social := &blockedCandidatesFake{blocked: []string{"blocked-author"}}
 	provider := NewSocialBlockedUsers(social)
 
 	blocked, err := provider.BlockedWith(context.Background(), "viewer", nil)
 	if err != nil {
 		t.Fatalf("BlockedWith without candidates: %v", err)
 	}
-	if len(blocked) != 0 || social.calls != 0 {
-		t.Fatalf("blocked=%v, social calls=%d; want empty results and no request", blocked, social.calls)
+	if !reflect.DeepEqual(blocked, []string{"blocked-author"}) || social.calls != 1 {
+		t.Fatalf("blocked=%v, social calls=%d; want all blocked users and one request", blocked, social.calls)
 	}
 }
 

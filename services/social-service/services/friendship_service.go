@@ -307,10 +307,6 @@ func (s *friendshipService) GetBlockedCandidateIDs(ctx context.Context, userID s
 	if userID == "" {
 		return nil, ErrInvalidUser
 	}
-	if len(candidateIDs) == 0 {
-		return []string{}, nil
-	}
-
 	result, err := s.repo.GetBlockedCandidateIDs(ctx, userID, candidateIDs)
 	if err != nil {
 		return nil, mapRepositoryError(err)
