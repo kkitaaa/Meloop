@@ -3,7 +3,9 @@ package models
 // Contrato versionado de sugerencias de amistad. Este modelo es independiente
 // del formato legacy FriendSuggestion y no se envuelve en SuccessResponse.
 const (
-	SuggestionV1SourceLocal = "local"
+	SuggestionV1SourceLocal    = "local"
+	SuggestionV1SourceML       = "ml"
+	SuggestionV1SourceFallback = "fallback"
 
 	SuggestionV1EmptyNoMusicPreferences  = "NO_MUSIC_PREFERENCES"
 	SuggestionV1EmptyNotEnoughCandidates = "NOT_ENOUGH_CANDIDATES"
@@ -18,6 +20,7 @@ const (
 // construir el contrato versionado sin alterar el modelo legacy CandidateUser.
 type SuggestionCandidateMetadata struct {
 	ID        string
+	Username  string
 	Suspended bool
 	AvatarURL string
 }

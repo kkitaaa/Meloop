@@ -1079,9 +1079,9 @@ func (r *postgresFriendshipRepository) GetEligibleCandidates(ctx context.Context
 	return candidates, rows.Err()
 }
 
-// GetSuggestionCandidateMetadata obtiene el estado de suspensión y el avatar de los
-// candidatos. Solo se usa por el contrato versionado de sugerencias; el handler
-// legacy conserva su comportamiento anterior.
+// GetSuggestionCandidateMetadata obtiene la identidad pública, el estado de
+// suspensión y el avatar de los candidatos. Solo se usa por el contrato
+// versionado de sugerencias; el handler legacy conserva su comportamiento anterior.
 func (r *postgresFriendshipRepository) GetSuggestionCandidateMetadata(ctx context.Context, userIDs []string) (map[string]models.SuggestionCandidateMetadata, error) {
 	if r.pool == nil {
 		return nil, errors.New("database connection pool is not initialized")
@@ -1094,12 +1094,13 @@ func (r *postgresFriendshipRepository) GetSuggestionCandidateMetadata(ctx contex
 
 	rows, err := r.pool.Query(ctx, `
 		SELECT u.id_usuario::text,
+		       u.username,
 		       COALESCE(u.suspendido, FALSE),
 		       COALESCE(MAX(p.foto_perfil), '')
 		FROM usuario u
 		LEFT JOIN perfil p ON p.id_usuario::text = u.id_usuario::text
 		WHERE u.id_usuario::text = ANY($1::text[])
-		GROUP BY u.id_usuario::text, u.suspendido`,
+		GROUP BY u.id_usuario::text, u.username, u.suspendido`,
 		userIDs,
 	)
 	if err != nil {
@@ -1108,13 +1109,14 @@ func (r *postgresFriendshipRepository) GetSuggestionCandidateMetadata(ctx contex
 	defer rows.Close()
 
 	for rows.Next() {
-		var id, avatarURL string
+		var id, username, avatarURL string
 		var suspended bool
-		if err := rows.Scan(&id, &suspended, &avatarURL); err != nil {
+		if err := rows.Scan(&id, &username, &suspended, &avatarURL); err != nil {
 			return nil, err
 		}
 		result[id] = models.SuggestionCandidateMetadata{
 			ID:        id,
+			Username:  username,
 			Suspended: suspended,
 			AvatarURL: avatarURL,
 		}

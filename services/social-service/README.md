@@ -31,7 +31,8 @@ Microservicio encargado de la gestión de relaciones sociales en Meloop:
 ### Sugerencias versionadas (`/v1/social`)
 - `GET /v1/social/suggestions?limit=10`: Contrato propio de sugerencias, protegido con
   `AuthRequired`. La identidad se toma solo de la sesión validada; `limit` es un entero
-  entre 1 y 100 (predeterminado 10) y cualquier valor inválido responde HTTP 400.
+  entre 1 y 50 (predeterminado 10) y cualquier valor inválido responde HTTP 400. No se
+  recortan silenciosamente solicitudes mayores a 50.
 
 La respuesta no usa `SuccessResponse`:
 
@@ -49,24 +50,46 @@ La respuesta no usa `SuccessResponse`:
     }
   ],
   "meta": {
-    "source": "local",
+    "source": "ml",
     "generated_at": "2026-11-28T00:00:00Z",
     "empty_reason": null
   }
 }
 ```
 
-`meta.source` es `local` de forma provisional: este endpoint calcula las señales con datos de
-PostgreSQL y todavía no integra Recommendation Service, ML Service ni el fallback de REI-06.
-Los tipos de motivo son `shared_artists`, `shared_genres`, `shared_songs` y `mutual_friends`;
+El origen principal es Recommendation Service a través de `GET
+/recommendations/friends/:id?limit=...`, usando el contrato corregido por PR #95.
+`meta.source` es `ml` para recomendaciones normales (incluida la caché interna del servicio),
+`fallback` para respaldos o contingencias y `local` únicamente para el estado vacío decidido
+antes de consultar ML. El origen se toma de forma explícita de `X-Recommendations-Source`; una
+respuesta sin origen reconocido se rechaza como inválida en lugar de clasificarse
+automáticamente como ML.
+
+Las preferencias musicales del solicitante se comprueban antes de cualquier llamada externa.
+Si no tiene preferencias, se responde HTTP 200 con `NO_MUSIC_PREFERENCES` y `source: "local"`
+incluso cuando Recommendation Service esté indisponible.
+
+El cliente HTTP usa un timeout explícito de 12 s, suficiente para cubrir la espera del fallback
+de Recommendation Service. Social Service no duplica su caché Redis, sus reintentos ni su
+circuit breaker. La integración real queda pendiente de que PR #95 se incorpore oficialmente a
+`main`. `meta.generated_at` conserva `calculated_at` cuando Recommendation Service lo informa;
+si no lo informa, el campo queda como cadena vacía en lugar de inventar una fecha.
+
+La compatibilidad del contrato de ML (score `0..1`) se normaliza a un entero `0..100`. Los
+tipos de motivo son `shared_artists`, `shared_genres`, `shared_songs` y `mutual_friends`;
 solo se emiten cuando existe una señal real mostrable (los identificadores opacos de Spotify
-no se presentan como nombres). Si no hay resultados, responde HTTP 200 con `suggestions: []` y
-`meta.empty_reason` igual a `NO_MUSIC_PREFERENCES` o `NOT_ENOUGH_CANDIDATES`.
+no se presentan como nombres). El contrato de ML entrega `reason` como texto libre y sin tipo
+estructurado ni `items`: si no hay una señal local mostrable, el candidato se omite en vez de
+atribuirle un tipo inventado. Esta limitación sigue pendiente de resolverse en el contrato de
+Recommendation Service. Si no hay resultados, responde HTTP 200 con `suggestions: []` y
+`meta.empty_reason` igual a `NO_MUSIC_PREFERENCES` o `NOT_ENOUGH_CANDIDATES`. Los errores de
+comunicación o las respuestas inválidas se reportan como error HTTP, nunca como estado vacío.
 
 Antes de aplicar `limit` se excluyen el propio usuario, las amistades aceptadas, los bloqueos
-bidireccionales (S-01) y las cuentas con `usuario.suspendido`. Las rutas legacy
-`/friends/suggestions`, `/friends/recommendations` y `/suggestions` conservan su contrato y
-códigos de respuesta anteriores.
+bidireccionales (S-01) y las cuentas con `usuario.suspendido`; la revalidación también afecta a
+los candidatos del respaldo. Las rutas legacy `/friends/suggestions`,
+`/friends/recommendations` y `/suggestions` conservan su contrato y códigos de respuesta
+anteriores.
 
 La regla RN-05 de seis meses de inactividad sigue aplicándose únicamente a
 `GET /v1/social/users/:id/mutual-friends`. Su eventual uso en sugerencias queda pendiente de
@@ -176,6 +199,10 @@ Pop-Location
 ```
 
 Usa la contraseña mostrada por `supabase status` en `<DB_PASSWORD>`. La base `social_test` es independiente de `postgres`; no ejecutes estas pruebas sobre datos de producción.
+
+La URL interna de Recommendation Service se configura con `RECOMMENDATION_SERVICE_URL`
+(predeterminado `http://localhost:8087`). En Docker Compose y Kubernetes ya apunta al servicio
+`recommendation-service`.
 
 La caché Redis para conteos sociales se habilita con `REDIS_URL` y usa `cache-aside` con TTL de 600 s para
 `social:friends:count:{uid}` y `social:blocked:count:{uid}`. Las claves se invalidan tras aceptar o eliminar

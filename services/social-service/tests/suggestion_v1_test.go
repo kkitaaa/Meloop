@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/meloop/social-service/client"
 	"github.com/meloop/social-service/controllers"
 	"github.com/meloop/social-service/models"
 	"github.com/meloop/social-service/repositories"
@@ -57,10 +59,37 @@ func TestVersionedSuggestionsPostgresFiltersAndEmptyReason(t *testing.T) {
 	require.NoError(t, err)
 	fixture.createFriendshipIDs(t, owner, friend, "ACEPTADA")
 
+	generatedAt := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	recommendationServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/recommendations/friends/"+owner && r.URL.Path != "/recommendations/friends/"+noPreferences {
+			t.Errorf("unexpected recommendation path: %s", r.URL.Path)
+		}
+		userID := strings.TrimPrefix(r.URL.Path, "/recommendations/friends/")
+		payload := map[string]any{
+			"user_id": userID,
+			"recommendations": []map[string]any{
+				{"item_id": candidate, "score": 0.73, "reason": "Ambos escuchan a Radiohead"},
+				{"item_id": suspended, "score": 0.9, "reason": "suspendido"},
+				{"item_id": blocked, "score": 0.8, "reason": "bloqueado"},
+				{"item_id": friend, "score": 0.7, "reason": "amigo"},
+			},
+			"model":         "profile_compatibility",
+			"calculated_at": generatedAt,
+			"from_backup":   false,
+		}
+		w.Header().Set("X-Recommendations-Source", "ml")
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(payload))
+	}))
+	defer recommendationServer.Close()
+
 	gin.SetMode(gin.TestMode)
-	suggestionService := services.NewSuggestionV1Service(
-		repositories.NewSuggestionV1Repository(fixture.pool),
-		repositories.NewCompatibilityRepository(fixture.pool),
+	suggestionRepository := repositories.NewSuggestionV1Repository(fixture.pool)
+	compatRepository := repositories.NewCompatibilityRepository(fixture.pool)
+	suggestionService := services.NewSuggestionV1MLService(
+		client.NewFriendRecommendationClient(recommendationServer.URL),
+		suggestionRepository,
+		compatRepository,
 	)
 	router := gin.New()
 	routes.SetupRoutes(
@@ -86,13 +115,20 @@ func TestVersionedSuggestionsPostgresFiltersAndEmptyReason(t *testing.T) {
 	require.Len(t, response.Suggestions, 1)
 	require.Equal(t, candidate, response.Suggestions[0].User.ID)
 	require.Equal(t, "https://cdn.example.test/candidate.png", response.Suggestions[0].User.AvatarURL)
+	require.Equal(t, 73, response.Suggestions[0].Compatibility)
 	require.Equal(t, models.SuggestionV1ReasonSharedArtists, response.Suggestions[0].Reason.Type)
 	require.Equal(t, []string{"Radiohead"}, response.Suggestions[0].Reason.Items)
-	require.Equal(t, models.SuggestionV1SourceLocal, response.Meta.Source)
+	require.Equal(t, models.SuggestionV1SourceML, response.Meta.Source)
+	require.Equal(t, generatedAt.Format(time.RFC3339), response.Meta.GeneratedAt)
 	require.Nil(t, response.Meta.EmptyReason)
 
+	// El estado sin preferencias se decide localmente: cerrar el servidor de
+	// Recommendation Service no debe alterar la respuesta HTTP 200.
+	recommendationServer.Close()
 	empty := requestVersioned(noPreferences, "?limit=10")
 	require.Empty(t, empty.Suggestions)
 	require.NotNil(t, empty.Meta.EmptyReason)
 	require.Equal(t, models.SuggestionV1EmptyNoMusicPreferences, *empty.Meta.EmptyReason)
+	require.Equal(t, models.SuggestionV1SourceLocal, empty.Meta.Source)
+	require.Empty(t, empty.Meta.GeneratedAt)
 }

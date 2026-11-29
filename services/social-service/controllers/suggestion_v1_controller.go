@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	DefaultSuggestionV1Limit = 10
-	MaxSuggestionV1Limit     = 100
+	DefaultSuggestionV1Limit = services.DefaultSuggestionV1Limit
+	MaxSuggestionV1Limit     = services.MaxSuggestionV1Limit
 )
 
 // SuggestionV1Controller expone únicamente el contrato versionado, sin envolver
@@ -36,7 +36,7 @@ func (ctrl *SuggestionV1Controller) GetSuggestions(c *gin.Context) {
 	rawLimit, limitProvided := c.GetQuery("limit")
 	limit, ok := parseSuggestionV1Limit(rawLimit, limitProvided)
 	if !ok {
-		httpresponse.BadRequestGin(c, "El parámetro limit debe ser un entero entre 1 y 100")
+		httpresponse.BadRequestGin(c, "El parámetro limit debe ser un entero entre 1 y 50")
 		return
 	}
 

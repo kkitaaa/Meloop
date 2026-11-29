@@ -3,6 +3,7 @@ package controllers_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -31,7 +32,7 @@ func (m *mockSuggestionV1Service) GetSuggestions(ctx context.Context, userID str
 	}
 	return &models.SuggestionV1Response{
 		Suggestions: []models.SuggestionV1{},
-		Meta:        models.SuggestionV1Meta{Source: models.SuggestionV1SourceLocal, GeneratedAt: "2026-11-28T00:00:00Z"},
+		Meta:        models.SuggestionV1Meta{Source: models.SuggestionV1SourceML, GeneratedAt: "2026-11-28T00:00:00Z"},
 	}, nil
 }
 
@@ -77,7 +78,7 @@ func TestSuggestionV1RouteUsesValidatedSessionAndExactContract(t *testing.T) {
 					},
 				}},
 				Meta: models.SuggestionV1Meta{
-					Source:      models.SuggestionV1SourceLocal,
+					Source:      models.SuggestionV1SourceML,
 					GeneratedAt: "2026-11-28T00:00:00Z",
 					EmptyReason: &emptyReason,
 				},
@@ -128,12 +129,12 @@ func TestSuggestionV1RouteLimitValidation(t *testing.T) {
 	}{
 		{name: "default", query: "", wantStatus: http.StatusOK, wantLimit: controllers.DefaultSuggestionV1Limit, wantCalls: 1},
 		{name: "valido", query: "?limit=25", wantStatus: http.StatusOK, wantLimit: 25, wantCalls: 1},
-		{name: "maximo", query: "?limit=100", wantStatus: http.StatusOK, wantLimit: 100, wantCalls: 1},
+		{name: "maximo", query: "?limit=50", wantStatus: http.StatusOK, wantLimit: 50, wantCalls: 1},
 		{name: "vacio", query: "?limit=", wantStatus: http.StatusBadRequest, wantCalls: 0},
 		{name: "no numerico", query: "?limit=abc", wantStatus: http.StatusBadRequest, wantCalls: 0},
 		{name: "cero", query: "?limit=0", wantStatus: http.StatusBadRequest, wantCalls: 0},
 		{name: "negativo", query: "?limit=-1", wantStatus: http.StatusBadRequest, wantCalls: 0},
-		{name: "excede maximo", query: "?limit=101", wantStatus: http.StatusBadRequest, wantCalls: 0},
+		{name: "excede maximo", query: "?limit=51", wantStatus: http.StatusBadRequest, wantCalls: 0},
 	}
 
 	for _, test := range tests {
@@ -165,6 +166,25 @@ func TestSuggestionV1RouteRejectsUnauthenticatedRequest(t *testing.T) {
 
 	require.Equal(t, http.StatusUnauthorized, response.Code)
 	require.Equal(t, 0, mockService.calls)
+}
+
+func TestSuggestionV1RouteDoesNotTreatCommunicationErrorAsEmptyState(t *testing.T) {
+	mockService := &mockSuggestionV1Service{
+		getSuggestionsFunc: func(context.Context, string, int) (*models.SuggestionV1Response, error) {
+			return nil, errors.New("recommendation-service unavailable")
+		},
+	}
+	router := setupSuggestionV1Router(mockService)
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/social/suggestions", nil)
+	setTestSession(request, "authenticated-user")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+
+	require.Equal(t, http.StatusInternalServerError, response.Code)
+	require.Equal(t, 1, mockService.calls)
+	require.NotContains(t, response.Body.String(), models.SuggestionV1EmptyNotEnoughCandidates)
+	require.NotContains(t, response.Body.String(), models.SuggestionV1EmptyNoMusicPreferences)
 }
 
 func TestLegacySuggestionRoutesKeepSuccessResponse(t *testing.T) {

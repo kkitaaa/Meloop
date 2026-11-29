@@ -31,6 +31,8 @@ spec:
                   key: DATABASE_URL
             - name: AUTH_SERVICE_URL
               value: http://meloop-auth-service:8083
+            - name: RECOMMENDATION_SERVICE_URL
+              value: http://recommendation-service:8087
             - name: SOCIAL_SERVICE_PORT
               value: "8086"
             - name: RABBITMQ_URL

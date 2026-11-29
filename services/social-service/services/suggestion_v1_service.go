@@ -3,10 +3,8 @@ package services
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/meloop/social-service/models"
-	"github.com/meloop/social-service/repositories"
 )
 
 // SuggestionV1Repository reúne exactamente las operaciones locales que necesita
@@ -20,201 +18,16 @@ type SuggestionV1Repository interface {
 	ResolveMusicalLabels(ctx context.Context, values []string) (map[string]string, error)
 }
 
-// SuggestionV1Service implementa el endpoint GET /v1/social/suggestions con
-// origen local provisional. No consulta ML ni aplica el fallback de REI-06.
+// SuggestionV1Service es el contrato consumido por el controlador versionado.
+// La única implementación en producción es SuggestionV1MLService.
 type SuggestionV1Service interface {
 	GetSuggestions(ctx context.Context, userID string, limit int) (*models.SuggestionV1Response, error)
 }
 
-type suggestionV1Service struct {
-	repo       SuggestionV1Repository
-	compatRepo repositories.CompatibilityRepository
-	now        func() time.Time
-}
-
-func NewSuggestionV1Service(repo SuggestionV1Repository, compatRepo repositories.CompatibilityRepository, clock ...func() time.Time) SuggestionV1Service {
-	now := func() time.Time { return time.Now().UTC() }
-	if len(clock) > 0 && clock[0] != nil {
-		now = clock[0]
-	}
-	return &suggestionV1Service{repo: repo, compatRepo: compatRepo, now: now}
-}
-
-func (s *suggestionV1Service) GetSuggestions(ctx context.Context, userID string, limit int) (*models.SuggestionV1Response, error) {
-	userID = strings.TrimSpace(userID)
-	if userID == "" {
-		return nil, ErrInvalidUser
-	}
-	if limit <= 0 {
-		limit = 10
-	}
-	if limit > 100 {
-		limit = 100
-	}
-
-	candidates, err := s.repo.GetEligibleCandidates(ctx, userID)
-	if err != nil {
-		return nil, mapRepositoryError(err)
-	}
-
-	candidateIDs := make([]string, 0, len(candidates))
-	for _, candidate := range candidates {
-		id := strings.TrimSpace(candidate.IDUsuario)
-		if id == "" || id == userID || !candidate.IsActive {
-			continue
-		}
-		candidateIDs = append(candidateIDs, id)
-	}
-
-	// S-01: se reaplica la regla de bloqueos bidireccionales antes de cualquier
-	// otra decisión sobre el listado devuelto.
-	allowedIDs, err := s.repo.ExcludeBlocked(ctx, userID, candidateIDs)
-	if err != nil {
-		return nil, mapRepositoryError(err)
-	}
-	allowed := make(map[string]struct{}, len(allowedIDs))
-	for _, id := range allowedIDs {
-		allowed[strings.TrimSpace(id)] = struct{}{}
-	}
-
-	metadata, err := s.repo.GetSuggestionCandidateMetadata(ctx, allowedIDs)
-	if err != nil {
-		return nil, mapRepositoryError(err)
-	}
-	if metadata == nil {
-		metadata = make(map[string]models.SuggestionCandidateMetadata)
-	}
-
-	validCandidates := make([]models.CandidateUser, 0, len(candidates))
-	for _, candidate := range candidates {
-		id := strings.TrimSpace(candidate.IDUsuario)
-		candidateMeta, exists := metadata[id]
-		if id == "" || id == userID || !candidate.IsActive {
-			continue
-		}
-		if _, isAllowed := allowed[id]; !isAllowed {
-			continue
-		}
-		// Los usuarios suspendidos no son elegibles en el contrato versionado.
-		if !exists || candidateMeta.Suspended {
-			continue
-		}
-		candidate.IDUsuario = id
-		validCandidates = append(validCandidates, candidate)
-	}
-
-	profileIDs := append([]string{userID}, allowedIDs...)
-	profiles := make(map[string]*models.UserMusicalData)
-	if s.compatRepo != nil {
-		profiles, err = s.compatRepo.GetBatchMusicalProfiles(ctx, profileIDs)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if profiles == nil {
-		profiles = make(map[string]*models.UserMusicalData)
-	}
-
-	if !hasSuggestionPreferences(profiles[userID]) {
-		return s.emptyResponse(models.SuggestionV1EmptyNoMusicPreferences), nil
-	}
-	if len(validCandidates) == 0 {
-		return s.emptyResponse(models.SuggestionV1EmptyNotEnoughCandidates), nil
-	}
-
-	scoreByID := make(map[string]*models.CompatibilityScore, len(validCandidates))
-	labelValues := make([]string, 0)
-	for _, candidate := range validCandidates {
-		score := CalculateCompatibilityScore(profiles[userID], profiles[candidate.IDUsuario])
-		scoreByID[candidate.IDUsuario] = score
-		labelValues = appendUnique(labelValues, score.CommonArtists...)
-		labelValues = appendUnique(labelValues, score.CommonTracks...)
-		labelValues = appendUnique(labelValues, score.CommonInteractedTracks...)
-		labelValues = appendUnique(labelValues, score.CommonGenres...)
-	}
-
-	labels, err := s.repo.ResolveMusicalLabels(ctx, labelValues)
-	if err != nil {
-		return nil, mapRepositoryError(err)
-	}
-	if labels == nil {
-		labels = make(map[string]string)
-	}
-
-	mutualFriends, err := s.repo.GetMutualFriendsCount(ctx, userID, allowedIDs)
-	if err != nil {
-		return nil, mapRepositoryError(err)
-	}
-	if mutualFriends == nil {
-		mutualFriends = make(map[string]int)
-	}
-
-	ranked := RankSuggestions(validCandidates, scoreByID, mutualFriends)
-	suggestions := make([]models.SuggestionV1, 0, len(ranked))
-	for _, rankedSuggestion := range ranked {
-		id := rankedSuggestion.IDUsuario
-		reason, ok := buildSuggestionV1Reason(scoreByID[id], rankedSuggestion.MutualFriends, labels)
-		if !ok {
-			// No se inventan motivos: solo se devuelven señales compartidas reales.
-			continue
-		}
-		meta := metadata[id]
-		compatibility := 0
-		if score := scoreByID[id]; score != nil {
-			compatibility = score.MatchScore
-			if compatibility < 0 {
-				compatibility = 0
-			}
-			if compatibility > 100 {
-				compatibility = 100
-			}
-		}
-		suggestions = append(suggestions, models.SuggestionV1{
-			User: models.SuggestionV1User{
-				ID:        id,
-				Username:  rankedSuggestion.Username,
-				AvatarURL: meta.AvatarURL,
-			},
-			Compatibility: compatibility,
-			Reason:        reason,
-		})
-		if len(suggestions) == limit {
-			break
-		}
-	}
-
-	if len(suggestions) == 0 {
-		return s.emptyResponse(models.SuggestionV1EmptyNotEnoughCandidates), nil
-	}
-
-	return &models.SuggestionV1Response{
-		Suggestions: suggestions,
-		Meta: models.SuggestionV1Meta{
-			Source:      models.SuggestionV1SourceLocal,
-			GeneratedAt: s.generatedAt(),
-			EmptyReason: nil,
-		},
-	}, nil
-}
-
-func (s *suggestionV1Service) generatedAt() string {
-	if s.now == nil {
-		return time.Now().UTC().Format(time.RFC3339)
-	}
-	return s.now().UTC().Format(time.RFC3339)
-}
-
-func (s *suggestionV1Service) emptyResponse(reason string) *models.SuggestionV1Response {
-	emptyReason := reason
-	return &models.SuggestionV1Response{
-		Suggestions: []models.SuggestionV1{},
-		Meta: models.SuggestionV1Meta{
-			Source:      models.SuggestionV1SourceLocal,
-			GeneratedAt: s.generatedAt(),
-			EmptyReason: &emptyReason,
-		},
-	}
-}
+const (
+	DefaultSuggestionV1Limit = 10
+	MaxSuggestionV1Limit     = 50
+)
 
 func hasSuggestionPreferences(profile *models.UserMusicalData) bool {
 	if profile == nil {

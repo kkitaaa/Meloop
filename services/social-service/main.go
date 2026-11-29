@@ -37,7 +37,11 @@ func run() error {
 	compatRepository := repositories.NewCompatibilityRepository(dbPool)
 	service := services.NewFriendshipService(repository, messaging.NewPublisher(cfg.RabbitMQURL), compatRepository)
 	suggestionRepository := repositories.NewSuggestionV1Repository(dbPool, cfg.RedisURL)
-	suggestionV1Service := services.NewSuggestionV1Service(suggestionRepository, compatRepository)
+	suggestionV1Service := services.NewSuggestionV1MLService(
+		client.NewFriendRecommendationClient(cfg.RecommendationServiceURL),
+		suggestionRepository,
+		compatRepository,
+	)
 	controller := controllers.NewFriendshipController(service)
 	suggestionV1Controller := controllers.NewSuggestionV1Controller(suggestionV1Service)
 	authClient := client.NewAuthClient(cfg.AuthServiceURL)

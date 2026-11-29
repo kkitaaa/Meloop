@@ -1783,10 +1783,25 @@ paths:
       operationId: getVersionedSocialSuggestions
       summary: Obtener sugerencias de amistad (contrato v1)
       description: |
-        Contrato versionado con origen local provisional (`meta.source=local`).
-        La identidad se obtiene únicamente de la sesión validada. No integra
-        Recommendation Service, ML Service ni el fallback de REI-06 en esta etapa.
-        Los estados vacíos se devuelven con HTTP 200 y `meta.empty_reason`.
+        Contrato versionado alimentado por Recommendation Service. `meta.source`
+        es `ml` para recomendaciones normales (incluida la caché interna del
+        servicio), `fallback` para respaldos o contingencias, y `local` cuando
+        el estado vacío se decide antes de consultar ML por falta de
+        preferencias musicales. El origen se toma de `X-Recommendations-Source`;
+        una respuesta sin origen reconocido se rechaza como inválida en lugar
+        de clasificarse automáticamente como ML.
+        Las preferencias del solicitante se comprueban antes de la llamada
+        externa: sin preferencias se responde HTTP 200 con
+        `NO_MUSIC_PREFERENCES` aunque Recommendation Service esté indisponible.
+        La identidad se obtiene únicamente de la sesión validada. Social Service
+        revalida exclusiones (S-01, suspendidos, amistades y propio usuario)
+        antes de aplicar `limit`, pero no duplica caché, reintentos ni circuit
+        breaker. Los estados vacíos se devuelven con HTTP 200 y
+        `meta.empty_reason`; los errores de comunicación no se confunden con
+        ausencia de candidatos.
+        Limitación pendiente: el contrato de ML entrega `reason` como texto
+        libre, sin tipo estructurado ni `items`; si no hay señales locales
+        mostrables, el candidato se omite en lugar de inventar un tipo.
       security:
         - bearerAuth: []
       x-required-roles: user
@@ -1794,11 +1809,11 @@ paths:
         - name: limit
           in: query
           required: false
-          description: Número máximo de sugerencias; entero entre 1 y 100.
+          description: Número máximo de sugerencias; entero entre 1 y 50.
           schema:
             type: integer
             minimum: 1
-            maximum: 100
+            maximum: 50
             default: 10
       responses:
         '200':
@@ -2775,11 +2790,12 @@ components:
       properties:
         source:
           type: string
-          enum: [local]
-          description: Origen local provisional; ML/fallback aún no integrados.
+          enum: [local, ml, fallback]
+          description: Origen real de la respuesta; `local` solo para el estado vacío previo a ML.
         generated_at:
           type: string
           format: date-time
+          description: Fecha original de Recommendation Service; cadena vacía si no la informa.
         empty_reason:
           type: string
           nullable: true
