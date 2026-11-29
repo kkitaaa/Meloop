@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/social-service/client"
@@ -63,10 +64,25 @@ type mockFriendshipService struct {
 	getFriendSuggestionsFunc   func(ctx context.Context, userID string) ([]models.FriendSuggestion, error)
 	excludeBlockedFunc         func(ctx context.Context, userID string, candidateIDs []string) ([]string, error)
 	getBlockedCandidateIDsFunc func(ctx context.Context, userID string, candidateIDs []string) ([]string, error)
+	listBlockedFunc            func(ctx context.Context, owner string, limit int, cursor *models.BlockCursor) (models.BlockPage, error)
 }
 
-func (m *mockFriendshipService) ListBlocked(context.Context, string, int, *models.BlockCursor) (models.BlockPage, error) {
+func (m *mockFriendshipService) ListBlocked(ctx context.Context, owner string, limit int, cursor *models.BlockCursor) (models.BlockPage, error) {
+	if m.listBlockedFunc != nil {
+		return m.listBlockedFunc(ctx, owner, limit, cursor)
+	}
 	return models.BlockPage{}, nil
+}
+
+type fakeAvatarResolver struct {
+	urls map[string]string
+	err  error
+	keys []string
+}
+
+func (r *fakeAvatarResolver) ResolveProfileImageURLs(_ context.Context, objectKeys []string) (map[string]string, error) {
+	r.keys = append([]string(nil), objectKeys...)
+	return r.urls, r.err
 }
 
 func (m *mockFriendshipService) GetFriendSuggestions(ctx context.Context, userID string) ([]models.FriendSuggestion, error) {
@@ -270,6 +286,81 @@ func setupTestRouter(svc services.FriendshipService) *gin.Engine {
 	ctrl := controllers.NewFriendshipController(svc)
 	routes.SetupRoutes(router, ctrl, testSessionValidator{})
 	return router
+}
+
+func TestListBlockedResolvesAvatarsInBatch(t *testing.T) {
+	keyA := "profiles/user-a/foto.png"
+	keyB := "profiles/user-b/foto.png"
+	resolvedURL := "https://media.test/firmada?signature=test"
+	service := &mockFriendshipService{
+		listBlockedFunc: func(_ context.Context, _ string, _ int, _ *models.BlockCursor) (models.BlockPage, error) {
+			return models.BlockPage{Users: []models.BlockedUser{
+				{ID: "user-a", Username: "a", AvatarURL: &keyA, BlockedAt: time.Now()},
+				{ID: "user-b", Username: "b", AvatarURL: &keyB, BlockedAt: time.Now()},
+			}}, nil
+		},
+	}
+	resolver := &fakeAvatarResolver{urls: map[string]string{keyA: resolvedURL}}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	routes.SetupRoutes(router, controllers.NewFriendshipController(service, resolver), testSessionValidator{})
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/social/me/blocked", nil)
+	setTestSession(request, "owner")
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body.String())
+	}
+	if len(resolver.keys) != 2 || resolver.keys[0] != keyA || resolver.keys[1] != keyB {
+		t.Fatalf("resolver recibió %#v, se esperaban ambas claves en un solo lote", resolver.keys)
+	}
+	var payload struct {
+		Data []models.BlockedUser `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("respuesta inválida: %v", err)
+	}
+	if len(payload.Data) != 2 {
+		t.Fatalf("se esperaban 2 usuarios, se obtuvo %d", len(payload.Data))
+	}
+	if payload.Data[0].AvatarURL == nil || *payload.Data[0].AvatarURL != resolvedURL {
+		t.Fatalf("avatar resuelto inesperado: %#v", payload.Data[0].AvatarURL)
+	}
+	if payload.Data[1].AvatarURL != nil {
+		t.Fatalf("sin URL debía devolverse null, se obtuvo %q", *payload.Data[1].AvatarURL)
+	}
+	if strings.Contains(recorder.Body.String(), keyA) || strings.Contains(recorder.Body.String(), keyB) {
+		t.Fatalf("la clave interna no debe exponerse: %s", recorder.Body.String())
+	}
+}
+
+func TestListBlockedDoesNotLeakKeysWhenResolverFails(t *testing.T) {
+	key := "profiles/user-a/foto.png"
+	service := &mockFriendshipService{
+		listBlockedFunc: func(_ context.Context, _ string, _ int, _ *models.BlockCursor) (models.BlockPage, error) {
+			return models.BlockPage{Users: []models.BlockedUser{
+				{ID: "user-a", Username: "a", AvatarURL: &key, BlockedAt: time.Now()},
+			}}, nil
+		},
+	}
+	resolver := &fakeAvatarResolver{err: errors.New("media-service caído")}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	routes.SetupRoutes(router, controllers.NewFriendshipController(service, resolver), testSessionValidator{})
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/social/me/blocked", nil)
+	setTestSession(request, "owner")
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body.String())
+	}
+	if strings.Contains(recorder.Body.String(), key) || !strings.Contains(recorder.Body.String(), `"avatar_url":null`) {
+		t.Fatalf("ante fallo debía devolverse null sin exponer la clave: %s", recorder.Body.String())
+	}
 }
 
 func TestMutualFriendsControllerUsesContextAndDefaultLimit(t *testing.T) {

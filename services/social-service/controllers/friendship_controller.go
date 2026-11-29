@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -12,14 +13,24 @@ import (
 	"github.com/meloop/social-service/services"
 )
 
+// AvatarResolver resuelve claves de foto de perfil a URLs firmadas de descarga.
+type AvatarResolver interface {
+	ResolveProfileImageURLs(ctx context.Context, objectKeys []string) (map[string]string, error)
+}
+
 type FriendshipController struct {
-	service services.FriendshipService
+	service        services.FriendshipService
+	avatarResolver AvatarResolver
 }
 
 const interactionUnavailable = "Interacción no disponible"
 
-func NewFriendshipController(service services.FriendshipService) *FriendshipController {
-	return &FriendshipController{service: service}
+func NewFriendshipController(service services.FriendshipService, avatarResolver ...AvatarResolver) *FriendshipController {
+	ctrl := &FriendshipController{service: service}
+	if len(avatarResolver) > 0 {
+		ctrl.avatarResolver = avatarResolver[0]
+	}
+	return ctrl
 }
 
 func (ctrl *FriendshipController) Send(c *gin.Context) {
@@ -252,6 +263,7 @@ func (ctrl *FriendshipController) ListBlocked(c *gin.Context) {
 		ctrl.handleError(c, err)
 		return
 	}
+	ctrl.resolveBlockedAvatars(c, page.Users)
 	next := ""
 	if page.Next != nil {
 		next, err = encodeCursor(page.Next)
@@ -261,6 +273,38 @@ func (ctrl *FriendshipController) ListBlocked(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": page.Users, "error": nil, "next_cursor": next})
+}
+
+// resolveBlockedAvatars sustituye las claves internas por URLs firmadas. Ante ausencia o fallo,
+// deja avatar_url en null; nunca expone la clave de almacenamiento.
+func (ctrl *FriendshipController) resolveBlockedAvatars(ctx context.Context, users []models.BlockedUser) {
+	keys := make([]string, 0, len(users))
+	for _, user := range users {
+		if user.AvatarURL != nil && strings.TrimSpace(*user.AvatarURL) != "" {
+			keys = append(keys, strings.TrimSpace(*user.AvatarURL))
+		}
+	}
+
+	urls := map[string]string{}
+	if len(keys) > 0 && ctrl.avatarResolver != nil {
+		resolved, err := ctrl.avatarResolver.ResolveProfileImageURLs(ctx, keys)
+		if err == nil {
+			urls = resolved
+		}
+	}
+
+	for i := range users {
+		key := ""
+		if users[i].AvatarURL != nil {
+			key = strings.TrimSpace(*users[i].AvatarURL)
+		}
+		url := urls[key]
+		if key == "" || url == "" {
+			users[i].AvatarURL = nil
+			continue
+		}
+		users[i].AvatarURL = &url
+	}
 }
 
 func (ctrl *FriendshipController) GetFriendsCount(c *gin.Context) {

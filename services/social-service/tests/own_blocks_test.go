@@ -23,10 +23,22 @@ type blockListResponse struct {
 	Next string               `json:"next_cursor"`
 }
 
+type stubAvatarResolver struct{}
+
+func (*stubAvatarResolver) ResolveProfileImageURLs(_ context.Context, objectKeys []string) (map[string]string, error) {
+	urls := make(map[string]string)
+	for _, key := range objectKeys {
+		if strings.HasPrefix(key, "profiles/") {
+			urls[key] = "https://media.test/signed-avatar?signature=test"
+		}
+	}
+	return urls, nil
+}
+
 func blockAPI(t *testing.T, f *fixture) func(string, string, string, string, int) string {
 	t.Helper()
 	router := gin.New()
-	routes.SetupRoutes(router, controllers.NewFriendshipController(f.databaseService()), testSessionValidator{})
+	routes.SetupRoutes(router, controllers.NewFriendshipController(f.databaseService(), &stubAvatarResolver{}), testSessionValidator{})
 	return func(method, path, actor, body string, status int) string {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -110,7 +122,8 @@ func TestOwnBlockCursorPostgres(t *testing.T) {
 	ts := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	_, err := f.pool.Exec(context.Background(), "UPDATE bloqueo SET fecha_creacion=$2 WHERE id_usuario_bloqueador=$1", owner, ts)
 	require.NoError(t, err)
-	_, err = f.pool.Exec(context.Background(), `INSERT INTO perfil(id_perfil,id_usuario,foto_perfil) VALUES($1,$1,'avatar.png')`, f.userIDs[3])
+	avatarKey := "profiles/" + f.userIDs[3] + "/foto.png"
+	_, err = f.pool.Exec(context.Background(), `INSERT INTO perfil(id_perfil,id_usuario,foto_perfil) VALUES($1,$1,$2)`, f.userIDs[3], avatarKey)
 	require.NoError(t, err)
 	call("GET", ownBlocksPath+"?cursor=invalid", owner, "", 400)
 	call("GET", ownBlocksPath+"?limit=0", owner, "", 400)
@@ -125,7 +138,8 @@ func TestOwnBlockCursorPostgres(t *testing.T) {
 		require.True(t, ts.Equal(u.BlockedAt))
 		if i == 3 {
 			require.NotNil(t, u.AvatarURL)
-			require.Equal(t, "avatar.png", *u.AvatarURL)
+			require.Equal(t, "https://media.test/signed-avatar?signature=test", *u.AvatarURL)
+			require.NotContains(t, body, avatarKey)
 		} else {
 			require.Contains(t, body, `"avatar_url":null`)
 		}
