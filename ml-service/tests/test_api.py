@@ -204,10 +204,7 @@ def test_music_recommendations_explain_interactions_separately():
 
     assert response.status_code == 200
     reason = response.json()["recommendations"][0]["reason"]
-    assert reason == (
-        "Coincide con tus preferencias: Rock. "
-        "También comparten interacciones: like"
-    )
+    assert reason == ("Coincide con tus preferencias: Rock. También comparten interacciones: like")
     assert "Like:7" not in reason
 
 

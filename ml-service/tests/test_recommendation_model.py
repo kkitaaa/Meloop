@@ -86,9 +86,7 @@ def test_interaction_weight_changes_catalog_ranking():
 
 
 def test_recommend_catalog_allows_injecting_collaborative_scores():
-    model = RecommendationModel(
-        collaborative_scorer=lambda _user_vector, _item_ids: [0.0, 1.0]
-    )
+    model = RecommendationModel(collaborative_scorer=lambda _user_vector, _item_ids: [0.0, 1.0])
 
     recommendations = model.recommend_catalog([1, 0], [[1, 0], [1, 0]], [10, 20])
 
@@ -114,10 +112,7 @@ def test_zero_weight_category_is_not_in_compatibility_explanation():
 
     assert result.percentage == 0.0
     assert result.matching_features == ()
-    assert (
-        result.reason
-        == "No se encontraron preferencias musicales o sociales en común"
-    )
+    assert result.reason == "No se encontraron preferencias musicales o sociales en común"
 
 
 def test_missing_category_data_is_excluded_from_weighted_average():

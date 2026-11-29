@@ -25,8 +25,7 @@ class CompatibilityReason:
             {
                 feature.split(":", 2)[1]
                 for feature in features
-                if feature.startswith("interaction:")
-                and len(feature.split(":", 2)) == 3
+                if feature.startswith("interaction:") and len(feature.split(":", 2)) == 3
             }
         )
 
@@ -82,31 +81,24 @@ class RecommendationService:
 
         processed_catalog = [
             self.preferences_pipeline.transform(
-                self._profile_data(
-                    item.profile.genres, item.profile.artists, item.profile.songs
-                )
+                self._profile_data(item.profile.genres, item.profile.artists, item.profile.songs)
             )
             for item in request.catalog
         ]
         user_features = set(processed_user.preference_features)
         user_features.update(self._interaction_features(request.interactions))
         catalog_features = [
-            set(processed.preference_features)
-            | self._interaction_features(item.interactions)
+            set(processed.preference_features) | self._interaction_features(item.interactions)
             for processed, item in zip(processed_catalog, request.catalog, strict=True)
         ]
         feature_names = tuple(
             sorted(
-                user_features
-                | {feature for features in catalog_features for feature in features}
+                user_features | {feature for features in catalog_features for feature in features}
             )
         )
         user_vector = self._build_vector(user_features, feature_names)
         catalog_vectors = vstack(
-            [
-                self._build_vector(features, feature_names)
-                for features in catalog_features
-            ]
+            [self._build_vector(features, feature_names) for features in catalog_features]
         )
         ranked = self.model.recommend_catalog(
             user_vector,
@@ -151,9 +143,7 @@ class RecommendationService:
             recommendations.append(
                 RecommendationItem(
                     item_id=item_id,
-                    score=round(
-                        max(0.1, 1.0 - (index * 0.1) + interaction_count * 0.01), 2
-                    ),
+                    score=round(max(0.1, 1.0 - (index * 0.1) + interaction_count * 0.01), 2),
                     reason=(
                         "Sugerencia adaptada a la actividad reciente del usuario"
                         if interaction_count
@@ -176,9 +166,7 @@ class RecommendationService:
     ) -> RecommendationResponse:
         user_features = self._profile_features(request)
         if not user_features:
-            return self._empty_response(
-                request, "El usuario no tiene historial musical suficiente"
-            )
+            return self._empty_response(request, "El usuario no tiene historial musical suficiente")
 
         candidates = [
             candidate
@@ -228,13 +216,9 @@ class RecommendationService:
             request.profile.songs,
         )
         features.update(
-            f"genre:{value.casefold().strip()}"
-            for value in request.preferences
-            if value.strip()
+            f"genre:{value.casefold().strip()}" for value in request.preferences if value.strip()
         )
-        features.update(
-            RecommendationService._interaction_features(request.interactions)
-        )
+        features.update(RecommendationService._interaction_features(request.interactions))
         return features
 
     @staticmethod
@@ -242,9 +226,7 @@ class RecommendationService:
         return {"genres": genres, "artists": artists, "songs": songs}
 
     @staticmethod
-    def _build_vector(
-        features: set[str], feature_names: list[str] | tuple[str, ...]
-    ) -> csr_matrix:
+    def _build_vector(features: set[str], feature_names: list[str] | tuple[str, ...]) -> csr_matrix:
         positions = {name: index for index, name in enumerate(feature_names)}
         indices = [positions[name] for name in features]
         return csr_matrix(
@@ -266,20 +248,14 @@ class RecommendationService:
             candidate.profile.artists,
             candidate.profile.songs,
         )
-        features.update(
-            RecommendationService._interaction_features(candidate.interactions)
-        )
+        features.update(RecommendationService._interaction_features(candidate.interactions))
         return features
 
     @staticmethod
     def _features(genres: list[str], artists: list[str], songs: list[str]) -> set[str]:
         return {
             *{f"genre:{value.casefold().strip()}" for value in genres if value.strip()},
-            *{
-                f"artist:{value.casefold().strip()}"
-                for value in artists
-                if value.strip()
-            },
+            *{f"artist:{value.casefold().strip()}" for value in artists if value.strip()},
             *{f"song:{value.casefold().strip()}" for value in songs if value.strip()},
         }
 
