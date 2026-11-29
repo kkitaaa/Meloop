@@ -188,12 +188,12 @@ Respuesta ilustrativa de la implementación actual:
   "user_id": 42,
   "recommendations": [
     {
-      "item_id": 1053,
+      "item_id": 53,
       "score": 0.91,
       "reason": "Sugerencia adaptada a la actividad reciente del usuario"
     },
     {
-      "item_id": 1054,
+      "item_id": 54,
       "score": 0.81,
       "reason": "Sugerencia adaptada a la actividad reciente del usuario"
     }
@@ -250,7 +250,7 @@ Respuesta:
   "recommendations": [
     {
       "item_id": 7,
-      "score": 0.4082,
+      "score": 0.5,
       "reason": "Ambos escuchan a Rock"
     },
     {
