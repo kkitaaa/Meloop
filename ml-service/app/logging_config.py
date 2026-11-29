@@ -7,8 +7,6 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
-from numpy import record
-
 REQUEST_CONTEXT: ContextVar[dict[str, Any] | None] = ContextVar("ml_request_context", default=None)
 CONTEXT_FIELDS = (
     "request_id",
