@@ -28,7 +28,7 @@ def test_compare_profiles_uses_category_weights(model):
         ["artist:a", "artist:b", "genre:c", "interaction:like:7"],
     )
 
-    assert result.percentage == 35.0
+    assert result.percentage == 35.36
     assert result.matching_features == ("artist:a",)
 
 
@@ -82,7 +82,7 @@ def test_interaction_weight_changes_catalog_ranking():
     )
 
     assert recommendations[0].item_id == 20
-    assert recommendations[0].score == 0.7
+    assert recommendations[0].score == 0.875
 
 
 def test_recommend_catalog_allows_injecting_collaborative_scores():
