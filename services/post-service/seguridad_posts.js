@@ -7,7 +7,9 @@ const AUTHOR_USER_ID = __ENV.AUTHOR_USER_ID || '';
 const AUTHOR_TOKEN = __ENV.AUTHOR_TOKEN || '';
 const INTRUDER_USER_ID = __ENV.INTRUDER_USER_ID || '';
 const INTRUDER_TOKEN = __ENV.INTRUDER_TOKEN || '';
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+// auth-service currently issues 32-character hex IDs; accept those and UUIDs
+// used by existing environments.
+const USER_ID_PATTERN = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
 
 for (const [name, value] of Object.entries({
     AUTHOR_USER_ID,
@@ -19,8 +21,8 @@ for (const [name, value] of Object.entries({
         throw new Error(`Missing required environment variable: ${name}`);
     }
 }
-if (!UUID_PATTERN.test(AUTHOR_USER_ID) || !UUID_PATTERN.test(INTRUDER_USER_ID)) {
-    throw new Error('AUTHOR_USER_ID and INTRUDER_USER_ID must be valid UUIDs');
+if (!USER_ID_PATTERN.test(AUTHOR_USER_ID) || !USER_ID_PATTERN.test(INTRUDER_USER_ID)) {
+    throw new Error('AUTHOR_USER_ID and INTRUDER_USER_ID must be valid user IDs');
 }
 if (AUTHOR_USER_ID === INTRUDER_USER_ID) {
     throw new Error('AUTHOR_USER_ID and INTRUDER_USER_ID must identify different users');

@@ -42,9 +42,10 @@ Las pruebas Go cubren respuestas de controlador para ambos endpoints, preservaci
 
 ### Resultados observados en esta ejecución
 
-- `go test -count=1 ./...` en `services/post-service`: **aprobado**.
-- La prueba de integración PostgreSQL no se ejecutó: falta configurar `TEST_DATABASE_URL`; el test informa un skip en ese caso.
-- `k6 inspect` con configuración de prueba: **aprobado** (validación de carga del script, sin solicitudes HTTP).
-- `k6 run seguridad_posts.js`: no ejecutó escenarios porque faltan `AUTHOR_USER_ID`, `AUTHOR_TOKEN`, `INTRUDER_USER_ID` e `INTRUDER_TOKEN`; el script abortó indicando la primera variable requerida ausente.
+- `go test ./...` en `services/post-service`: **aprobado**.
+- `TestPostgresPostLifecyclePersistsPostAndInteractions` con PostgreSQL local y `TEST_DATABASE_URL`: **aprobado**.
+- `k6 run services/post-service/seguridad_posts.js` contra los servicios locales de autenticación, social y publicaciones, con Redis, RabbitMQ y una base PostgreSQL aislada creada desde las migraciones: **aprobado**.
+- k6 completó **14 de 14 checks**; las 13 solicitudes HTTP tuvieron respuesta esperada y `http_req_failed` fue **0 %**. Se validaron creación, 401 sin autenticación, 403 al editar/eliminar como otra cuenta con `X-User-ID` falsificado, contenido intacto tras los rechazos, 404 para IDs inexistentes, edición y eliminación autorizadas.
+- La prueba creó cuentas temporales en la base aislada y se eliminaron al terminar. La base de trabajo existente no se modificó.
 
-Por lo tanto, los resultados funcionales de k6 y de integración PostgreSQL quedan pendientes de ejecutarse con el servicio, la base de datos y las credenciales de prueba disponibles; no se atribuyen resultados estimados.
+El script acepta tanto IDs de usuario UUID como IDs hexadecimales de 32 caracteres, que son los que genera actualmente `auth-service`.
