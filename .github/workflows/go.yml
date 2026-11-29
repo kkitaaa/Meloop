@@ -59,7 +59,7 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/post_service_test?sslmode=disable
           REQUIRE_TEST_DATABASE_URL: "1"
-        run: go test ./... -count=1
+        run: go test -p 1 ./... -count=1
 
   go:
     name: Go tests (all modules)
