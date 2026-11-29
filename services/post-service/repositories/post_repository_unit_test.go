@@ -17,6 +17,7 @@ type scriptedSQL struct {
 	execErr   error
 	rows      int64
 	query     string
+	ownerID   string
 }
 
 type scriptedConnector struct{ script *scriptedSQL }
@@ -51,6 +52,14 @@ func (c scriptedConn) QueryContext(_ context.Context, query string, _ []driver.N
 	}
 	if strings.Contains(query, "COUNT(1)") {
 		columns = []string{"count"}
+	}
+	if strings.Contains(query, "FOR UPDATE") {
+		columns = []string{"author"}
+		ownerID := c.script.ownerID
+		if ownerID == "" {
+			ownerID = "author-1"
+		}
+		return &scriptedRows{columns: columns, values: [][]driver.Value{{ownerID}}}, nil
 	}
 	if strings.Contains(query, "SELECT id_usuario FROM publicacion") {
 		columns = []string{"author"}
@@ -146,7 +155,7 @@ func TestSQLPostRepositoryReadMethods(t *testing.T) {
 
 func TestSQLPostRepositoryMutationSuccessPaths(t *testing.T) {
 	ctx := context.Background()
-	script := &scriptedSQL{rows: 1, queryRows: [][]driver.Value{{int64(0)}}}
+	script := &scriptedSQL{rows: 1, ownerID: "author-1", queryRows: [][]driver.Value{{int64(0)}}}
 	repo, closeDB := newScriptedPostRepository(script)
 	defer closeDB()
 	if err := repo.UpdatePost(ctx, "post-1", "author-1", "updated"); err != nil {
@@ -172,7 +181,7 @@ func TestSQLPostRepositoryMutationSuccessPaths(t *testing.T) {
 func TestSQLPostRepositoryMutationErrorsAndNotFound(t *testing.T) {
 	ctx := context.Background()
 	boom := errors.New("database unavailable")
-	script := &scriptedSQL{execErr: boom}
+	script := &scriptedSQL{execErr: boom, ownerID: "user"}
 	repo, closeDB := newScriptedPostRepository(script)
 	defer closeDB()
 	if err := repo.UpdatePost(ctx, "post", "user", "text"); !errors.Is(err, boom) {
