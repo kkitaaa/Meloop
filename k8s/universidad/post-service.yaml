@@ -30,15 +30,6 @@ spec:
               value: http://meloop-auth-service.student-acofre.svc.cluster.local:8083
             - name: SOCIAL_SERVICE_URL
               value: http://meloop-social.student-acofre.svc.cluster.local:8086
-            - name: CHAT_SERVICE_URL
-              value: http://chat-service:8091
-            - name: POST_SHARING_TIMEOUT
-              value: 3s
-            - name: CHAT_SERVICE_INTERNAL_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: post-service-secrets
-                  key: CHAT_SERVICE_INTERNAL_TOKEN
             - name: MINIO_ENDPOINT
               value: "minio.student-amanda-garcia-4679dc667f08.svc.cluster.local:9000"
             - name: MINIO_PUBLIC_ENDPOINT
