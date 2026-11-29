@@ -15,6 +15,141 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  testWidgets('registration requires birth date and a strong password', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var requests = 0;
+    final client = ApiClient(
+      httpClient: MockClient((request) async {
+        requests++;
+        return http.Response(
+          '{"success":false,"data":null,"error":{"code":"VALIDATION_ERROR","message":"Correo inválido","details":{"field":"email"}}}',
+          400,
+        );
+      }),
+    );
+    addTearDown(client.close);
+    await tester.pumpWidget(MaterialApp(home: AuthScreen(apiClient: client)));
+    await tester.tap(find.text('Crea una aquí'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'ana');
+    await tester.enterText(fields.at(1), 'ana@example.test');
+    await tester.enterText(fields.at(2), 'Password1');
+    await tester.ensureVisible(find.text('Crear cuenta'));
+    await tester.tap(find.text('Crear cuenta'));
+    await tester.pumpAndSettle();
+    expect(find.text('Selecciona tu fecha de nacimiento.'), findsOneWidget);
+    expect(requests, 0);
+    await tester.ensureVisible(find.text('Seleccionar fecha'));
+    await tester.tap(find.text('Seleccionar fecha'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.edit_outlined));
+    await tester.pumpAndSettle();
+    final now = DateTime.now();
+    final underage = DateTime(now.year - 12, now.month, now.day);
+    final thirteen = DateTime(
+      now.year - 13,
+      now.month,
+      now.month == 2 && now.day == 29 ? 28 : now.day,
+    );
+    await tester.enterText(
+      find.byType(TextField).last,
+      '${underage.month.toString().padLeft(2, '0')}/${underage.day.toString().padLeft(2, '0')}/${underage.year}',
+    );
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Crear cuenta'));
+    await tester.tap(find.text('Crear cuenta'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Debes tener al menos 13 años para registrarte.'),
+      findsOneWidget,
+    );
+    expect(requests, 0);
+    await tester.ensureVisible(
+      find.text('${underage.day}/${underage.month}/${underage.year}'),
+    );
+    await tester.tap(
+      find.text('${underage.day}/${underage.month}/${underage.year}'),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.edit_outlined));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextField).last,
+      '${thirteen.month.toString().padLeft(2, '0')}/${thirteen.day.toString().padLeft(2, '0')}/${thirteen.year}',
+    );
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(2), 'short');
+    await tester.ensureVisible(find.text('Crear cuenta'));
+    await tester.tap(find.text('Crear cuenta'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Revisa los requisitos de la contraseña.'),
+      findsOneWidget,
+    );
+    expect(requests, 0);
+    await tester.enterText(find.byType(TextField).at(2), 'Password1');
+    await tester.ensureVisible(find.text('Crear cuenta'));
+    await tester.tap(find.text('Crear cuenta'));
+    await tester.pumpAndSettle();
+    expect(requests, 1);
+    expect(find.text('Correo inválido'), findsOneWidget);
+    final emailField = tester.widget<TextField>(find.byType(TextField).at(1));
+    expect(emailField.decoration?.errorText, 'Correo inválido');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('recovery requests a link and resets with a pasted URL', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final paths = <String>[];
+    final client = ApiClient(
+      httpClient: MockClient((request) async {
+        paths.add(request.url.path);
+        if (request.url.path.endsWith('/reset')) {
+          expect(jsonDecode(request.body)['token'], 'sample-token');
+        }
+        return http.Response('{"success":true,"data":{},"error":null}', 200);
+      }),
+    );
+    addTearDown(client.close);
+    await tester.pumpWidget(MaterialApp(home: AuthScreen(apiClient: client)));
+    await tester.tap(find.text('¿Olvidaste tu contraseña?'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'ana@example.test');
+    await tester.ensureVisible(find.text('Enviar enlace'));
+    await tester.tap(find.text('Enviar enlace'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Si el correo está registrado'), findsOneWidget);
+    final fields = find.byType(TextField);
+    await tester.enterText(
+      fields.at(0),
+      'https://example.test/reset?token=sample-token',
+    );
+    await tester.enterText(fields.at(1), 'Password1');
+    await tester.enterText(fields.at(2), 'Password1');
+    await tester.ensureVisible(find.text('Cambiar contraseña'));
+    await tester.tap(find.text('Cambiar contraseña'));
+    await tester.pumpAndSettle();
+    expect(paths, ['/auth/password-recovery', '/auth/password-recovery/reset']);
+    expect(
+      find.text('Contraseña actualizada. Ya puedes iniciar sesión.'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'pressing Enter in password submits login and switch links toggle tabs',
     (tester) async {

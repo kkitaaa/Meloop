@@ -33,8 +33,9 @@ class ApiResponse<T> {
 class ApiError {
   final String code;
   final String message;
+  final Map<String, dynamic>? details;
 
-  const ApiError({required this.code, required this.message});
+  const ApiError({required this.code, required this.message, this.details});
 
   factory ApiError.fromJson(Map<String, dynamic> json) {
     final code = json['code'];
@@ -43,6 +44,11 @@ class ApiError {
       throw const FormatException('La respuesta incluye un error inválido.');
     }
 
-    return ApiError(code: code, message: message);
+    final details = json['details'];
+    return ApiError(
+      code: code,
+      message: message,
+      details: details is Map<String, dynamic> ? details : null,
+    );
   }
 }

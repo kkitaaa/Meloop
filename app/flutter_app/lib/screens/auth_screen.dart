@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -40,6 +41,11 @@ class _AuthScreenState extends State<AuthScreen>
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   final TextEditingController _usernameController = TextEditingController();
+  final TextEditingController _recoveryTokenController =
+      TextEditingController();
+  final TextEditingController _newPasswordController = TextEditingController();
+  final TextEditingController _confirmPasswordController =
+      TextEditingController();
   late final ApiClient _apiClient;
   late final bool _ownsApiClient;
   late final AnimationController _bgController;
@@ -50,6 +56,12 @@ class _AuthScreenState extends State<AuthScreen>
   bool _assetsReady = false;
   bool _splashDismissed = false;
   String? _authError;
+  String? _fieldError;
+  String? _fieldErrorName;
+  String? _recoveryMessage;
+  DateTime? _birthDate;
+  bool _isRecoveryMode = false;
+  bool _resetMode = false;
 
   static bool get _isTestBinding {
     try {
@@ -131,15 +143,27 @@ class _AuthScreenState extends State<AuthScreen>
     _emailController.dispose();
     _passwordController.dispose();
     _usernameController.dispose();
+    _recoveryTokenController.dispose();
+    _newPasswordController.dispose();
+    _confirmPasswordController.dispose();
     if (_ownsApiClient) _apiClient.close();
     super.dispose();
   }
 
   void _switchMode({required bool isRegister}) {
-    if (_isRegisterMode == isRegister) return;
+    if (_isRegisterMode == isRegister && !_isRecoveryMode) return;
+    if (_isRecoveryMode) {
+      _recoveryTokenController.clear();
+      _newPasswordController.clear();
+      _confirmPasswordController.clear();
+    }
     setState(() {
       _isRegisterMode = isRegister;
+      _isRecoveryMode = false;
       _authError = null;
+      _recoveryMessage = null;
+      _fieldError = null;
+      _fieldErrorName = null;
     });
   }
 
@@ -194,24 +218,169 @@ class _AuthScreenState extends State<AuthScreen>
       setState(() => _authError = 'Completa usuario, correo y contraseña.');
       return;
     }
+    final birthDate = _birthDate;
+    if (birthDate == null) {
+      setState(() => _authError = 'Selecciona tu fecha de nacimiento.');
+      return;
+    }
+    final now = DateTime.now();
+    if (DateTime(
+      birthDate.year + 13,
+      birthDate.month,
+      birthDate.day,
+    ).isAfter(DateTime(now.year, now.month, now.day))) {
+      setState(
+        () => _authError = 'Debes tener al menos 13 años para registrarte.',
+      );
+      return;
+    }
+    if (!_validPassword(password)) {
+      setState(() => _authError = 'Revisa los requisitos de la contraseña.');
+      return;
+    }
+    if (password.toLowerCase() == username.toLowerCase() ||
+        password.toLowerCase() == email.toLowerCase()) {
+      setState(
+        () => _authError =
+            'La contraseña no puede ser igual al usuario o correo.',
+      );
+      return;
+    }
 
     setState(() {
       _isSubmitting = true;
       _authError = null;
+      _fieldError = null;
+      _fieldErrorName = null;
     });
     try {
       await _apiClient.register(
         username: username,
         email: email,
         password: password,
+        birthDate:
+            '${birthDate.year.toString().padLeft(4, '0')}-'
+            '${birthDate.month.toString().padLeft(2, '0')}-'
+            '${birthDate.day.toString().padLeft(2, '0')}',
       );
       await _apiClient.login(email: email, password: password);
       if (mounted) _openHome();
     } on ApiException catch (error) {
-      if (mounted) setState(() => _authError = error.message);
+      if (mounted) {
+        setState(() {
+          final field = error.details?['field'];
+          if (field is String) {
+            _fieldErrorName = field == 'fecha_nacimiento'
+                ? 'birth_date'
+                : field;
+            _fieldError = error.message;
+          } else {
+            _authError = error.message;
+          }
+        });
+      }
     } on Exception catch (error) {
       if (mounted) {
         setState(() => _authError = 'No se pudo crear la cuenta: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  bool _validPassword(String password) =>
+      utf8.encode(password).length >= 8 &&
+      utf8.encode(password).length <= 72 &&
+      RegExp(r'[a-z]').hasMatch(password) &&
+      RegExp(r'[A-Z]').hasMatch(password) &&
+      RegExp(r'[0-9]').hasMatch(password);
+
+  Future<void> _selectBirthDate() async {
+    final now = DateTime.now();
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: _birthDate ?? DateTime(now.year - 13, now.month, now.day),
+      firstDate: DateTime(1900),
+      lastDate: now,
+      helpText: 'Selecciona tu fecha de nacimiento',
+    );
+    if (selected != null && mounted) {
+      setState(() {
+        _birthDate = selected;
+        _fieldError = null;
+        _fieldErrorName = null;
+      });
+    }
+  }
+
+  Future<void> _submitRecovery() async {
+    if (_resetMode) {
+      final input = _recoveryTokenController.text.trim();
+      final uri = Uri.tryParse(input);
+      final token = uri != null && uri.hasScheme
+          ? uri.queryParameters['token'] ?? ''
+          : input;
+      final password = _newPasswordController.text;
+      if (token.isEmpty || !_validPassword(password)) {
+        setState(
+          () =>
+              _authError = 'Ingresa el enlace o token y una contraseña válida.',
+        );
+        return;
+      }
+      if (password != _confirmPasswordController.text) {
+        setState(() => _authError = 'Las contraseñas no coinciden.');
+        return;
+      }
+      setState(() {
+        _isSubmitting = true;
+        _authError = null;
+      });
+      try {
+        await _apiClient.resetPassword(token: token, newPassword: password);
+        if (!mounted) return;
+        _recoveryTokenController.clear();
+        _newPasswordController.clear();
+        _confirmPasswordController.clear();
+        setState(() {
+          _isRecoveryMode = false;
+          _isRegisterMode = false;
+          _recoveryMessage =
+              'Contraseña actualizada. Ya puedes iniciar sesión.';
+        });
+      } on ApiException catch (error) {
+        if (mounted) setState(() => _authError = error.message);
+      } on Exception catch (_) {
+        if (mounted) {
+          setState(() => _authError = 'No se pudo restablecer la contraseña.');
+        }
+      } finally {
+        if (mounted) setState(() => _isSubmitting = false);
+      }
+      return;
+    }
+    final email = _emailController.text.trim();
+    if (email.isEmpty) {
+      setState(() => _authError = 'Ingresa tu correo electrónico.');
+      return;
+    }
+    setState(() {
+      _isSubmitting = true;
+      _authError = null;
+    });
+    try {
+      await _apiClient.requestPasswordRecovery(email);
+      if (mounted) {
+        setState(() {
+          _recoveryMessage = 'Si el correo está registrado, recibirás un enlace de recuperación.';
+          _resetMode = true;
+        });
+      }
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _authError = error.message);
+    } on Exception catch (_) {
+      if (mounted) {
+        setState(() => _authError = 'No se pudo solicitar la recuperación.');
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
@@ -247,7 +416,7 @@ class _AuthScreenState extends State<AuthScreen>
     final isDesktop = screenWidth > 800;
 
     return Scaffold(
-      resizeToAvoidBottomInset: false,
+      resizeToAvoidBottomInset: true,
       backgroundColor: const Color(0xFF004562),
       body: Stack(
         fit: StackFit.expand,
@@ -400,7 +569,9 @@ class _AuthScreenState extends State<AuthScreen>
                 ),
               );
             },
-            child: _isRegisterMode
+            child: _isRecoveryMode
+                ? _buildRecoveryForm(key: const ValueKey('recovery-form'))
+                : _isRegisterMode
                 ? _buildRegisterForm(key: const ValueKey('register-form'))
                 : _buildLoginForm(key: const ValueKey('login-form')),
           ),
@@ -433,6 +604,28 @@ class _AuthScreenState extends State<AuthScreen>
             if (!_isSubmitting) _login();
           },
         ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: _isSubmitting
+                ? null
+                : () => setState(() {
+                    _isRecoveryMode = true;
+                    _resetMode = false;
+                    _recoveryMessage = null;
+                    _authError = null;
+                  }),
+            child: const Text(
+              '¿Olvidaste tu contraseña?',
+              style: TextStyle(color: Color(0xFF56E4C8)),
+            ),
+          ),
+        ),
+        if (_recoveryMessage != null) ...[
+          const SizedBox(height: 8),
+          Text(_recoveryMessage!, style: const TextStyle(color: Colors.white)),
+        ],
         if (_authError != null) ...[
           const SizedBox(height: 16),
           _buildErrorBanner(_authError!),
@@ -467,6 +660,7 @@ class _AuthScreenState extends State<AuthScreen>
         _buildTextField(
           controller: _usernameController,
           textInputAction: TextInputAction.next,
+          errorText: _fieldErrorName == 'username' ? _fieldError : null,
         ),
         const SizedBox(height: 18),
         _fieldLabel('Correo Electrónico:'),
@@ -475,17 +669,45 @@ class _AuthScreenState extends State<AuthScreen>
           controller: _emailController,
           keyboardType: TextInputType.emailAddress,
           textInputAction: TextInputAction.next,
+          errorText: _fieldErrorName == 'email' ? _fieldError : null,
         ),
+        const SizedBox(height: 18),
+        _fieldLabel('Fecha de nacimiento:'),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: _isSubmitting ? null : _selectBirthDate,
+            icon: const Icon(Icons.calendar_today, color: Colors.white),
+            label: Text(
+              _birthDate == null
+                  ? 'Seleccionar fecha'
+                  : '${_birthDate!.day}/${_birthDate!.month}/${_birthDate!.year}',
+              style: const TextStyle(color: Colors.white),
+            ),
+          ),
+        ),
+        if (_fieldErrorName == 'birth_date')
+          Text(_fieldError!, style: const TextStyle(color: Colors.white)),
         const SizedBox(height: 18),
         _fieldLabel('Contraseña:'),
         const SizedBox(height: 8),
         _buildTextField(
           controller: _passwordController,
           obscureText: true,
+          errorText: _fieldErrorName == 'password' ? _fieldError : null,
+          onChanged: (_) => setState(() {}),
           textInputAction: TextInputAction.done,
           onSubmitted: (_) {
             if (!_isSubmitting) _register();
           },
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _validPassword(_passwordController.text)
+              ? 'Contraseña: cumple los requisitos'
+              : 'Usa 8–72 bytes, mayúscula, minúscula y número.',
+          style: const TextStyle(color: Colors.white, fontSize: 12),
         ),
         if (_authError != null) ...[
           const SizedBox(height: 16),
@@ -510,6 +732,92 @@ class _AuthScreenState extends State<AuthScreen>
     );
   }
 
+  Widget _buildRecoveryForm({required Key key}) {
+    return Column(
+      key: key,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _fieldLabel(
+          _resetMode ? 'Restablecer contraseña' : 'Recuperar contraseña',
+        ),
+        const SizedBox(height: 16),
+        if (_recoveryMessage != null) ...[
+          Text(_recoveryMessage!, style: const TextStyle(color: Colors.white)),
+          const SizedBox(height: 16),
+        ],
+        if (!_resetMode) ...[
+          _fieldLabel('Correo electrónico:'),
+          const SizedBox(height: 8),
+          _buildTextField(
+            controller: _emailController,
+            keyboardType: TextInputType.emailAddress,
+          ),
+        ] else ...[
+          _fieldLabel('Pega el enlace o token recibido:'),
+          const SizedBox(height: 8),
+          _buildTextField(controller: _recoveryTokenController),
+          const SizedBox(height: 18),
+          _fieldLabel('Nueva contraseña:'),
+          const SizedBox(height: 8),
+          _buildTextField(
+            controller: _newPasswordController,
+            obscureText: true,
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Usa 8–72 bytes, mayúscula, minúscula y número.',
+            style: TextStyle(color: Colors.white, fontSize: 12),
+          ),
+          const SizedBox(height: 18),
+          _fieldLabel('Confirmar contraseña:'),
+          const SizedBox(height: 8),
+          _buildTextField(
+            controller: _confirmPasswordController,
+            obscureText: true,
+          ),
+        ],
+        if (_authError != null) ...[
+          const SizedBox(height: 16),
+          _buildErrorBanner(_authError!),
+        ],
+        const SizedBox(height: 24),
+        Center(
+          child: _buildSubmitButton(
+            label: _resetMode ? 'Cambiar contraseña' : 'Enviar enlace',
+            onPressed: _isSubmitting ? null : _submitRecovery,
+          ),
+        ),
+        if (!_resetMode)
+          Center(
+            child: TextButton(
+              onPressed: _isSubmitting
+                  ? null
+                  : () => setState(() {
+                      _resetMode = true;
+                      _authError = null;
+                    }),
+              child: const Text(
+                'Ya tengo un enlace',
+                style: TextStyle(color: Color(0xFF56E4C8)),
+              ),
+            ),
+          ),
+        Center(
+          child: TextButton(
+            onPressed: _isSubmitting
+                ? null
+                : () => _switchMode(isRegister: false),
+            child: const Text(
+              'Volver a iniciar sesión',
+              style: TextStyle(color: Color(0xFF56E4C8)),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _fieldLabel(String text) {
     return Text(
       text,
@@ -527,6 +835,8 @@ class _AuthScreenState extends State<AuthScreen>
     TextInputType? keyboardType,
     TextInputAction? textInputAction,
     ValueChanged<String>? onSubmitted,
+    ValueChanged<String>? onChanged,
+    String? errorText,
   }) {
     return TextField(
       controller: controller,
@@ -534,11 +844,13 @@ class _AuthScreenState extends State<AuthScreen>
       keyboardType: keyboardType,
       textInputAction: textInputAction,
       onSubmitted: onSubmitted,
+      onChanged: onChanged,
       style: MeloopTypography.lexend(
         color: const Color(0xFF172222),
         fontSize: 15,
       ),
       decoration: InputDecoration(
+        errorText: errorText,
         filled: true,
         fillColor: Colors.white,
         contentPadding: const EdgeInsets.symmetric(

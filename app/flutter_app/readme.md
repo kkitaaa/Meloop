@@ -36,6 +36,21 @@ El cliente HTTP y la URL base están centralizados en `lib/services/api_client.d
 y `lib/config/api_config.dart`. Las respuestas siguen el envelope
 `{ "success": true, "data": ..., "error": null }`.
 
+### Autenticación actual
+
+El registro solicita fecha de nacimiento y comprueba la edad mínima y los
+requisitos de contraseña antes de enviarla al backend. El inicio de sesión usa
+correo y el `session_token` actual, almacenado de forma segura; no implementa
+todavía JWT con refresh token ni login por nombre de usuario.
+
+La recuperación usa `POST /auth/password-recovery` y
+`POST /auth/password-recovery/reset`. En la aplicación se puede pegar el
+enlace recibido o su token. Para probarla de extremo a extremo, el equipo debe
+configurar SMTP, la URL de recuperación y el Gateway. Si falta SMTP, el backend
+actual simula el envío y registra el enlace: no usar ese modo en producción.
+El enlace actual requiere copiarlo a la aplicación; no hay deep link automático.
+La reactivación y los roles dependen de contratos adicionales del backend.
+
 Los elementos del feed son datos de demostración servidos por el API Gateway.
 El post-service todavía no implementa una API HTTP ni persistencia para
 publicaciones, por lo que estos datos no representan publicaciones reales.

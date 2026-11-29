@@ -14,6 +14,80 @@ import 'package:http/testing.dart';
 void main() {
   group('ApiClient', () {
     test(
+      'register sends birth date and exposes backend field errors',
+      () async {
+        final client = ApiClient(
+          session: AuthSession(persistent: false),
+          httpClient: MockClient((request) async {
+            expect(request.url.path, '/auth/register');
+            expect(jsonDecode(request.body)['birth_date'], '2000-01-02');
+            return http.Response(
+              jsonEncode({
+                'success': false,
+                'data': null,
+                'error': {
+                  'code': 'VALIDATION_ERROR',
+                  'message': 'Fecha inválida',
+                  'details': {
+                    'field': 'fecha_nacimiento',
+                    'issue': 'invalid_format',
+                  },
+                },
+              }),
+              400,
+            );
+          }),
+        );
+        await expectLater(
+          client.register(
+            username: 'ana',
+            email: 'ana@example.test',
+            password: 'Password1',
+            birthDate: '2000-01-02',
+          ),
+          throwsA(
+            isA<ApiException>().having(
+              (error) => error.details?['field'],
+              'field',
+              'fecha_nacimiento',
+            ),
+          ),
+        );
+        client.close();
+      },
+    );
+
+    test('password recovery uses current backend contracts', () async {
+      final requests = <String>[];
+      final client = ApiClient(
+        session: AuthSession(persistent: false),
+        httpClient: MockClient((request) async {
+          requests.add(request.url.path);
+          if (request.url.path.endsWith('/reset')) {
+            expect(jsonDecode(request.body), {
+              'token': 'token-value',
+              'new_password': 'Password1',
+            });
+          } else {
+            expect(jsonDecode(request.body), {'email': 'ana@example.test'});
+          }
+          expect(request.headers['authorization'], isNull);
+          return http.Response('{"success":true,"data":{},"error":null}', 200);
+        }),
+      );
+      await client.requestPasswordRecovery(' ana@example.test ');
+      await client.resetPassword(
+        token: ' token-value ',
+        newPassword: 'Password1',
+      );
+      expect(requests, [
+        '/auth/password-recovery',
+        '/auth/password-recovery/reset',
+      ]);
+      client.close();
+    });
+
+    test(
       'logs in through the gateway and attaches the session token',
       () async {
         final session = AuthSession(persistent: false);
@@ -287,7 +361,11 @@ void main() {
       });
       final client = ApiClient(dio: dio);
       await client.getMusicPreferences();
-      await client.addMusicPreference(type: 'track', itemId: 'id', name: 'Song');
+      await client.addMusicPreference(
+        type: 'track',
+        itemId: 'id',
+        name: 'Song',
+      );
       await client.removeMusicPreference(type: 'track', itemId: 'id');
       client.close();
       dio.close(force: true);

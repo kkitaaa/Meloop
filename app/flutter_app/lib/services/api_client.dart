@@ -22,8 +22,14 @@ class ApiException implements Exception {
   final int? statusCode;
   final String? errorCode;
   final String message;
+  final Map<String, dynamic>? details;
 
-  const ApiException({required this.message, this.statusCode, this.errorCode});
+  const ApiException({
+    required this.message,
+    this.statusCode,
+    this.errorCode,
+    this.details,
+  });
 
   @override
   String toString() => message;
@@ -177,6 +183,7 @@ class ApiClient implements PostPublisher {
     required String username,
     required String email,
     required String password,
+    String? birthDate,
   }) async {
     await _send<Object?>(
       () => _httpClient.post(
@@ -186,7 +193,37 @@ class ApiClient implements PostPublisher {
           'username': username.trim(),
           'email': email.trim(),
           'password': password,
+          'birth_date': ?birthDate,
         }),
+      ),
+      (_) => null,
+      refreshSession: false,
+      retryUnauthorized: false,
+    );
+  }
+
+  Future<void> requestPasswordRecovery(String email) async {
+    await _send<Object?>(
+      () => _httpClient.post(
+        _uriFor('/auth/password-recovery'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email.trim()}),
+      ),
+      (_) => null,
+      refreshSession: false,
+      retryUnauthorized: false,
+    );
+  }
+
+  Future<void> resetPassword({
+    required String token,
+    required String newPassword,
+  }) async {
+    await _send<Object?>(
+      () => _httpClient.post(
+        _uriFor('/auth/password-recovery/reset'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'token': token.trim(), 'new_password': newPassword}),
       ),
       (_) => null,
       refreshSession: false,
@@ -1085,6 +1122,7 @@ class ApiClient implements PostPublisher {
       throw ApiException(
         statusCode: response.statusCode,
         errorCode: result.error?.code,
+        details: result.error?.details,
         message:
             result.error?.message ??
             'El servidor respondió con el estado ${response.statusCode}.',
@@ -1100,6 +1138,7 @@ class ApiClient implements PostPublisher {
       throw ApiException(
         statusCode: response.statusCode,
         errorCode: result.error?.code,
+        details: result.error?.details,
         message: result.error?.message ?? 'El servidor rechazó la solicitud.',
       );
     }
