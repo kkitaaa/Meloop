@@ -257,8 +257,8 @@ class RecommendationModel:
             return len(vectors)
         return vectors.shape[0]
 
-    @staticmethod
     def _matching_features(
+        self,
         first: np.ndarray,
         second: np.ndarray,
         feature_names: Sequence[str],
@@ -268,8 +268,20 @@ class RecommendationModel:
                 raise ValueError("Debe existir un nombre por cada componente del vector")
             return ()
 
+        category_weights = {
+            "genre": "genres",
+            "artist": "artists",
+            "song": "songs",
+            "interaction": "interactions",
+        }
         return tuple(
             name
-            for name, first_value, second_value in zip(feature_names, first, second, strict=True)
-            if first_value > 0 and second_value > 0
+            for name, first_value, second_value in zip(
+                feature_names, first, second, strict=True
+            )
+            if (
+                first_value > 0
+                and second_value > 0
+                and self.weights.get(category_weights.get(name.partition(":")[0], ""), 0) > 0
+            )
         )
