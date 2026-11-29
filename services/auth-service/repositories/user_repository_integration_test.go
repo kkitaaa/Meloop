@@ -15,12 +15,15 @@ import (
 )
 
 // TEST_DATABASE_URL debe apuntar únicamente a una base de pruebas aislada.
-// Si no está definida, la prueba de integración se omite explícitamente.
+// Si no está definida, la prueba se omite salvo que REQUIRE_TEST_DATABASE_URL=1.
 func authRoleTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 
 	url := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
 	if url == "" {
+		if os.Getenv("REQUIRE_TEST_DATABASE_URL") == "1" {
+			t.Fatal("TEST_DATABASE_URL es obligatoria para la integración de GetRoleByID")
+		}
 		t.Skip("TEST_DATABASE_URL no definida; se omite la prueba de integración de GetRoleByID")
 	}
 
