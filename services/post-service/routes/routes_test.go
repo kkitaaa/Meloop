@@ -64,6 +64,17 @@ func TestAdditionalRouteRegistrarsRequireAuthentication(t *testing.T) {
 		SetupInteractionRoutes(router, nil, authMiddleware)
 		assertAllRoutesRequireAuthentication(t, router)
 	})
+
+	t.Run("internal content route", func(t *testing.T) {
+		router := gin.New()
+		SetupInternalContentRoutes(router, nil, "service-secret")
+		request := httptest.NewRequest(http.MethodGet, "/internal/v1/content/post/post-1?viewer_id=user-1", nil)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusUnauthorized, recorder.Body.String())
+		}
+	})
 }
 
 func assertAllRoutesRequireAuthentication(t *testing.T, router *gin.Engine) {

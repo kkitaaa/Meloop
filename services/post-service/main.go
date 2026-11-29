@@ -117,6 +117,12 @@ func main() {
 	likeController := controllers.NewLikeController(likeService, postService)
 	commentController := controllers.NewCommentController(commentService, postService, blockedUsers)
 	postController := controllers.NewPostController(postService)
+	moderationContentController := controllers.NewModerationContentController(
+		services.NewModerationContentService(
+			repositories.NewPostgresModerationContentRepository(sqlDB),
+			blockedUsers,
+		),
+	)
 	feedService := services.NewFeedService(
 		repositories.NewPostgresFeedRepository(db, postgresTimeout),
 		repositories.NewRedisFeedSnapshotStore(redisClient, redisTimeout),
@@ -132,6 +138,7 @@ func main() {
 	// Rutas de módulos (Mezclado: con middleware de tu rama y likeController de la rama main)
 	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, minioClient)
 	routes.SetupInteractionRoutes(router, controllers.NewInteractionController(postService), authMiddleware)
+	routes.SetupInternalContentRoutes(router, moderationContentController, os.Getenv("POST_SERVICE_INTERNAL_TOKEN"))
 
 	// Nota: Tu puerto actual en este archivo es 8084
 	logger.Info("http_server_started", "port", "8084")

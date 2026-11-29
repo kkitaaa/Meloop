@@ -49,7 +49,7 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 	}
 
 	// 3. ENVIAR A GUARDAR
-	post, err := ctrl.postService.CreatePost(c.Request.Context(), authorID, req.Content, req.MediaURLs)
+	post, err := ctrl.postService.CreatePost(c.Request.Context(), authorID, req.Content, req.MusicID, req.MediaURLs)
 	if err != nil {
 		println("ERROR AL GUARDAR POST:", err.Error())
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo guardar la publicación en la base de datos"})

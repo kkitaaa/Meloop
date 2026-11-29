@@ -56,7 +56,7 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 
 	repository := repositories.NewPostRepository(db)
 	mediaURL := "https://cdn.example.test/post.png"
-	post, err := repository.CreatePost(ctx, authorID, "persisted post", &mediaURL)
+	post, err := repository.CreatePost(ctx, authorID, "persisted post", nil, &mediaURL)
 	require.NoError(t, err)
 	require.NotEmpty(t, post.ID)
 	_, err = uuid.Parse(post.ID)

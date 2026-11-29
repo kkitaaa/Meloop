@@ -41,7 +41,7 @@ func ValidateMusicReferences(refs []models.MusicReference) error {
 }
 
 type PostRepository interface {
-	CreatePost(context.Context, string, string, *string) (*repositories.Post, error)
+	CreatePost(context.Context, string, string, *string, *string) (*repositories.Post, error)
 	UpdatePost(context.Context, string, string, string) error
 	DeletePost(context.Context, string, string) error
 	GetPostByIDExcluding(context.Context, string, string, []string) (*repositories.Post, error)
@@ -69,7 +69,7 @@ func NewPostService(repo PostRepository, blockedUsers ...BlockedUsersProvider) *
 }
 
 // CreatePost valida y envía la nueva publicación al repositorio
-func (s *PostService) CreatePost(ctx context.Context, authorID string, content string, mediaURLs []string) (*repositories.Post, error) {
+func (s *PostService) CreatePost(ctx context.Context, authorID, content, musicID string, mediaURLs []string) (*repositories.Post, error) {
 	if content == "" {
 		return nil, errors.New("el contenido de la publicación no puede estar vacío")
 	}
@@ -78,8 +78,12 @@ func (s *PostService) CreatePost(ctx context.Context, authorID string, content s
 	if len(mediaURLs) > 0 && mediaURLs[0] != "" {
 		url = &mediaURLs[0]
 	}
+	var musicReferenceID *string
+	if musicID != "" {
+		musicReferenceID = &musicID
+	}
 
-	return s.repo.CreatePost(ctx, authorID, content, url)
+	return s.repo.CreatePost(ctx, authorID, content, musicReferenceID, url)
 }
 
 // EditPost valida los datos antes de enviarlos a la base de datos (RF-17)

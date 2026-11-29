@@ -43,7 +43,7 @@ func (r *SQLPostRepository) verifyOwnership(ctx context.Context, tx *sql.Tx, pos
 	err := tx.QueryRowContext(ctx, `
 		SELECT id_usuario
 		FROM publicacion
-		WHERE id_publicacion = $1
+		WHERE id_publicacion = $1 AND deleted_at IS NULL
 		FOR UPDATE
 	`, postID).Scan(&ownerID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -70,8 +70,8 @@ func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID, authorID, ne
 	}
 	result, err := tx.ExecContext(ctx, `
 		UPDATE publicacion
-		SET texto = $1
-		WHERE id_publicacion = $2 AND id_usuario = $3
+		SET texto = $1, edited_at = NOW()
+		WHERE id_publicacion = $2 AND id_usuario = $3 AND deleted_at IS NULL
 	`, newContent, postID, authorID)
 	if err != nil {
 		return fmt.Errorf("error al actualizar la publicación: %w", err)
@@ -100,8 +100,9 @@ func (r *SQLPostRepository) DeletePost(ctx context.Context, postID, authorID str
 		return err
 	}
 	result, err := tx.ExecContext(ctx, `
-		DELETE FROM publicacion
-		WHERE id_publicacion = $1 AND id_usuario = $2
+		UPDATE publicacion
+		SET deleted_at = NOW()
+		WHERE id_publicacion = $1 AND id_usuario = $2 AND deleted_at IS NULL
 	`, postID, authorID)
 	if err != nil {
 		return fmt.Errorf("error al eliminar la publicación: %w", err)
@@ -142,6 +143,7 @@ func (r *SQLPostRepository) GetPostByIDExcluding(ctx context.Context, postID, re
 			GROUP BY id_publicacion
 		) l ON p.id_publicacion = l.id_publicacion
 		WHERE p.id_publicacion = $1
+			AND p.deleted_at IS NULL
 			AND p.id_usuario::text <> ALL($3::text[])
 	`
 	row := r.db.QueryRowContext(ctx, query, postID, requesterID, postgresTextArray(excludedAuthorIDs))
@@ -190,6 +192,7 @@ func (r *SQLPostRepository) GetPostsByAuthorExcluding(ctx context.Context, autho
 			GROUP BY id_publicacion
 		) l ON p.id_publicacion = l.id_publicacion
 		WHERE p.id_usuario = $1
+			AND p.deleted_at IS NULL
 			AND p.id_usuario::text <> ALL($5::text[])
 		ORDER BY p.fecha_creacion DESC
 		LIMIT $3 OFFSET $4
@@ -249,6 +252,7 @@ func (r *SQLPostRepository) SearchPostsExcluding(ctx context.Context, searchTerm
 			GROUP BY id_publicacion
 		) l ON p.id_publicacion = l.id_publicacion
 		WHERE (p.texto ILIKE $1 OR p.id_cancion ILIKE $1)
+			AND p.deleted_at IS NULL
 			AND p.id_usuario::text <> ALL($5::text[])
 		ORDER BY p.fecha_creacion DESC
 		LIMIT $3 OFFSET $4
@@ -305,7 +309,7 @@ func (r *SQLPostRepository) ListUserIDs(ctx context.Context) ([]string, error) {
 
 func (r *SQLPostRepository) GetPostAuthorID(ctx context.Context, postID string) (string, error) {
 	var authorID string
-	err := r.db.QueryRowContext(ctx, `SELECT id_usuario FROM publicacion WHERE id_publicacion = $1`, postID).Scan(&authorID)
+	err := r.db.QueryRowContext(ctx, `SELECT id_usuario FROM publicacion WHERE id_publicacion = $1 AND deleted_at IS NULL`, postID).Scan(&authorID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", sql.ErrNoRows
 	}
@@ -367,6 +371,7 @@ func (r *SQLPostRepository) GetSavedPosts(ctx context.Context, userID string, ex
 		) l ON l.id_publicacion = p.id_publicacion
 		WHERE saved.id_usuario = $1
 			AND LOWER(saved.tipo) = 'save'
+			AND p.deleted_at IS NULL
 			AND p.id_usuario::text <> ALL($2::text[])
 		ORDER BY saved.fecha_creacion DESC
 		LIMIT $3 OFFSET $4
@@ -390,17 +395,17 @@ func (r *SQLPostRepository) GetSavedPosts(ctx context.Context, userID string, ex
 }
 
 // CreatePost inserta una nueva publicación en la base de datos
-func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID string, content string, urlMultimedia *string) (*Post, error) {
+func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID, content string, musicID, urlMultimedia *string) (*Post, error) {
 	newID := uuid.NewString()
 
 	query := `
-		INSERT INTO publicacion (id_publicacion, id_usuario, texto, url_multimedia, fecha_creacion)
-		VALUES ($1, $2, $3, $4, NOW())
-		RETURNING id_publicacion, id_usuario, texto, url_multimedia, fecha_creacion
+		INSERT INTO publicacion (id_publicacion, id_usuario, texto, id_cancion, url_multimedia, fecha_creacion)
+		VALUES ($1, $2, $3, $4, $5, NOW())
+		RETURNING id_publicacion, id_usuario, texto, id_cancion, url_multimedia, fecha_creacion
 	`
 	var post Post
-	err := r.db.QueryRowContext(ctx, query, newID, authorID, content, urlMultimedia).Scan(
-		&post.ID, &post.AuthorID, &post.Content, &post.UrlMultimedia, &post.CreatedAt,
+	err := r.db.QueryRowContext(ctx, query, newID, authorID, content, musicID, urlMultimedia).Scan(
+		&post.ID, &post.AuthorID, &post.Content, &post.MusicID, &post.UrlMultimedia, &post.CreatedAt,
 	)
 
 	if err != nil {

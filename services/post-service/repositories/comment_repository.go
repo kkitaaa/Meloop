@@ -36,7 +36,7 @@ func (r *PostgresCommentRepository) GetThreadedComments(postID string, cursor ti
 	var comments []models.Comment
 
 	// Query base: Solo comentarios principales (ParentCommentID IS NULL) del Post
-	query := r.db.Where("id_publicacion = ? AND id_comentario_padre IS NULL", postID)
+	query := r.db.Where("id_publicacion = ? AND id_comentario_padre IS NULL AND deleted_at IS NULL", postID)
 
 	// Paginación por cursor (fecha de creación)
 	if !cursor.IsZero() {
@@ -48,7 +48,7 @@ func (r *PostgresCommentRepository) GetThreadedComments(postID string, cursor ti
 
 	// Ejecutar consulta principal y hacer Preload de las respuestas (también filtrando respuestas de usuarios excluidos)
 	preloadQuery := func(db *gorm.DB) *gorm.DB {
-		return db.Where("id_usuario::text <> ALL(?::text[])", postgresTextArray(excludedUserIDs)).
+		return db.Where("id_usuario::text <> ALL(?::text[]) AND deleted_at IS NULL", postgresTextArray(excludedUserIDs)).
 			Order("fecha_creacion ASC")
 	}
 
@@ -63,7 +63,7 @@ func (r *PostgresCommentRepository) GetThreadedComments(postID string, cursor ti
 
 func (r *PostgresCommentRepository) GetCommentAuthorID(commentID string) (string, error) {
 	var comment models.Comment
-	err := r.db.Select("id_usuario").Where("id_comentario = ?", commentID).First(&comment).Error
+	err := r.db.Select("id_usuario").Where("id_comentario = ? AND deleted_at IS NULL", commentID).First(&comment).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", ErrCommentNotFound
 	}

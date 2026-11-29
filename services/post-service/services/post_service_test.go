@@ -38,8 +38,8 @@ type postRepositoryFake struct {
 	deletedArgs  []any
 }
 
-func (repo *postRepositoryFake) CreatePost(_ context.Context, authorID, content string, mediaURL *string) (*repositories.Post, error) {
-	repo.createArgs = []any{authorID, content, mediaURL}
+func (repo *postRepositoryFake) CreatePost(_ context.Context, authorID, content string, musicID, mediaURL *string) (*repositories.Post, error) {
+	repo.createArgs = []any{authorID, content, musicID, mediaURL}
 	if repo.createErr != nil {
 		return nil, repo.createErr
 	}
@@ -131,30 +131,31 @@ func (provider *freshBlockedUsersFake) BlockedWithFresh(context.Context, string)
 
 func TestCreatePostPersistsContentAndMediaURL(t *testing.T) {
 	mediaURL := "https://cdn.example/post.png"
-	wantPost := &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", UrlMultimedia: &mediaURL}
+	musicID := "song-1"
+	wantPost := &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", MusicID: &musicID, UrlMultimedia: &mediaURL}
 	repo := &postRepositoryFake{post: wantPost}
 	service := NewPostService(repo)
 
-	post, err := service.CreatePost(context.Background(), "author-1", "hello", []string{mediaURL})
+	post, err := service.CreatePost(context.Background(), "author-1", "hello", musicID, []string{mediaURL})
 
 	require.NoError(t, err)
 	assert.Equal(t, wantPost, post)
-	assert.Equal(t, []any{"author-1", "hello", &mediaURL}, repo.createArgs)
+	assert.Equal(t, []any{"author-1", "hello", &musicID, &mediaURL}, repo.createArgs)
 }
 
 func TestCreatePostRejectsEmptyContentAndPropagatesRepositoryError(t *testing.T) {
 	repo := &postRepositoryFake{createErr: errors.New("database unavailable")}
 	service := NewPostService(repo)
 
-	post, err := service.CreatePost(context.Background(), "author-1", "", nil)
+	post, err := service.CreatePost(context.Background(), "author-1", "", "", nil)
 	require.ErrorContains(t, err, "no puede estar vacío")
 	assert.Nil(t, post)
 	assert.Nil(t, repo.createArgs)
 
-	post, err = service.CreatePost(context.Background(), "author-1", "content", nil)
+	post, err = service.CreatePost(context.Background(), "author-1", "content", "", nil)
 	require.EqualError(t, err, "database unavailable")
 	assert.Nil(t, post)
-	assert.Equal(t, []any{"author-1", "content", (*string)(nil)}, repo.createArgs)
+	assert.Equal(t, []any{"author-1", "content", (*string)(nil), (*string)(nil)}, repo.createArgs)
 }
 
 func TestEditPostValidatesAndUpdatesContent(t *testing.T) {

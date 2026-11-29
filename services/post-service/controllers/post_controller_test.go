@@ -33,8 +33,8 @@ type controllerPostRepositoryFake struct {
 	savedCalls int
 }
 
-func (repo *controllerPostRepositoryFake) CreatePost(_ context.Context, authorID, content string, mediaURL *string) (*repositories.Post, error) {
-	repo.createArgs = []any{authorID, content, mediaURL}
+func (repo *controllerPostRepositoryFake) CreatePost(_ context.Context, authorID, content string, musicID, mediaURL *string) (*repositories.Post, error) {
+	repo.createArgs = []any{authorID, content, musicID, mediaURL}
 	return repo.post, repo.createErr
 }
 
@@ -121,11 +121,12 @@ func TestCreatePostReturnsPersistedPost(t *testing.T) {
 		post: &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", UrlMultimedia: &mediaURL},
 	}
 
-	response := newPostControllerRequest(http.MethodPost, "/posts", `{"content":"hello","user_id":"attacker","media_urls":["https://cdn.example/post.png"]}`, "author-1", repo)
+	response := newPostControllerRequest(http.MethodPost, "/posts", `{"content":"hello","user_id":"attacker","music_id":"song-1","media_urls":["https://cdn.example/post.png"]}`, "author-1", repo)
 
 	assert.Equal(t, http.StatusCreated, response.Code, response.Body.String())
 	assert.Contains(t, response.Body.String(), `"id":"post-1"`)
-	assert.Equal(t, []any{"author-1", "hello", &mediaURL}, repo.createArgs)
+	musicID := "song-1"
+	assert.Equal(t, []any{"author-1", "hello", &musicID, &mediaURL}, repo.createArgs)
 }
 
 func TestCreatePostReturnsHTTPValidationAndPersistenceErrors(t *testing.T) {

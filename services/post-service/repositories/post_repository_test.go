@@ -54,7 +54,7 @@ type createPostRows struct {
 }
 
 func (*createPostRows) Columns() []string {
-	return []string{"id_publicacion", "id_usuario", "texto", "url_multimedia", "fecha_creacion"}
+	return []string{"id_publicacion", "id_usuario", "texto", "id_cancion", "url_multimedia", "fecha_creacion"}
 }
 
 func (*createPostRows) Close() error { return nil }
@@ -64,7 +64,7 @@ func (rows *createPostRows) Next(values []driver.Value) error {
 		return io.EOF
 	}
 	rows.done = true
-	copy(values, []driver.Value{rows.id, "author-1", "post content", "https://cdn.example/post.png", time.Now()})
+	copy(values, []driver.Value{rows.id, "author-1", "post content", "song-1", "https://cdn.example/post.png", time.Now()})
 	return nil
 }
 
@@ -74,19 +74,22 @@ func TestCreatePostInsertsAndScansCreatedPost(t *testing.T) {
 	defer db.Close()
 
 	mediaURL := "https://cdn.example/post.png"
-	post, err := NewPostRepository(db).CreatePost(context.Background(), "author-1", "post content", &mediaURL)
+	musicID := "song-1"
+	post, err := NewPostRepository(db).CreatePost(context.Background(), "author-1", "post content", &musicID, &mediaURL)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, post.ID)
 	_, err = uuid.Parse(post.ID)
 	require.NoError(t, err)
 	require.Contains(t, strings.ToLower(connector.query), "insert into publicacion")
-	require.Len(t, connector.args, 4)
+	require.Len(t, connector.args, 5)
 	require.Equal(t, post.ID, connector.args[0].Value)
 	require.Equal(t, "author-1", connector.args[1].Value)
 	require.Equal(t, "post content", connector.args[2].Value)
-	require.Equal(t, mediaURL, connector.args[3].Value)
+	require.Equal(t, musicID, connector.args[3].Value)
+	require.Equal(t, mediaURL, connector.args[4].Value)
 	require.Equal(t, "author-1", post.AuthorID)
 	require.Equal(t, "post content", post.Content)
+	require.Equal(t, &musicID, post.MusicID)
 	require.Equal(t, mediaURL, *post.UrlMultimedia)
 }
