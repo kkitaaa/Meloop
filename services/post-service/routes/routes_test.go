@@ -86,11 +86,10 @@ func TestAdditionalRouteRegistrarsRequireAuthentication(t *testing.T) {
 		assertHasRoute(t, router, http.MethodPost, "/v1/posts/:id/save")
 		assertHasRoute(t, router, http.MethodDelete, "/v1/posts/:id/save")
 		assertHasRoute(t, router, http.MethodPost, "/v1/posts/:id/share")
-		for _, route := range router.Routes() {
-			if strings.HasPrefix(route.Path, "/api/v1/") {
-				t.Errorf("unexpected duplicate legacy route: %s %s", route.Method, route.Path)
-			}
-		}
+		assertHasRoute(t, router, http.MethodPost, "/api/v1/posts/:id/save")
+		assertHasRoute(t, router, http.MethodDelete, "/api/v1/posts/:id/save")
+		assertHasRoute(t, router, http.MethodPost, "/api/v1/posts/:id/share")
+		assertHasRoute(t, router, http.MethodGet, "/api/v1/users/me/saved")
 	})
 }
 

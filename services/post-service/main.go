@@ -111,7 +111,7 @@ func main() {
 	recommendationTimeout := feedTimeout("FEED_RECOMMENDATION_TIMEOUT", 50*time.Millisecond)
 	authTimeout := feedTimeout("AUTH_SERVICE_TIMEOUT", 5*time.Second)
 	socialClient := services.NewSocialFeedClient(socialServiceURL, socialTimeout)
-	blockedUsers := services.NewRedisBlockedUsers(redisClient, postRepo, socialClient)
+	blockedUsers := services.NewSocialBlockedUsers(socialClient)
 	// Chat fue dado de baja; el endpoint de compartir responde como no disponible
 	// hasta que exista un servicio de reemplazo.
 	postService := services.NewPostService(postRepo, blockedUsers)
