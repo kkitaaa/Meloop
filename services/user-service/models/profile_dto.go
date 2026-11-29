@@ -46,18 +46,18 @@ type UserProfileResponse struct {
 // Excluye estrictamente: correo, contrasena_hash, fecha_nacimiento e historial de reportes.
 // Se construye exclusivamente con los campos permitidos según las políticas de privacidad del titular.
 type ThirdPartyProfileResponse struct {
-	IDUsuario          string                 `json:"id_usuario"`
-	Username           string                 `json:"username"`
-	FotoPerfil         string                 `json:"foto_perfil"`
-	Banner             string                 `json:"banner,omitempty"`
-	Biografia          string                 `json:"biografia,omitempty"`
-	Nivel              *int                   `json:"nivel,omitempty"`
-	Experiencia        int                    `json:"experiencia"`
-	Tema               string                 `json:"tema,omitempty"`
-	Colores            map[string]interface{} `json:"colores,omitempty"`
-	Insignias          []InsigniaDTO          `json:"insignias,omitempty"`
-	ElementosEquipados []EquippedItemDTO      `json:"elementos_equipados,omitempty"`
-	InformacionMusical *MusicalPreferences    `json:"informacion_musical,omitempty"`
+	IDUsuario            string                 `json:"id_usuario"`
+	Username             string                 `json:"username"`
+	FotoPerfil           string                 `json:"foto_perfil"`
+	Banner               string                 `json:"banner,omitempty"`
+	Biografia            string                 `json:"biografia,omitempty"`
+	Nivel                *int                   `json:"nivel,omitempty"`
+	Experiencia          int                    `json:"experiencia"`
+	Tema                 string                 `json:"tema,omitempty"`
+	Colores              map[string]interface{} `json:"colores,omitempty"`
+	Insignias            []InsigniaDTO          `json:"insignias,omitempty"`
+	ElementosEquipados   []EquippedItemDTO      `json:"elementos_equipados,omitempty"`
+	InformacionMusical   *MusicalPreferences    `json:"informacion_musical,omitempty"`
 	Estadisticas         *ProfileStatsDTO       `json:"estadisticas,omitempty"`
 	EsAmigo              bool                   `json:"es_amigo,omitempty"`
 	PerfilPrivado        bool                   `json:"perfil_privado,omitempty"`

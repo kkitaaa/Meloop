@@ -8,6 +8,7 @@ on:
       - 'services/recommendation-service/**'
       - 'services/notification-service/**'
       - 'services/music-service/**'
+      - 'services/social-service/**'
       - 'services/user-service/**'
       - 'services/common/**'
       - 'ml-service/**'
@@ -20,6 +21,7 @@ on:
       - 'services/recommendation-service/**'
       - 'services/notification-service/**'
       - 'services/music-service/**'
+      - 'services/social-service/**'
       - 'services/user-service/**'
       - 'services/common/**'
       - 'ml-service/**'
@@ -50,6 +52,9 @@ jobs:
           - name: music-service
             context: .
             file: services/music-service/Dockerfile
+          - name: social-service
+            context: .
+            file: services/social-service/Dockerfile
           - name: user-service
             context: .
             file: services/user-service/Dockerfile

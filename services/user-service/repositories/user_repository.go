@@ -12,6 +12,7 @@ import (
 // UserRepository define las operaciones de acceso a datos para la entidad USUARIO
 type UserRepository interface {
 	GetByID(ctx context.Context, id string) (*models.Usuario, error)
+	GetRoleByID(ctx context.Context, id string) (string, error)
 	GetByUsername(ctx context.Context, username string) (*models.Usuario, error)
 	GetByEmail(ctx context.Context, email string) (*models.Usuario, error)
 	UpdateUsername(ctx context.Context, id string, newUsername string) (*models.Usuario, error)
@@ -58,6 +59,30 @@ func (r *postgresUserRepository) GetByID(ctx context.Context, id string) (*model
 		return nil, err
 	}
 	return &user, nil
+}
+
+// GetRoleByID devuelve el rol vigente del usuario consultado desde PostgreSQL.
+func (r *postgresUserRepository) GetRoleByID(ctx context.Context, id string) (string, error) {
+	if r.pool == nil {
+		return "", errors.New("el pool de base de datos no está inicializado")
+	}
+	if err := r.ensureAdminColumns(ctx); err != nil {
+		return "", err
+	}
+
+	var role string
+	err := r.pool.QueryRow(ctx, `
+		SELECT CASE
+			WHEN COALESCE(es_moderador, FALSE) AND LOWER(COALESCE(rol, 'usuario')) = 'usuario' THEN 'moderador'
+			ELSE COALESCE(NULLIF(TRIM(rol), ''), 'usuario')
+		END
+		FROM USUARIO
+		WHERE id_usuario = $1
+	`, id).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return role, err
 }
 
 // GetByUsername busca un usuario por su nombre de usuario

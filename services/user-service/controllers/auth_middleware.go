@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -9,6 +10,11 @@ import (
 	"github.com/meloop/services/common/httpresponse"
 	"github.com/meloop/user-service/services"
 )
+
+// UserRoleProvider resuelve el rol vigente de un usuario autenticado desde almacenamiento confiable.
+type UserRoleProvider interface {
+	GetRoleByID(ctx context.Context, userID string) (string, error)
+}
 
 const (
 	// ContextUserIDKey es la clave utilizada en el contexto de Gin para almacenar el ID del usuario
@@ -115,6 +121,65 @@ func AdminRequired() gin.HandlerFunc {
 		}
 
 		c.Set(ContextUserRoleKey, strings.ToLower(roleValue))
+		c.Next()
+	}
+}
+
+func isAdminOrModeratorRole(roleValue string) bool {
+	roles := strings.FieldsFunc(strings.ToLower(roleValue), func(r rune) bool {
+		return r == ',' || r == ';' || r == '|' || r == ' '
+	})
+	for _, role := range roles {
+		if role == "admin" || role == "administrator" || role == "administrador" || role == "moderator" || role == "moderador" {
+			return true
+		}
+	}
+	return false
+}
+
+// AdminRequiredWithRoleProvider resuelve el rol vigente desde PostgreSQL usando el user_id
+// validado por AuthRequiredWithSessionValidation, ignorando cabeceras de rol del cliente.
+func AdminRequiredWithRoleProvider(roleProvider UserRoleProvider) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		userID := strings.TrimSpace(c.GetString(ContextUserIDKey))
+		if userID == "" {
+			httpresponse.UnauthorizedGin(c, "No se encontró sesión de usuario autenticada")
+			c.Abort()
+			return
+		}
+		if roleProvider == nil {
+			httpresponse.ErrorGin(
+				c,
+				http.StatusServiceUnavailable,
+				"DATABASE_UNAVAILABLE",
+				"Servicio de usuarios no disponible",
+			)
+			c.Abort()
+			return
+		}
+
+		c.Request.Header.Del("X-User-Role")
+		c.Request.Header.Del("X-Role")
+
+		roleValue, err := roleProvider.GetRoleByID(c.Request.Context(), userID)
+		if err != nil {
+			httpresponse.ErrorGin(
+				c,
+				http.StatusServiceUnavailable,
+				"DATABASE_UNAVAILABLE",
+				"No se pudo verificar el rol del usuario",
+			)
+			c.Abort()
+			return
+		}
+
+		if !isAdminOrModeratorRole(roleValue) {
+			httpresponse.ForbiddenGin(c, "Se requieren permisos de administrador")
+			c.Abort()
+			return
+		}
+
+		c.Set(ContextUserRoleKey, strings.ToLower(strings.TrimSpace(roleValue)))
 		c.Next()
 	}
 }

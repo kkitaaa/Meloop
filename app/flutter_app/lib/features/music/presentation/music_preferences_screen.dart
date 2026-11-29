@@ -435,10 +435,7 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
           IconButton(
             tooltip: 'Reintentar',
             onPressed: _loadPreferences,
-            icon: Icon(
-              Icons.refresh_rounded,
-              color: themeCtrl.cardTitleColor,
-            ),
+            icon: Icon(Icons.refresh_rounded, color: themeCtrl.cardTitleColor),
           ),
         ],
       ),
@@ -485,11 +482,7 @@ class _MusicPreferencesScreenState extends State<MusicPreferencesScreen> {
                   color: themeCtrl.softBadgeBgColor,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(
-                  icon,
-                  color: themeCtrl.softBadgeFgColor,
-                  size: 20,
-                ),
+                child: Icon(icon, color: themeCtrl.softBadgeFgColor, size: 20),
               ),
               const SizedBox(width: 10),
               Expanded(

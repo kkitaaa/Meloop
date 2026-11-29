@@ -338,7 +338,10 @@ class FeedScreenState extends State<FeedScreen> {
       shell.openFriends();
       return;
     }
-    navigateToDesktopSection(context, (_) => FriendsScreen(apiClient: _apiClient));
+    navigateToDesktopSection(
+      context,
+      (_) => FriendsScreen(apiClient: _apiClient),
+    );
   }
 
   void _openUserProfile(String username, String? userId) {

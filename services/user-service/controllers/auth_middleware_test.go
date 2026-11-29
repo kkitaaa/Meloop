@@ -82,3 +82,70 @@ func TestAuthRequiredWithSessionValidationReportsAuthServiceFailure(t *testing.T
 		t.Fatalf("status = %d, want 503", response.Code)
 	}
 }
+
+type stubRoleProvider struct {
+	role string
+	err  error
+}
+
+func (s *stubRoleProvider) GetRoleByID(_ context.Context, _ string) (string, error) {
+	return s.role, s.err
+}
+
+func TestAdminRequiredWithRoleProviderAllowsAdminWithoutRoleHeader(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(AuthRequiredWithSessionValidation(&stubSessionValidator{userID: "admin-1"}))
+	router.Use(AdminRequiredWithRoleProvider(&stubRoleProvider{role: "administrador"}))
+	router.GET("/admin", func(c *gin.Context) {
+		c.String(http.StatusOK, c.GetString(ContextUserRoleKey))
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/admin", nil)
+	req.Header.Set("Authorization", "Bearer valid-admin")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || rec.Body.String() != "administrador" {
+		t.Fatalf("got %d %q, want 200 administrador", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminRequiredWithRoleProviderIgnoresSpoofedAdminHeader(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(AuthRequiredWithSessionValidation(&stubSessionValidator{userID: "user-1"}))
+	router.Use(AdminRequiredWithRoleProvider(&stubRoleProvider{role: "usuario"}))
+	router.GET("/admin", func(c *gin.Context) {
+		t.Fatal("handler must not execute for regular user")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/admin", nil)
+	req.Header.Set("Authorization", "Bearer valid-user")
+	req.Header.Set("X-User-Role", "admin")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("got %d, want 403", rec.Code)
+	}
+}
+
+func TestAdminRequiredWithRoleProviderReturns503OnDBError(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(AuthRequiredWithSessionValidation(&stubSessionValidator{userID: "admin-1"}))
+	router.Use(AdminRequiredWithRoleProvider(&stubRoleProvider{err: errors.New("db down")}))
+	router.GET("/admin", func(c *gin.Context) {
+		t.Fatal("handler must not execute when role lookup fails")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/admin", nil)
+	req.Header.Set("Authorization", "Bearer valid-admin")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("got %d, want 503", rec.Code)
+	}
+}

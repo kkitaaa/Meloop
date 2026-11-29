@@ -79,7 +79,7 @@ func main() {
 	protected.Use(authMiddleware)
 	{
 		adminRoutes := protected.Group("/admin")
-		adminRoutes.Use(controllers.AdminRequired())
+		adminRoutes.Use(controllers.AdminRequiredWithRoleProvider(userRepo))
 		{
 			adminRoutes.GET("/users", adminCtrl.ListUsers)
 			adminRoutes.PATCH("/users/:id/suspend", adminCtrl.SuspendUser)

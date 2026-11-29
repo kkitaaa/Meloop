@@ -218,8 +218,7 @@ class _MusicSearchScreenState extends State<MusicSearchScreen> {
         return;
       }
       _setError(
-        error.message ??
-            'No pudimos conectar con Spotify. Intenta nuevamente en unos minutos.',
+        error.message ?? 'No pudimos conectar con Spotify. Intenta nuevamente en unos minutos.',
       );
     } on ApiException catch (error) {
       if (!mounted || requestId != _requestId) return;

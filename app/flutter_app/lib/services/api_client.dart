@@ -927,10 +927,7 @@ class ApiClient implements PostPublisher {
   }) {
     return _searchGet(
       '/v1/search/users',
-      {
-        'q': query,
-        if (limit != null) 'limit': '$limit',
-      },
+      {'q': query, if (limit != null) 'limit': '$limit'},
       SearchUserPage.fromJson,
       cancelToken: cancelToken,
     );
@@ -952,19 +949,14 @@ class ApiClient implements PostPublisher {
   Future<ApiResponse<Map<String, dynamic>>> sendFriendRequest(
     String targetUserId,
   ) {
-    return _requestEnvelope(
-      'POST',
-      '/v1/social/friends/requests',
-      (json) {
-        if (json is! Map<String, dynamic>) {
-          throw const FormatException(
-            'La respuesta de solicitud de amistad es inválida.',
-          );
-        }
-        return json;
-      },
-      data: {'id_usuario': targetUserId},
-    );
+    return _requestEnvelope('POST', '/v1/social/friends/requests', (json) {
+      if (json is! Map<String, dynamic>) {
+        throw const FormatException(
+          'La respuesta de solicitud de amistad es inválida.',
+        );
+      }
+      return json;
+    }, data: {'id_usuario': targetUserId});
   }
 
   Future<ApiResponse<T>> _searchGet<T>(

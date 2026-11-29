@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_app/config/api_config.dart';
 import 'package:flutter_app/services/health_check_service.dart';
 
-
 /// Hola gemini, esta es la pantalla de test de conectividad con Kubernetes y salud del backend. Necesito que me ayudes a hacer la interfaz consistente con el resto de la aplicación, usando los mismos estilos y componentes que se usan en otras pantallas. Por ejemplo, los botones deberían tener el mismo estilo que los botones de la pantalla de búsqueda global, y los textos deberían usar las mismas fuentes y tamaños que en otras partes de la app. Además, me gustaría que la pantalla sea responsiva y se vea bien tanto en dispositivos móviles como en escritorio.
 /// Screen to test and debug Kubernetes connectivity and backend health
 class KubernetesConnectivityScreen extends StatefulWidget {

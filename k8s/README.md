@@ -1,6 +1,6 @@
 # Meloop en Kubernetes local
 
-Este entorno de desarrollo ejecuta el API Gateway Go, el servicio de autenticación y usuarios, el servicio de recomendaciones, el music-service, ML y Redis. El Gateway es el punto de entrada HTTP de Flutter y enruta las peticiones a los microservicios desplegados.
+Este entorno de desarrollo ejecuta el API Gateway Go, los servicios de autenticación, usuarios y relaciones sociales (`social-service`), el servicio de recomendaciones, el music-service, ML y Redis. El Gateway es el punto de entrada HTTP de Flutter y enruta las peticiones a los microservicios desplegados.
 
 La aplicación actual usa Supabase/Postgres como base de datos. No se crea un PostgreSQL paralelo: el servicio de recomendaciones acepta `DATABASE_URL` opcional para conectarse a una base compatible externa. Sin esa variable, la API funciona sin persistir perfiles ni consumir eventos.
 
@@ -33,11 +33,12 @@ Los contextos Go deben ser la raíz del repositorio porque sus módulos importan
 docker build -t meloop-api-gateway:dev -f services\api-gateway\Dockerfile .
 docker build -t meloop-auth-service:dev -f services\auth-service\Dockerfile .
 docker build -t meloop-user-service:dev -f services\user-service\Dockerfile .
+docker build -t meloop-social-service:dev -f services\social-service\Dockerfile .
 docker build -t meloop-recommendation-service:dev -f services\recommendation-service\Dockerfile .
 docker build -t meloop-music-service:dev -f services\music-service\Dockerfile .
 docker build -t meloop-ml-service:dev .\ml-service
 
-kind load docker-image meloop-api-gateway:dev meloop-auth-service:dev meloop-user-service:dev meloop-recommendation-service:dev meloop-music-service:dev meloop-ml-service:dev --name meloop
+kind load docker-image meloop-api-gateway:dev meloop-auth-service:dev meloop-user-service:dev meloop-social-service:dev meloop-recommendation-service:dev meloop-music-service:dev meloop-ml-service:dev --name meloop
 ```
 
 ## Desplegar y comprobar
@@ -81,6 +82,7 @@ $manifests = @(
   '.\k8s\music-service.yaml',
   '.\k8s\auth-service.yaml',
   '.\k8s\user-service.yaml',
+  '.\k8s\social-service.yaml',
   '.\k8s\backend-service.yaml',
   '.\k8s\backend-deployment.yaml',
   '.\k8s\ingress.yaml'
@@ -153,6 +155,6 @@ Los Deployments recrean los Pods eliminados. Redis usa un PVC de 1 GiB; comprueb
 
 El workflow `.github/workflows/k8s-images.yml` construye y publica en GHCR las
 imágenes del API Gateway, recommendation-service, notification-service,
-music-service, user-service y ml-service en cada push a `main`, con etiquetas
+music-service, social-service, user-service y ml-service en cada push a `main`, con etiquetas
 `latest` y el SHA del commit. El flujo local anterior usa imágenes `:dev` para
 evitar requerir un registry.

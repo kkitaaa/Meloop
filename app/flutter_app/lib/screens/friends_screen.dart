@@ -41,7 +41,8 @@ class FriendsScreenState extends State<FriendsScreen> {
   late final ApiClient _apiClient;
   late final bool _ownsApiClient;
 
-  final TextEditingController _friendsFilterController = TextEditingController();
+  final TextEditingController _friendsFilterController =
+      TextEditingController();
   final TextEditingController _peopleSearchController = TextEditingController();
 
   _FriendsTab _activeTab = _FriendsTab.friends;
@@ -96,10 +97,7 @@ class FriendsScreenState extends State<FriendsScreen> {
   }
 
   Future<void> refreshData() async {
-    await Future.wait([
-      _loadSocialData(),
-      _searchPeople(_peopleSearchQuery),
-    ]);
+    await Future.wait([_loadSocialData(), _searchPeople(_peopleSearchQuery)]);
   }
 
   @override
@@ -1168,8 +1166,7 @@ class FriendsScreenState extends State<FriendsScreen> {
         key: key,
         icon: Icons.people_outline_rounded,
         title: 'Aún no tienes amigos',
-        subtitle:
-            'Busca a otras personas para visitar sus perfiles y enviar solicitudes de amistad.',
+        subtitle: 'Busca a otras personas para visitar sus perfiles y enviar solicitudes de amistad.',
       );
     }
 
@@ -1219,8 +1216,7 @@ class FriendsScreenState extends State<FriendsScreen> {
         key: key,
         icon: Icons.mark_email_read_outlined,
         title: 'No tienes solicitudes pendientes',
-        subtitle:
-            'Cuando recibas o envíes solicitudes de amistad, podrás aceptarlas, rechazarlas o cancelarlas aquí.',
+        subtitle: 'Cuando recibas o envíes solicitudes de amistad, podrás aceptarlas, rechazarlas o cancelarlas aquí.',
       );
     }
 
@@ -2056,7 +2052,8 @@ class _FramedAvatar extends StatelessWidget {
     final isDark = themeCtrl.isDarkCardStyle;
     final url = avatarUrl?.trim();
     final isNetworkUrl =
-        url != null && (url.startsWith('http://') || url.startsWith('https://'));
+        url != null &&
+        (url.startsWith('http://') || url.startsWith('https://'));
 
     final placeholder = ColoredBox(
       color: themeCtrl.placeholderBgColor,

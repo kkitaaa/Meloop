@@ -174,7 +174,10 @@ class SocialUserProfile {
   final int friendsCount;
   final int postsCount;
 
-  static String normalizeFriendshipStatus(String? raw, {bool isFriend = false}) {
+  static String normalizeFriendshipStatus(
+    String? raw, {
+    bool isFriend = false,
+  }) {
     final value = (raw ?? '').trim().toLowerCase();
     switch (value) {
       case 'friends':

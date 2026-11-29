@@ -209,7 +209,8 @@ class _ProfilePreviewTile extends StatelessWidget {
     final isDark = themeCtrl.isDarkCardStyle;
     final url = avatarUrl?.trim();
     final isNetworkUrl =
-        url != null && (url.startsWith('http://') || url.startsWith('https://'));
+        url != null &&
+        (url.startsWith('http://') || url.startsWith('https://'));
 
     final placeholder = ColoredBox(
       color: themeCtrl.placeholderBgColor,

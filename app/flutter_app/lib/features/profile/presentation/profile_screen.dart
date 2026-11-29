@@ -1785,11 +1785,7 @@ class _ProfileScreenState extends State<ProfileScreen>
         : (_remoteProfile?.friendsCount ?? 0);
 
     final pills = <Widget>[
-      _statCapsule(
-        'Amigos: $friendsCount',
-        config,
-        onTap: _openFriendsSection,
-      ),
+      _statCapsule('Amigos: $friendsCount', config, onTap: _openFriendsSection),
       _statCapsule(
         'Stickers: $placedStickers/$maxStickers',
         config,
@@ -1806,8 +1802,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       ),
     ];
 
-    final relationshipStatus =
-        _remoteProfile?.friendshipStatus ?? 'none';
+    final relationshipStatus = _remoteProfile?.friendshipStatus ?? 'none';
     final canSend = _remoteProfile?.canSendFriendRequest ?? true;
     final hasTargetUserId =
         widget.userId != null && widget.userId!.trim().isNotEmpty;

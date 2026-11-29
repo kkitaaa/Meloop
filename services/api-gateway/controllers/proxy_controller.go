@@ -77,9 +77,17 @@ func ProxyToService(targetEnvVar string, defaultTarget string, stripPrefix strin
 			return
 		}
 
-		// Eliminar cabeceras de identidad proporcionadas por el cliente para evitar suplantación
-		for _, header := range untrustedIdentityHeaders {
-			c.Request.Header.Del(header)
+		// Eliminar cabeceras de identidad proporcionadas por el cliente y propagar solo la identidad verificada por el Gateway
+		stripUntrustedIdentityHeaders(c.Request)
+		if userID, exists := c.Get(ContextUserIDKey); exists {
+			if value, ok := userID.(string); ok && strings.TrimSpace(value) != "" {
+				c.Request.Header.Set("X-User-ID", strings.TrimSpace(value))
+			}
+		}
+		if role, exists := c.Get(ContextUserRoleKey); exists {
+			if value, ok := role.(string); ok && strings.TrimSpace(value) != "" {
+				c.Request.Header.Set("X-User-Role", strings.TrimSpace(value))
+			}
 		}
 
 		proxy.ServeHTTP(c.Writer, c.Request)

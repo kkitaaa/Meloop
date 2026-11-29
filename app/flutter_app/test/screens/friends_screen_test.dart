@@ -116,53 +116,57 @@ void main() {
     },
   );
 
-  testWidgets('mobile layout shows error with retry and 3 tabs (Amigos, Solicitudes, Buscar)', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(412, 915);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets(
+    'mobile layout shows error with retry and 3 tabs (Amigos, Solicitudes, Buscar)',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
 
-    final backend = _FakeSocialBackend()..failSocialOnce = true;
-    final sessionA = AuthSession(persistent: false);
-    await sessionA.establish(
-      sessionToken: 'token-alice',
-      expiresInSeconds: 3600,
-      sessionUser: const AuthUser(
-        id: 'user-a',
-        username: 'Alicia',
-        email: 'alicia@example.test',
-      ),
-    );
-    addTearDown(sessionA.clear);
+      final backend = _FakeSocialBackend()..failSocialOnce = true;
+      final sessionA = AuthSession(persistent: false);
+      await sessionA.establish(
+        sessionToken: 'token-alice',
+        expiresInSeconds: 3600,
+        sessionUser: const AuthUser(
+          id: 'user-a',
+          username: 'Alicia',
+          email: 'alicia@example.test',
+        ),
+      );
+      addTearDown(sessionA.clear);
 
-    final clientA = ApiClient(
-      dio: Dio()..httpClientAdapter = backend.adapterFor('token-alice'),
-      session: sessionA,
-    );
-    addTearDown(clientA.close);
+      final clientA = ApiClient(
+        dio: Dio()..httpClientAdapter = backend.adapterFor('token-alice'),
+        session: sessionA,
+      );
+      addTearDown(clientA.close);
 
-    await tester.pumpWidget(
-      MaterialApp(home: FriendsScreen(apiClient: clientA)),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        MaterialApp(home: FriendsScreen(apiClient: clientA)),
+      );
+      await tester.pumpAndSettle();
 
-    // Error state appears with retry button
-    expect(find.text('Servicio social temporalmente no disponible'), findsOneWidget);
-    await tester.tap(find.text('Reintentar'));
-    await tester.pumpAndSettle();
+      // Error state appears with retry button
+      expect(
+        find.text('Servicio social temporalmente no disponible'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Reintentar'));
+      await tester.pumpAndSettle();
 
-    // Empty state after retry succeeds with 0 friends
-    expect(find.text('Aún no tienes amigos'), findsOneWidget);
-    expect(find.text('Amigos'), findsOneWidget);
-    expect(find.text('Solicitudes'), findsOneWidget);
-    expect(find.text('Buscar'), findsOneWidget);
+      // Empty state after retry succeeds with 0 friends
+      expect(find.text('Aún no tienes amigos'), findsOneWidget);
+      expect(find.text('Amigos'), findsOneWidget);
+      expect(find.text('Solicitudes'), findsOneWidget);
+      expect(find.text('Buscar'), findsOneWidget);
 
-    await tester.tap(find.text('Buscar'));
-    await tester.pumpAndSettle();
-    expect(find.text('Bruno'), findsOneWidget);
-  });
+      await tester.tap(find.text('Buscar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bruno'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'two-account end-to-end flow: search, view profile, send, duplicate 409, accept, reload persistence, and block',
@@ -252,7 +256,9 @@ void main() {
 
       // 3. Persistence across reload/restart: mount brand new FriendsScreen for Account A
       await tester.pumpWidget(
-        MaterialApp(home: FriendsScreen(key: UniqueKey(), apiClient: clientA)),
+        MaterialApp(
+          home: FriendsScreen(key: UniqueKey(), apiClient: clientA),
+        ),
       );
       await tester.pumpAndSettle();
       expect(find.text('Bruno'), findsWidgets);
@@ -339,7 +345,12 @@ class _FakeSocialBackend {
   bool failSocialOnce = false;
   bool sawClientXUserIdHeader = false;
 
-  void seedFriendship(String id, String sender, String receiver, String status) {
+  void seedFriendship(
+    String id,
+    String sender,
+    String receiver,
+    String status,
+  ) {
     _friendships.add(
       _FakeFriendship(
         id: id,
@@ -416,7 +427,10 @@ class _FakeSocialBackend {
           if (rel.id != null) 'id_amistad': rel.id,
         });
       }
-      return _json(200, {'success': true, 'data': {'items': items}});
+      return _json(200, {
+        'success': true,
+        'data': {'items': items},
+      });
     }
 
     if (method == 'GET' && path == '/v1/users/me/profile') {
@@ -622,7 +636,10 @@ class _FakeSocialBackend {
       return _json(200, <Object>[]);
     }
 
-    return _json(200, {'success': true, 'data': {'items': []}});
+    return _json(200, {
+      'success': true,
+      'data': {'items': []},
+    });
   }
 
   List<Map<String, dynamic>> _friendsOf(String userId) {
