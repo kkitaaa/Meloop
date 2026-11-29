@@ -202,6 +202,22 @@ Usar una sesión de prueba y mantener el token fuera de logs, capturas y tickets
 
 ## Validaciones ya realizadas
 
+- Las pruebas de `music-service` usan Spotify simulado para búsqueda, detalle,
+  caché, renovación de token y errores, sin credenciales reales. El transporte
+  HTTP de las pruebas bloquea destinos externos y permite servidores locales.
+  La cobertura global obtenida fue 63,4 % y se comprueba en CI con mínimo de
+  60 %.
+- CI incluye PostgreSQL de prueba para verificar inserciones concurrentes en
+  `CANCION`, preferencias duplicadas y límite por categoría. Para ejecutarlas
+  localmente, usar una base de pruebas dedicada con permiso para crear y
+  borrar esquemas, configurar `MUSIC_TEST_DATABASE_URL` y ejecutar:
+  `go test -count=1 -run '^TestEnsureTrackConcurrentPostgres$' ./services`
+  desde `services/music-service` y
+  `go test -count=1 -run '^TestMusicPreferencesPostgresDuplicatesAndLimit$' ./repositories`
+  desde `services/user-service`. Sin la variable, estas pruebas se omiten.
+- Las dos pruebas de PostgreSQL pasaron localmente contra una instancia
+  temporal aislada. El job de CI requiere ejecutarse en GitHub para validar el
+  entorno del pipeline.
 - `go test ./...` pasó en `services/user-service` y `services/api-gateway`.
 - `docker compose config --quiet` y `git diff --check` pasaron.
 - Las pruebas del catálogo usan respuestas de prueba; no reemplazan una

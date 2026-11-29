@@ -46,3 +46,55 @@ jobs:
             failed=1
           fi
           exit "$failed"
+      - name: Check music service coverage
+        working-directory: services/music-service
+        shell: bash
+        run: |
+          go test -coverpkg=./... -coverprofile="$RUNNER_TEMP/music-coverage.out" ./...
+          go tool cover -func="$RUNNER_TEMP/music-coverage.out" | awk '
+            /^total:/ {
+              coverage = $3
+              sub(/%$/, "", coverage)
+              printf "Music service total coverage: %s%% (minimum 60%%)\n", coverage
+              if (coverage + 0 < 60) exit 1
+              found = 1
+            }
+            END { if (!found) exit 1 }
+          '
+
+  music-postgres:
+    name: Music PostgreSQL integration tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: music_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d music_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      MUSIC_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/music_test?sslmode=disable
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: true
+          cache-dependency-path: |
+            services/**/go.mod
+            services/**/go.sum
+      - name: Test concurrent song inserts
+        working-directory: services/music-service
+        run: go test -count=1 -run '^TestEnsureTrackConcurrentPostgres$' ./services
+      - name: Test preference duplicates and limits
+        working-directory: services/user-service
+        run: go test -count=1 -run '^TestMusicPreferencesPostgresDuplicatesAndLimit$' ./repositories
