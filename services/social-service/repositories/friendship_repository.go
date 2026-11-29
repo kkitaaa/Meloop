@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -153,6 +154,9 @@ func (r *postgresFriendshipRepository) CreatePending(ctx context.Context, sender
 	if err != nil {
 		return nil, err
 	}
+	if err := insertFriendshipOutbox(ctx, tx, "friend.requested", &request); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -245,6 +249,11 @@ func (r *postgresFriendshipRepository) process(ctx context.Context, requestID st
 	if err != nil {
 		return nil, err
 	}
+	if newStatus == models.FriendshipAccepted {
+		if err := insertFriendshipOutbox(ctx, tx, "friend.accepted", &request); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -252,6 +261,27 @@ func (r *postgresFriendshipRepository) process(ctx context.Context, requestID st
 		r.invalidateSocialCountCache(ctx, request.SenderID, request.ReceiverID)
 	}
 	return &request, nil
+}
+
+func insertFriendshipOutbox(ctx context.Context, tx pgx.Tx, routingKey string, request *models.FriendRequest) error {
+	var eventID string
+	if err := tx.QueryRow(ctx, `SELECT gen_random_uuid()::text`).Scan(&eventID); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(struct {
+		EventID    string              `json:"event_id"`
+		Event      string              `json:"event"`
+		RequestID  models.FriendshipID `json:"request_id"`
+		SenderID   string              `json:"sender_id"`
+		ReceiverID string              `json:"receiver_id"`
+	}{eventID, routingKey, request.ID, request.SenderID, request.ReceiverID})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO event_outbox (id_evento, productor, routing_key, payload, proximo_intento)
+		VALUES ($1, 'social-service', $2, $3::jsonb, NOW())`, eventID, routingKey, payload)
+	return err
 }
 
 func (r *postgresFriendshipRepository) GetAcceptedFriendsCount(ctx context.Context, userID string) (int, error) {
