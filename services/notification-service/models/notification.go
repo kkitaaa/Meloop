@@ -18,7 +18,6 @@ type Event struct {
 	ModeratorID    string
 	PostID         string
 	CommentID      string
-	MessageID      string
 }
 
 type Notification struct {

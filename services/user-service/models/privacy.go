@@ -7,7 +7,7 @@ const (
 	VisibilidadPrivado = "PRIVADO"
 )
 
-// Constantes para los valores permitidos de recepción de mensajes y solicitudes
+// Constantes para los valores permitidos de recepción de solicitudes
 const (
 	RecepcionTodos  = "TODOS"
 	RecepcionAmigos = "AMIGOS"
@@ -22,7 +22,6 @@ type ConfiguracionPrivacidad struct {
 	VisibilidadPublicaciones    string `json:"visibilidad_publicaciones"`
 	VisibilidadInteracciones    string `json:"visibilidad_interacciones"`
 	VisibilidadAmigos           string `json:"visibilidad_amigos"`
-	RecepcionMensajes           string `json:"recepcion_mensajes"`
 	RecepcionSolicitudesAmistad string `json:"recepcion_solicitudes_amistad"`
 }
 
@@ -32,7 +31,6 @@ type UpdatePrivacyRequest struct {
 	VisibilidadPublicaciones    *string `json:"visibilidad_publicaciones"`
 	VisibilidadInteracciones    *string `json:"visibilidad_interacciones"`
 	VisibilidadAmigos           *string `json:"visibilidad_amigos"`
-	RecepcionMensajes           *string `json:"recepcion_mensajes"`
 	RecepcionSolicitudesAmistad *string `json:"recepcion_solicitudes_amistad"`
 	RecepcionSolicitudes        *string `json:"recepcion_solicitudes"` // Alias para compatibilidad
 }
@@ -52,6 +50,5 @@ type PrivacyResponse struct {
 	VisibilidadPublicaciones    string `json:"visibilidad_publicaciones"`
 	VisibilidadInteracciones    string `json:"visibilidad_interacciones"`
 	VisibilidadAmigos           string `json:"visibilidad_amigos"`
-	RecepcionMensajes           string `json:"recepcion_mensajes"`
 	RecepcionSolicitudesAmistad string `json:"recepcion_solicitudes_amistad"`
 }

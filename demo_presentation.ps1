@@ -149,7 +149,6 @@ $headersUser1 = @{ "X-User-ID" = $user1_id }
 
 $privBody = @{
     visibilidad_perfil = "PRIVADO"
-    recepcion_mensajes = "AMIGOS"
 } | ConvertTo-Json
 
 $priv = Execute-Endpoint -Title "5. Actualizar Configuracion de Privacidad" -Method "PATCH" -Url "http://localhost:8080/users/me/privacy" -Headers $headersUser1 -BodyJson $privBody

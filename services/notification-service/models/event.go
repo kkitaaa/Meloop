@@ -39,7 +39,6 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 	e.ModeratorID = get("moderatorId")
 	e.PostID = get("postId")
 	e.CommentID = get("commentId", "interactionId", "replyToId", "parentCommentId", "targetCommentId")
-	e.MessageID = get("messageId")
 	return nil
 }
 
