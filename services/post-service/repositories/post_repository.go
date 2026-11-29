@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,6 +14,8 @@ import (
 
 var (
 	ErrPostNotFoundOrUnauthorized = errors.New("publicación no encontrada o no tienes permisos de autor")
+	ErrEditWindowExpired          = errors.New("el tiempo límite de 24 horas para editar la publicación ha expirado")
+	ErrInvalidMusicReference      = errors.New("la canción o referencia musical proporcionada no es válida")
 	ErrAlreadyLiked               = errors.New("el usuario ya dio me gusta a esta publicación")
 )
 
@@ -30,16 +33,58 @@ type Post struct {
 
 // SQLPostRepository maneja la persistencia de las publicaciones
 type SQLPostRepository struct {
-	db *sql.DB
+	db      *sql.DB
+	nowFunc func() time.Time
 }
 
 // NewPostRepository crea una nueva instancia del repositorio
 func NewPostRepository(db *sql.DB) *SQLPostRepository {
-	return &SQLPostRepository{db: db}
+	return &SQLPostRepository{
+		db:      db,
+		nowFunc: time.Now,
+	}
 }
 
-// UpdatePost modifica el contenido de una publicación usando el esquema real del MER
+// SetNowFunc permite inyectar un reloj controlado en pruebas automatizadas
+func (r *SQLPostRepository) SetNowFunc(fn func() time.Time) {
+	if fn != nil {
+		r.nowFunc = fn
+	}
+}
+
+func (r *SQLPostRepository) now() time.Time {
+	if r.nowFunc != nil {
+		return r.nowFunc()
+	}
+	return time.Now()
+}
+
+// UpdatePost modifica el contenido de una publicación validando autoría y ventana de 24 horas (PST-09 / RN-03 / RN-17)
 func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID string, authorID string, newContent string) error {
+	var dbAuthorID string
+	var createdAt time.Time
+
+	checkQuery := `
+		SELECT id_usuario, fecha_creacion
+		FROM publicacion
+		WHERE id_publicacion = $1
+	`
+	err := r.db.QueryRowContext(ctx, checkQuery, postID).Scan(&dbAuthorID, &createdAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrPostNotFoundOrUnauthorized
+		}
+		return fmt.Errorf("error al consultar la publicación: %w", err)
+	}
+
+	if dbAuthorID != authorID {
+		return ErrPostNotFoundOrUnauthorized
+	}
+
+	if r.now().Sub(createdAt) > 24*time.Hour {
+		return ErrEditWindowExpired
+	}
+
 	query := `
 		UPDATE publicacion 
 		SET texto = $1 
@@ -96,13 +141,13 @@ func (r *SQLPostRepository) GetPostByID(ctx context.Context, postID string, requ
 				SELECT 1 FROM interaccion i
 				WHERE i.id_publicacion = p.id_publicacion
 					AND i.id_usuario = $2
-					AND i.tipo = 'like'
+					AND LOWER(i.tipo) = 'like'
 			)
 		FROM publicacion p
 		LEFT JOIN (
 			SELECT id_publicacion, COUNT(id_interaccion) AS likes_count
 			FROM interaccion
-			WHERE tipo = 'like'
+			WHERE LOWER(tipo) = 'like'
 			GROUP BY id_publicacion
 		) l ON p.id_publicacion = l.id_publicacion
 		WHERE p.id_publicacion = $1
@@ -139,17 +184,17 @@ func (r *SQLPostRepository) GetPostsByAuthor(ctx context.Context, authorID strin
 				SELECT 1 FROM interaccion i
 				WHERE i.id_publicacion = p.id_publicacion
 					AND i.id_usuario = $2
-					AND i.tipo = 'like'
+					AND LOWER(i.tipo) = 'like'
 			)
 		FROM publicacion p
 		LEFT JOIN (
 			SELECT id_publicacion, COUNT(id_interaccion) AS likes_count
 			FROM interaccion
-			WHERE tipo = 'like'
+			WHERE LOWER(tipo) = 'like'
 			GROUP BY id_publicacion
 		) l ON p.id_publicacion = l.id_publicacion
 		WHERE p.id_usuario = $1
-		ORDER BY p.fecha_creacion DESC
+		ORDER BY p.fecha_creacion DESC, p.id_publicacion DESC
 		LIMIT $3 OFFSET $4
 	`
 	rows, err := r.db.QueryContext(ctx, query, authorID, requesterID, limit, offset)
@@ -193,17 +238,17 @@ func (r *SQLPostRepository) SearchPosts(ctx context.Context, searchTerm string, 
 				SELECT 1 FROM interaccion i
 				WHERE i.id_publicacion = p.id_publicacion
 					AND i.id_usuario = $2
-					AND i.tipo = 'like'
+					AND LOWER(i.tipo) = 'like'
 			)
 		FROM publicacion p
 		LEFT JOIN (
 			SELECT id_publicacion, COUNT(id_interaccion) AS likes_count
 			FROM interaccion
-			WHERE tipo = 'like'
+			WHERE LOWER(tipo) = 'like'
 			GROUP BY id_publicacion
 		) l ON p.id_publicacion = l.id_publicacion
 		WHERE (p.texto ILIKE $1 OR p.id_cancion ILIKE $1)
-		ORDER BY p.fecha_creacion DESC
+		ORDER BY p.fecha_creacion DESC, p.id_publicacion DESC
 		LIMIT $3 OFFSET $4
 	`
 	rows, err := r.db.QueryContext(ctx, query, searchPattern, requesterID, limit, offset)
@@ -236,29 +281,54 @@ func (r *SQLPostRepository) SearchPosts(ctx context.Context, searchTerm string, 
 	return posts, nil
 }
 
-// CreatePost inserta una nueva publicación en la base de datos
+// CreatePost inserta una nueva publicación sin canción asociada
 func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID string, content string, urlMultimedia *string) (*Post, error) {
-	// Generamos un ID simple basado en el timestamp actual (puedes cambiarlo a UUID si tu BD lo usa)
+	return r.CreatePostWithMusic(ctx, authorID, content, urlMultimedia, nil)
+}
+
+// CreatePostWithMusic inserta una nueva publicación en la base de datos validando opcionalmente la canción asociada
+func (r *SQLPostRepository) CreatePostWithMusic(ctx context.Context, authorID string, content string, urlMultimedia *string, musicID *string) (*Post, error) {
 	newID := uuid.NewString()
 
-	query := `
-		INSERT INTO publicacion (id_publicacion, id_usuario, texto, url_multimedia, fecha_creacion)
-		VALUES ($1, $2, $3, $4, NOW())
-		RETURNING id_publicacion, id_usuario, texto, url_multimedia, fecha_creacion
-	`
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin post transaction: %w", err)
 	}
 	defer tx.Rollback()
-	var post Post
-	err = tx.QueryRowContext(ctx, query, newID, authorID, content, urlMultimedia).Scan(
-		&post.ID, &post.AuthorID, &post.Content, &post.UrlMultimedia, &post.CreatedAt,
-	)
 
+	var resolvedMusicID *string
+	if musicID != nil && strings.TrimSpace(*musicID) != "" {
+		rawMusicID := strings.TrimSpace(*musicID)
+		var canonicalSongID string
+		err := tx.QueryRowContext(ctx, `
+			SELECT id_cancion
+			FROM cancion
+			WHERE id_cancion = $1 OR spotify_id = $1
+			LIMIT 1
+		`, rawMusicID).Scan(&canonicalSongID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, ErrInvalidMusicReference
+			}
+			return nil, fmt.Errorf("error verificando canción: %w", err)
+		}
+		resolvedMusicID = &canonicalSongID
+	}
+
+	query := `
+		INSERT INTO publicacion (id_publicacion, id_usuario, id_cancion, texto, url_multimedia, fecha_creacion)
+		VALUES ($1, $2, $3, $4, $5, NOW())
+		RETURNING id_publicacion, id_usuario, id_cancion, texto, url_multimedia, fecha_creacion
+	`
+
+	var post Post
+	err = tx.QueryRowContext(ctx, query, newID, authorID, resolvedMusicID, content, urlMultimedia).Scan(
+		&post.ID, &post.AuthorID, &post.MusicID, &post.Content, &post.UrlMultimedia, &post.CreatedAt,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("error insertando publicación: %w", err)
 	}
+
 	eventID := uuid.NewString()
 	body, err := json.Marshal(struct {
 		EventID   string `json:"event_id"`
@@ -286,8 +356,8 @@ func (r *SQLPostRepository) AddLike(ctx context.Context, postID string, userID s
 		return fmt.Errorf("begin like transaction: %w", err)
 	}
 	defer tx.Rollback()
-	// 1. Verificamos si ya existe para evitar duplicados
-	checkQuery := `SELECT COUNT(1) FROM interaccion WHERE id_usuario = $1 AND id_publicacion = $2 AND tipo = 'like'`
+
+	checkQuery := `SELECT COUNT(1) FROM interaccion WHERE id_usuario = $1 AND id_publicacion = $2 AND LOWER(tipo) = 'like'`
 	var count int
 	if err := tx.QueryRowContext(ctx, checkQuery, userID, postID).Scan(&count); err != nil {
 		return fmt.Errorf("error al verificar el estado del like: %w", err)
@@ -297,18 +367,16 @@ func (r *SQLPostRepository) AddLike(ctx context.Context, postID string, userID s
 		return ErrAlreadyLiked
 	}
 
-	// 2. Generamos un ID simple para la interacción y la insertamos
 	interaccionID := uuid.NewString()
-
 	query := `
 		INSERT INTO interaccion (id_interaccion, id_usuario, id_publicacion, tipo, fecha_creacion)
 		VALUES ($1, $2, $3, 'like', NOW())
 	`
-
 	_, err = tx.ExecContext(ctx, query, interaccionID, userID, postID)
 	if err != nil {
 		return fmt.Errorf("error al registrar el like: %w", err)
 	}
+
 	eventID := uuid.NewString()
 	body, err := json.Marshal(struct {
 		Event   string `json:"event"`
@@ -332,7 +400,7 @@ func (r *SQLPostRepository) AddLike(ctx context.Context, postID string, userID s
 func (r *SQLPostRepository) RemoveLike(ctx context.Context, postID string, userID string) error {
 	query := `
 		DELETE FROM interaccion 
-		WHERE id_publicacion = $1 AND id_usuario = $2 AND tipo = 'like'
+		WHERE id_publicacion = $1 AND id_usuario = $2 AND LOWER(tipo) = 'like'
 	`
 
 	_, err := r.db.ExecContext(ctx, query, postID, userID)

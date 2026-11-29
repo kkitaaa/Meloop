@@ -13,26 +13,95 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+const DefaultMaxCommentDepth = 2
+
+var (
+	ErrParentCommentNotFound   = errors.New("comentario padre no encontrado")
+	ErrParentCommentWrongPost  = errors.New("el comentario padre pertenece a otra publicación")
+	ErrMaxCommentDepthExceeded = errors.New("se alcanzó la profundidad máxima permitida para respuestas")
+)
+
 type CommentRepository interface {
 	Create(comment models.Comment) (models.Comment, error)
 	GetThreadedComments(postID string, cursor time.Time, limit int, excludedUserIDs []string) ([]models.Comment, error)
 }
 
 type PostgresCommentRepository struct {
-	db *gorm.DB
+	db       *gorm.DB
+	maxDepth int
 }
 
 func NewPostgresCommentRepository(db *gorm.DB) *PostgresCommentRepository {
-	return &PostgresCommentRepository{db: db}
+	return &PostgresCommentRepository{
+		db:       db,
+		maxDepth: DefaultMaxCommentDepth,
+	}
+}
+
+func (r *PostgresCommentRepository) SetMaxDepth(maxDepth int) {
+	if maxDepth >= 0 {
+		r.maxDepth = maxDepth
+	}
+}
+
+func (r *PostgresCommentRepository) validateParentChain(tx *gorm.DB, postID string, parentCommentID string) error {
+	currentID := parentCommentID
+	depth := 1
+	visited := make(map[string]struct{})
+
+	for currentID != "" {
+		if _, seen := visited[currentID]; seen {
+			return ErrMaxCommentDepthExceeded
+		}
+		visited[currentID] = struct{}{}
+
+		var parent struct {
+			ID              string  `gorm:"column:id_comentario"`
+			PostID          string  `gorm:"column:id_publicacion"`
+			ParentCommentID *string `gorm:"column:id_comentario_padre"`
+		}
+		err := tx.Table("comentario").
+			Select("id_comentario, id_publicacion, id_comentario_padre").
+			Where("id_comentario = ?", currentID).
+			First(&parent).Error
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrParentCommentNotFound
+			}
+			return err
+		}
+
+		if parent.PostID != postID {
+			return ErrParentCommentWrongPost
+		}
+
+		if depth > r.maxDepth {
+			return ErrMaxCommentDepthExceeded
+		}
+
+		if parent.ParentCommentID == nil || *parent.ParentCommentID == "" {
+			break
+		}
+		currentID = *parent.ParentCommentID
+		depth++
+	}
+
+	return nil
 }
 
 func (r *PostgresCommentRepository) Create(comment models.Comment) (models.Comment, error) {
 	err := r.db.Transaction(func(tx *gorm.DB) error {
+		if comment.ParentCommentID != nil && *comment.ParentCommentID != "" {
+			if err := r.validateParentChain(tx, comment.PostID, *comment.ParentCommentID); err != nil {
+				return err
+			}
+		}
+
 		if err := tx.Create(&comment).Error; err != nil {
 			return err
 		}
 		targetType, targetID := "post", comment.PostID
-		if comment.ParentCommentID != nil {
+		if comment.ParentCommentID != nil && *comment.ParentCommentID != "" {
 			targetType, targetID = "comment", *comment.ParentCommentID
 		}
 		targetAuthorID, err := resolveCommentTargetAuthor(tx, targetType, targetID, comment.PostID)

@@ -66,7 +66,6 @@ func main() {
 	commentLikeController := controllers.NewCommentLikeController(commentLikeService)
 
 	// 6. Inyectar dependencias de Publicaciones (Post)
-	// Extraemos la conexión base de SQL desde GORM para inyectarla en tu SQLPostRepository
 	sqlDB, err := db.DB()
 	if err != nil {
 		log.Fatalf("Error crítico al obtener la conexión SQL: %v", err)
@@ -74,6 +73,7 @@ func main() {
 
 	postRepo := repositories.NewPostRepository(sqlDB)
 	postService := services.NewPostService(postRepo)
+	postService.SetMediaCleaner(services.NewMinIOMediaCleaner(minioClient))
 	postController := controllers.NewPostController(postService)
 
 	// 7. Inyectar dependencias del nuevo FEED PRINCIPAL
@@ -84,8 +84,6 @@ func main() {
 	// 8. Configurar Rutas
 	router := gin.Default()
 
-	// --- MIDDLEWARE DE PRUEBAS ---
-	// Extrae el ID del usuario desde el header para simular que pasó por el API Gateway
 	router.Use(func(c *gin.Context) {
 		userID := c.GetHeader("X-User-ID")
 		if userID != "" {
@@ -93,22 +91,17 @@ func main() {
 		}
 		c.Next()
 	})
-	// ------------------------------
 
-	// Rutas de módulos (Mezclado: con middleware de tu rama y likeController de la rama main)
 	routes.SetupRoutes(router, likeController, commentController, postController, minioClient)
 
 	router.POST("/comments/:id/likes", commentLikeController.AddLike)
 	router.DELETE("/comments/:id/likes/:userId", commentLikeController.RemoveLike)
 
-	// Nueva ruta del Feed (directo en el main para no modificar el archivo routes por ahora)
 	router.GET("/v1/feed", feedController.GetMainFeed)
 
-	// Nuevas rutas para el sistema de Likes (RF-20)
 	router.POST("/v1/posts/:id/like", likeController.AddLike)
 	router.DELETE("/v1/posts/:id/like", likeController.RemoveLike)
 
-	// Nota: Tu puerto actual en este archivo es 8084
 	logger.Info("http_server_started", "port", "8084")
 	if err := router.Run(":8084"); err != nil {
 		log.Fatalf("Error al iniciar el servidor web: %v", err)

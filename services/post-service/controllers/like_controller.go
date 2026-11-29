@@ -66,6 +66,14 @@ func (c *LikeController) RemoveLike(ctx *gin.Context) {
 		postID = ctx.Param("id")
 	}
 	userID := ctx.GetString("userID")
+	paramUserID := ctx.Param("userId")
+	if userID == "" {
+		userID = paramUserID
+	} else if paramUserID != "" && paramUserID != userID {
+		ctx.JSON(http.StatusForbidden, gin.H{"error": "no tienes permisos para retirar este like"})
+		return
+	}
+
 	if userID == "" {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
 		return
