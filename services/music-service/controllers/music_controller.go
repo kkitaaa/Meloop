@@ -19,6 +19,26 @@ var spotifyIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{22}$`)
 type Catalog interface {
 	Search(context.Context, string, string, int, int) (map[string]any, error)
 	Detail(context.Context, string, string) (map[string]any, error)
+	GenreArtists(context.Context, string, int, string) (services.GenreArtistsPage, error)
+}
+
+func (ctrl *MusicController) GenreArtists(c *gin.Context) {
+	limit, err := queryInt(c, "limit", 50)
+	if err != nil || limit < 1 || limit > 50 {
+		invalidParameter(c, "limit debe estar entre 1 y 50")
+		return
+	}
+	page, err := ctrl.catalog.GenreArtists(c.Request.Context(), c.Param("genre"), limit, c.Query("cursor"))
+	switch {
+	case errors.Is(err, services.ErrGenreNotFound):
+		httpresponse.ErrorGin(c, http.StatusNotFound, "GENRE_NOT_FOUND", "No se encontró el género musical")
+	case errors.Is(err, services.ErrInvalidCursor):
+		invalidParameter(c, "cursor inválido para esta consulta")
+	case err != nil:
+		writeCatalogError(c, err)
+	default:
+		c.JSON(http.StatusOK, page)
+	}
 }
 
 type MusicController struct {

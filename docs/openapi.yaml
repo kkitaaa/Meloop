@@ -21,6 +21,77 @@ paths:
                 data:
                   status: ok
                 error: null
+  /internal/v1/music/genres/{genre}/artists:
+    get:
+      summary: Consultar artistas por género para servicios internos
+      description: |
+        Ruta interna de music-service, no destinada a exposición pública. Usa
+        el mercado SPOTIFY_MARKET del servicio y la lista curada actual.
+        Los resultados son parciales y pueden cambiar entre páginas. El cursor
+        debe reenviarse sin modificar, con el mismo género y limit.
+        Redis conserva cada página 24 horas vigente y 7 días adicionales;
+        ante errores de red o 5xx devuelve una página vencida con stale=true.
+        Un 429 se propaga como 503 con Retry-After, sin usar datos vencidos.
+        La paginación termina en el límite accesible de Spotify, aun cuando
+        existan más resultados. has_more no garantiza un catálogo completo.
+      parameters:
+        - name: genre
+          in: path
+          required: true
+          schema:
+            type: string
+          example: rock
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+          description: next_cursor de la página anterior.
+      responses:
+        '200':
+          description: Página de artistas, sin envelope
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [artists, has_more, next_cursor, stale, updated_at]
+                properties:
+                  artists:
+                    type: array
+                    items:
+                      type: object
+                      required: [spotify_id, name]
+                      properties:
+                        spotify_id:
+                          type: string
+                        name:
+                          type: string
+                  has_more:
+                    type: boolean
+                  next_cursor:
+                    type: string
+                    nullable: true
+                  stale:
+                    type: boolean
+                  updated_at:
+                    type: string
+                    format: date-time
+        '400':
+          description: Limit o cursor inválido (INVALID_PARAMETER)
+        '404':
+          description: Género fuera de la lista actual (GENRE_NOT_FOUND)
+        '503':
+          description: Spotify no disponible o limitó las consultas
+          headers:
+            Retry-After:
+              schema:
+                type: string
   /v1/music/search:
     get:
       summary: Buscar canciones, artistas, álbumes o géneros

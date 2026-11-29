@@ -29,6 +29,55 @@ func (f fakeCatalog) Detail(context.Context, string, string) (map[string]any, er
 	return f.detailResult, f.err
 }
 
+func (f fakeCatalog) GenreArtists(context.Context, string, int, string) (services.GenreArtistsPage, error) {
+	return services.GenreArtistsPage{Artists: []services.GenreArtist{}}, f.err
+}
+
+func TestInternalGenreArtistsContract(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		query  string
+		err    error
+		status int
+		code   string
+	}{
+		{"/internal/v1/music/genres/rock/artists", nil, http.StatusOK, `"artists":[]`},
+		{"/internal/v1/music/genres/rock/artists?limit=51", nil, http.StatusBadRequest, "INVALID_PARAMETER"},
+		{"/internal/v1/music/genres/unknown/artists", services.ErrGenreNotFound, http.StatusNotFound, "GENRE_NOT_FOUND"},
+		{"/internal/v1/music/genres/rock/artists?cursor=bad", services.ErrInvalidCursor, http.StatusBadRequest, "INVALID_PARAMETER"},
+		{"/internal/v1/music/genres/rock/artists", &services.SpotifyAPIError{StatusCode: 429, RetryAfter: "7"}, http.StatusServiceUnavailable, "MUSIC_RATE_LIMITED"},
+		{"/internal/v1/music/genres/rock/artists", context.DeadlineExceeded, http.StatusServiceUnavailable, "MUSIC_UNAVAILABLE"},
+	} {
+		router := gin.New()
+		routes.SetupRoutes(router, controllers.NewMusicController(fakeCatalog{err: tc.err}))
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, tc.query, nil))
+		if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.code) {
+			t.Errorf("%s: got %d %s", tc.query, response.Code, response.Body.String())
+		}
+		if tc.status == http.StatusOK {
+			var body map[string]any
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"artists", "has_more", "next_cursor", "stale", "updated_at"} {
+				if _, exists := body[key]; !exists {
+					t.Errorf("missing %s in %s", key, response.Body.String())
+				}
+			}
+			if _, exists := body["data"]; exists {
+				t.Errorf("internal response must not be wrapped: %s", response.Body.String())
+			}
+		}
+		if response.Header().Get("X-Request-ID") == "" {
+			t.Errorf("%s: missing request ID", tc.query)
+		}
+		if tc.code == "MUSIC_RATE_LIMITED" && response.Header().Get("Retry-After") != "7" {
+			t.Errorf("missing Retry-After")
+		}
+	}
+}
+
 func TestSearchReturnsMeloopEnvelopeWithCatalogData(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

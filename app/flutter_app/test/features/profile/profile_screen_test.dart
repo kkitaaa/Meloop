@@ -153,9 +153,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.text(
-        'Las preferencias de otros usuarios aún no están disponibles.',
-      ),
+      find.text('Las preferencias de otros usuarios aún no están disponibles.'),
       findsOneWidget,
     );
     expect(find.textContaining('Publicación número'), findsNothing);

@@ -63,6 +63,20 @@ prueba de que los mismos servicios ya existan en el clúster compartido.
   errores de red o 5xx, con esperas de 200 y 600 ms. No reintenta 4xx;
   ante 429 propaga `Retry-After`, sin aplicar un bloqueo global. Los fallos
   HTTP y de red registran ID de solicitud, ruta y duración, sin tokens.
+- `GET /internal/v1/music/genres/{genre}/artists` devuelve artistas para
+  servicios internos, con `limit` de 1 a 50 (50 por defecto), `has_more`,
+  `next_cursor`, `stale` y `updated_at`. El cursor requiere el mismo género,
+  límite y mercado. Usa `SPOTIFY_MARKET` (configurar `CL` para Chile) y envía
+  el ID curado literalmente en el filtro Spotify: no se garantiza que todos los
+  IDs curados tengan coincidencias ni que los resultados sean exhaustivos.
+  Spotify permite hasta 10 resultados por página y limita el offset; el
+  catálogo puede cambiar entre consultas. Redis conserva cada página 24 horas
+  vigente y 7 días adicionales para fallos de red o 5xx; ante 429 se devuelve
+  `503 MUSIC_RATE_LIMITED` con `Retry-After`, sin servir caché vencida.
+  La ruta no tiene autenticación propia: no exponerla por el Gateway público y
+  restringir el acceso de red a servicios autorizados. `recommendation-service`
+  aún debe implementar su cliente y uso; las tablas canción-artista y el
+  backfill son trabajos separados. La lista MU-09 ampliada aún está pendiente.
 
 ### Preferencias y canciones utilizadas
 
