@@ -86,7 +86,7 @@ curl http://localhost:8001/ready      # ML readiness
 ## 🏢 Stack Tecnológico
 
 ### Backend
-- **Go 1.26.6** - Microservicios (API Gateway, Auth, User, Chat, Media, etc.)
+- **Go 1.26.6** - Microservicios (API Gateway, Auth, User, Media, etc.)
 - **NestJS 11.0** - Backend monolítico
 - **TypeScript 5.7** - Tipado estático
 

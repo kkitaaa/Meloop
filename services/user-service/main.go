@@ -109,6 +109,9 @@ func main() {
 		protected.GET("/me/notificaciones", notifCtrl.GetNotificationSettings)
 		protected.PATCH("/me/notificaciones", notifCtrl.UpdateNotificationSettings)
 	}
+	internalModeration := router.Group("/internal/v1/users")
+	internalModeration.Use(controllers.InternalModerationRequired(cfg.ModerationInternalToken))
+	internalModeration.POST("/:id/restrictions", controllers.ModerationRestriction(dbPool))
 
 	// Rutas protegidas versionadas v1 bajo /v1/users (RF-07, RF-08, RF-09)
 	v1Protected := router.Group("/v1/users")
