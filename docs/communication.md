@@ -20,7 +20,6 @@ el microservicio responsable de cada dominio funcional.
 | API Gateway | Post Service           | Publicaciones             |
 | API Gateway | Music Service          | Información musical       |
 | API Gateway | Media Service          | Gestión multimedia        |
-| API Gateway | Chat Service           | Operaciones del chat      |
 | API Gateway | Gamification Service   | Experiencia y recompensas |
 | API Gateway | Recommendation Service | Recomendaciones           |
 | API Gateway | Moderation Service     | Moderación                |
@@ -83,7 +82,6 @@ El `post-service` mantiene la responsabilidad de registrar el like. Los servicio
 | `comment.created`  | `post-service`         | `notification-service` | Notificar al propietario de la publicación          |
 | `friend.requested` | `social-service`       | `notification-service` | Notificar una nueva solicitud de amistad            |
 | `friend.accepted`  | `social-service`       | `notification-service` | Notificar la aceptación de una solicitud            |
-| `message.sent`     | `chat-service`         | `notification-service` | Generar una notificación relacionada con un mensaje |
 | `report.created`   | `moderation-service`   | `notification-service` | Notificar la creación de un reporte                 |
 | `user.level_up`    | `gamification-service` | `notification-service` | Notificar que un usuario ha subido de nivel         |
 
@@ -174,7 +172,6 @@ Se utilizará para comunicar eventos derivados de acciones que ya fueron procesa
 post-service → RabbitMQ → gamification-service
 post-service → RabbitMQ → notification-service
 social-service → RabbitMQ → notification-service
-chat-service → RabbitMQ → notification-service
 ```
 
 De esta forma, los microservicios mantienen sus responsabilidades separadas y no necesitan realizar llamadas síncronas entre ellos para ejecutar todas las acciones derivadas de una operación.
@@ -186,74 +183,3 @@ En esta primera versión, RabbitMQ se limitará a los eventos definidos anterior
 El `recommendation-service` y el `ml-service` no utilizarán RabbitMQ inicialmente. Su comunicación se mantendrá mediante HTTP/REST, de acuerdo con la arquitectura definida para el sistema.
 
 La definición de exchanges, routing keys, colas y consumidores será realizada durante la implementación de la infraestructura RabbitMQ.
-
-# Comunicación en tiempo real con WebSockets
-
-WebSockets se utilizará para permitir la comunicación en tiempo real entre la aplicación Flutter y el `chat-service`.
-
-## 1. Arquitectura
-
-El API Gateway será el punto único de entrada para las conexiones WebSocket.
-
-```text
-Flutter
-   │
-   │ WebSocket
-   ▼
-API Gateway
-   │
-   ▼
-chat-service
-```
-
-El `chat-service` será responsable de gestionar las conversaciones, los mensajes y las conexiones WebSocket.
-
-## 2. Comunicación del chat
-
-Las operaciones tradicionales del chat utilizarán HTTP/REST:
-
-```text
-Flutter
-   │
-   │ HTTP/REST
-   ▼
-API Gateway
-   │
-   │ HTTP/REST
-   ▼
-chat-service
-```
-
-La comunicación en tiempo real utilizará WebSockets:
-
-```text
-Flutter
-   │
-   │ WebSocket
-   ▼
-API Gateway
-   │
-   ▼
-chat-service
-```
-
-Esto permitirá que los mensajes puedan enviarse y recibirse sin necesidad de realizar solicitudes HTTP repetitivas.
-
-## 3. Persistencia y estado
-
-El `chat-service` utilizará:
-
-* **PostgreSQL:** almacenamiento permanente de conversaciones y mensajes.
-* **Redis:** manejo de información temporal relacionada con usuarios y conexiones online.
-
-WebSockets se encargará exclusivamente de la comunicación en tiempo real; la persistencia de los mensajes continuará siendo responsabilidad del `chat-service`.
-
-## 4. Alcance
-
-WebSockets se utilizará principalmente para:
-
-* Envío de mensajes en tiempo real.
-* Recepción de mensajes en tiempo real.
-* Comunicación asociada a las conexiones activas del chat.
-
-Las operaciones que no requieran comunicación en tiempo real continuarán utilizando HTTP/REST.
