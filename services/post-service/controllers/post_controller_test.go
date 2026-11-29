@@ -51,6 +51,12 @@ func (*controllerPostRepositoryFake) GetPostsByAuthorExcluding(context.Context, 
 func (*controllerPostRepositoryFake) SearchPostsExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) {
 	return nil, nil
 }
+func (*controllerPostRepositoryFake) ListSearchPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+func (*controllerPostRepositoryFake) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
 func (*controllerPostRepositoryFake) AddLike(context.Context, string, string) error { return nil }
 func (repo *controllerPostRepositoryFake) GetPostAuthorID(context.Context, string) (string, error) {
 	if repo.authorID == "" {

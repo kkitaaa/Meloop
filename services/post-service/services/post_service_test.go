@@ -71,6 +71,14 @@ func (repo *postRepositoryFake) SearchPostsExcluding(_ context.Context, query, r
 	return repo.posts, nil
 }
 
+func (*postRepositoryFake) ListSearchPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
+func (*postRepositoryFake) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
 func (repo *postRepositoryFake) AddLike(_ context.Context, postID, userID string) error {
 	repo.likeArgs = []any{postID, userID}
 	return repo.likeErr
@@ -121,10 +129,9 @@ type freshBlockedUsersFake struct {
 }
 
 func (provider *freshBlockedUsersFake) BlockedWith(context.Context, string, []string) ([]string, error) {
-	return provider.cachedIDs, nil
+	provider.calls++
+	return provider.freshIDs, nil
 }
-
-
 func TestCreatePostPersistsContentAndMediaURL(t *testing.T) {
 	mediaURL := "https://cdn.example/post.png"
 	wantPost := &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", UrlMultimedia: &mediaURL}
