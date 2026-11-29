@@ -125,18 +125,6 @@ func (s *privacyService) UpdatePrivacy(ctx context.Context, userID string, req *
 		*req.VisibilidadAmigos = val
 	}
 
-	if req.RecepcionMensajes != nil {
-		val := strings.ToUpper(strings.TrimSpace(*req.RecepcionMensajes))
-		if !isValidReception(val) {
-			return nil, &ValidationError{
-				Field:   "recepcion_mensajes",
-				Issue:   "invalid_value",
-				Message: "Valor no permitido para recepcion_mensajes. Valores válidos: TODOS, AMIGOS, NADIE",
-			}
-		}
-		*req.RecepcionMensajes = val
-	}
-
 	recepcionSolicitudes := req.GetRecepcionSolicitudes()
 	if recepcionSolicitudes != nil {
 		val := strings.ToUpper(strings.TrimSpace(*recepcionSolicitudes))
@@ -162,7 +150,6 @@ func (s *privacyService) UpdatePrivacy(ctx context.Context, userID string, req *
 			VisibilidadPublicaciones:    models.VisibilidadPublico,
 			VisibilidadInteracciones:    models.VisibilidadPublico,
 			VisibilidadAmigos:           models.VisibilidadPublico,
-			RecepcionMensajes:           models.RecepcionTodos,
 			RecepcionSolicitudesAmistad: models.RecepcionTodos,
 		}
 	}
@@ -179,9 +166,6 @@ func (s *privacyService) UpdatePrivacy(ctx context.Context, userID string, req *
 	}
 	if req.VisibilidadAmigos != nil {
 		current.VisibilidadAmigos = *req.VisibilidadAmigos
-	}
-	if req.RecepcionMensajes != nil {
-		current.RecepcionMensajes = *req.RecepcionMensajes
 	}
 	if recepcionSolicitudes != nil {
 		current.RecepcionSolicitudesAmistad = *recepcionSolicitudes
@@ -211,7 +195,6 @@ func toPrivacyResponse(c *models.ConfiguracionPrivacidad) *models.PrivacyRespons
 		VisibilidadPublicaciones:    c.VisibilidadPublicaciones,
 		VisibilidadInteracciones:    c.VisibilidadInteracciones,
 		VisibilidadAmigos:           c.VisibilidadAmigos,
-		RecepcionMensajes:           c.RecepcionMensajes,
 		RecepcionSolicitudesAmistad: c.RecepcionSolicitudesAmistad,
 	}
 }
