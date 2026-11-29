@@ -55,7 +55,15 @@ func (ctrl *InteractionController) UnsavePost(c *gin.Context) {
 		return
 	}
 	if err := ctrl.service.UnsavePost(c.Request.Context(), userID, c.Param("id")); err != nil {
-		writeInteractionError(c, err)
+		if errors.Is(err, repositories.ErrPostNotFound) || errors.Is(err, sql.ErrNoRows) {
+			httpresponse.NotFoundGin(c, "Publicación no encontrada")
+			return
+		}
+		if errors.Is(err, repositories.ErrSavedPostNotFound) {
+			httpresponse.NotFoundGin(c, "La publicación no está guardada")
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo quitar la publicación de guardados"})
 		return
 	}
 	httpresponse.SuccessGin(c, http.StatusOK, gin.H{"message": "Publicación eliminada de guardados", "post_id": c.Param("id")})

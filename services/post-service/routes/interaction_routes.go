@@ -8,6 +8,10 @@ import (
 func SetupInteractionRoutes(router *gin.Engine, ctrl *controllers.InteractionController, authMiddleware gin.HandlerFunc) {
 	protected := router.Group("")
 	protected.Use(authMiddleware)
+	setupInteractionRoutes(protected, ctrl)
+}
+
+func setupInteractionRoutes(protected *gin.RouterGroup, ctrl *controllers.InteractionController) {
 	postsGroup := protected.Group("/api/v1/posts")
 	{
 		postsGroup.POST("/:id/save", ctrl.SavePost)     // Guardar (RF-23)[cite: 8]
