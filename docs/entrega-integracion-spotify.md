@@ -80,6 +80,36 @@ prueba de que los mismos servicios ya existan en el clúster compartido.
 
 ### Preferencias y canciones utilizadas
 
+- `POST /internal/v1/music/preferences/batch` recibe `user_ids` (máximo 200,
+  contando duplicados) y `types` opcional (`cancion`, `artista`, `genero`).
+  Devuelve `preferences` por usuario, con las tres listas siempre presentes;
+  las categorías no solicitadas y los usuarios sin resultados tienen listas
+  vacías. IDs duplicados se consultan una sola vez; una lista vacía devuelve
+  un mapa vacío. Los IDs no son prueba de que el usuario exista.
+- La caché de preferencias dura 5 minutos por usuario y guarda todas las
+  categorías, independientemente del filtro. Cada modificación de
+  `PREFERENCIA_MUSICAL`, incluido el flujo antiguo del perfil, registra en la
+  misma transacción un evento de outbox. `music-service` lo publica en el
+  exchange durable `meloop.events`, con routing key
+  `music.preferences.changed`, y la cola durable
+  `music.preferences.cache-invalidation` invalida Redis. Puede haber entregas
+  duplicadas; las invalidaciones son seguras de repetir. La consistencia es
+  eventual: durante retrasos de publicación o consumo pueden leerse datos
+  anteriores hasta que llegue el evento o expire la caché. Si Redis falla se
+  consulta PostgreSQL; si no está configurado RabbitMQ o Redis se desactiva
+  esta caché. La cola, el outbox y sus errores deben monitorearse.
+- Antes de activar la caché, revisar y aplicar la migración
+  `20261129170000_music_preference_batch_outbox.sql` en la base compartida y
+  verificar que el rol de los escritores pueda insertar en el outbox y usar
+  su secuencia, y que `music-service` pueda consultar/eliminar sus filas.
+  Configurar `DATABASE_URL`, `REDIS_URL` y `RABBITMQ_URL` desde Secrets; el
+  manifiesto usa la clave opcional `RABBITMQ_URL` de `meloop-secrets`.
+  Si el broker no está configurado, los eventos permanecerán en la tabla y
+  crecerá hasta que se configure y recuperen. El endpoint no autentica por sí
+  mismo: restringir acceso por red a servicios autorizados y no publicarlo en
+  Gateway. Cada consumidor debe respetar RF-55 y no exponer las preferencias
+  crudas al cliente (RNF-11). Los clientes de los otros servicios aún deben
+  integrar este endpoint.
 - Gateway dirige `/v1/music/preferences` a `user-service`; el resto de rutas
   `/v1/music` va a `music-service`. Los prefijos se conservan.
 - `GET`, `POST` y `DELETE /v1/music/preferences` usan Bearer de Meloop.

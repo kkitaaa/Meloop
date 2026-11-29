@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/meloop/music-service/config"
 	"github.com/meloop/music-service/controllers"
 	"github.com/meloop/music-service/routes"
@@ -27,6 +28,7 @@ func main() {
 		logger.Error("spotify_catalog_init_failed", "error", err)
 		os.Exit(1)
 	}
+	var redisCache *services.RedisSearchCache
 	if cfg.RedisURL != "" {
 		cache, err := services.NewRedisSearchCache(cfg.RedisURL)
 		if err != nil {
@@ -39,6 +41,7 @@ func main() {
 			}
 		}()
 		catalog.SetSearchCache(cache)
+		redisCache = cache
 	} else {
 		logger.Warn("search_cache_disabled", "reason", "REDIS_URL is not configured")
 	}
@@ -74,10 +77,38 @@ func main() {
 		logger.Warn("song_detail_cache_disabled", "reason", "DATABASE_URL is not configured")
 	}
 
+	musicController := controllers.NewMusicController(catalog)
+	musicController.SetPreferencesBatch(services.NewPreferencesBatchService(nil, nil))
+	if cfg.DatabaseURL != "" {
+		pool, err := pgxpool.New(context.Background(), cfg.DatabaseURL)
+		if err != nil {
+			logger.Error("preference_database_config_invalid")
+			os.Exit(1)
+		}
+		defer pool.Close()
+		var preferenceCache services.PreferenceBatchCache
+		if redisCache != nil && cfg.RabbitMQURL != "" {
+			preferenceCache = redisCache
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			defer func() {
+				cancel()
+				<-done
+			}()
+			go func() {
+				defer close(done)
+				services.RunPreferenceEvents(ctx, pool, redisCache, cfg.RabbitMQURL)
+			}()
+		} else {
+			logger.Warn("preference_batch_cache_disabled", "reason", "Redis and RabbitMQ must be configured")
+		}
+		musicController.SetPreferencesBatch(services.NewPreferencesBatchService(services.NewPostgresPreferenceBatchStore(pool), preferenceCache))
+	}
+
 	router := gin.New()
 	router.Use(logging.GinMiddleware(logger))
 	router.Use(httpresponse.GinRecoveryWithLogger(logger))
-	routes.SetupRoutes(router, controllers.NewMusicController(catalog))
+	routes.SetupRoutes(router, musicController)
 
 	logger.Info("service_started", "port", cfg.Port)
 	if err := router.Run(":" + cfg.Port); err != nil {

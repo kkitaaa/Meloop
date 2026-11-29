@@ -21,6 +21,54 @@ type fakeCatalog struct {
 	err          error
 }
 
+type batchStore struct{}
+
+func (batchStore) GetBatch(_ context.Context, ids []string) (map[string]services.UserPreferences, error) {
+	result := make(map[string]services.UserPreferences, len(ids))
+	for _, id := range ids {
+		result[id] = services.UserPreferences{Songs: []string{}, Artists: []string{"artist"}, Genres: []string{}}
+	}
+	return result, nil
+}
+
+func TestInternalPreferencesBatchContract(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctrl := controllers.NewMusicController(fakeCatalog{})
+	ctrl.SetPreferencesBatch(services.NewPreferencesBatchService(batchStore{}, nil))
+	router := gin.New()
+	routes.SetupRoutes(router, ctrl)
+	tooMany, err := json.Marshal(map[string]any{"user_ids": make([]string, 201)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		body     string
+		status   int
+		expected string
+	}{
+		{`{"user_ids":["u1","u2"],"types":["artista"]}`, 200, `"preferences":{"u1":{"cancion":[],"artista":["artist"],"genero":[]}`},
+		{`{"user_ids":[]}`, 200, `"preferences":{}`},
+		{`{"user_ids":["u1"],"types":["album"]}`, 400, "INVALID_PARAMETER"},
+		{string(tooMany), 422, "TOO_MANY_USERS"},
+		{`{`, 400, "INVALID_PARAMETER"},
+	} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/internal/v1/music/preferences/batch", strings.NewReader(tc.body)))
+		if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.expected) {
+			t.Errorf("body %s: got %d %s", tc.body, response.Code, response.Body.String())
+		}
+	}
+	unavailable := controllers.NewMusicController(fakeCatalog{})
+	unavailable.SetPreferencesBatch(services.NewPreferencesBatchService(nil, nil))
+	router = gin.New()
+	routes.SetupRoutes(router, unavailable)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/internal/v1/music/preferences/batch", strings.NewReader(`{"user_ids":["u1"]}`)))
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "PREFERENCES_UNAVAILABLE") {
+		t.Fatalf("unavailable database: got %d %s", response.Code, response.Body.String())
+	}
+}
+
 func (f fakeCatalog) Search(context.Context, string, string, int, int) (map[string]any, error) {
 	return f.searchResult, f.err
 }

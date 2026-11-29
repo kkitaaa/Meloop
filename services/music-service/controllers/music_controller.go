@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/music-service/services"
 	"github.com/meloop/services/common/httpresponse"
+	"github.com/meloop/services/common/logging"
 )
 
 var spotifyIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{22}$`)
@@ -42,11 +43,45 @@ func (ctrl *MusicController) GenreArtists(c *gin.Context) {
 }
 
 type MusicController struct {
-	catalog Catalog
+	catalog     Catalog
+	preferences *services.PreferencesBatchService
 }
 
 func NewMusicController(catalog Catalog) *MusicController {
 	return &MusicController{catalog: catalog}
+}
+
+func (ctrl *MusicController) SetPreferencesBatch(service *services.PreferencesBatchService) {
+	ctrl.preferences = service
+}
+
+func (ctrl *MusicController) PreferencesBatch(c *gin.Context) {
+	var request struct {
+		UserIDs []string `json:"user_ids"`
+		Types   []string `json:"types"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64*1024)
+	if err := c.ShouldBindJSON(&request); err != nil {
+		invalidParameter(c, "solicitud de preferencias inválida")
+		return
+	}
+	if ctrl.preferences == nil {
+		httpresponse.ErrorGin(c, http.StatusServiceUnavailable, "PREFERENCES_UNAVAILABLE", "El servicio de preferencias no está disponible")
+		return
+	}
+	result, err := ctrl.preferences.Get(c.Request.Context(), request.UserIDs, request.Types)
+	switch {
+	case errors.Is(err, services.ErrTooManyUsers):
+		httpresponse.ErrorGin(c, http.StatusUnprocessableEntity, "TOO_MANY_USERS", "El límite es de 200 usuarios")
+	case errors.Is(err, services.ErrInvalidBatch):
+		invalidParameter(c, "usuarios o tipos de preferencias inválidos")
+	case err != nil:
+		searchLogger := logging.New("music-service")
+		searchLogger.Error("preferences_batch_failed", "error", err, "request_id", c.GetHeader("X-Request-ID"))
+		httpresponse.ErrorGin(c, http.StatusServiceUnavailable, "PREFERENCES_UNAVAILABLE", "No se pudieron consultar las preferencias")
+	default:
+		c.JSON(http.StatusOK, gin.H{"preferences": result})
+	}
 }
 
 func (ctrl *MusicController) Search(c *gin.Context) {

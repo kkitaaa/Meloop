@@ -21,6 +21,83 @@ paths:
                 data:
                   status: ok
                 error: null
+  /internal/v1/music/preferences/batch:
+    post:
+      summary: Consultar preferencias musicales por lote para servicios internos
+      description: |
+        Ruta sin autenticación propia: restringir por red y no exponer en el
+        Gateway público. El consumidor debe respetar RF-55 y no entregar los
+        datos crudos al cliente (RNF-11). Redis almacena cada usuario durante
+        cinco minutos; la invalidación por eventos es eventualmente consistente.
+        Si Redis o RabbitMQ fallan, puede haber datos antiguos hasta que se
+        procese la invalidación o expire la entrada.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_ids]
+              properties:
+                user_ids:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                types:
+                  type: array
+                  description: Sin filtro si se omite o está vacío.
+                  items:
+                    type: string
+                    enum: [cancion, artista, genero]
+            example:
+              user_ids: [u1, u2]
+              types: [artista, genero]
+      responses:
+        '200':
+          description: Preferencias agrupadas por usuario, sin envelope; usuarios sin preferencias tienen listas vacías
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [preferences]
+                properties:
+                  preferences:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      required: [cancion, artista, genero]
+                      properties:
+                        cancion:
+                          type: array
+                          items:
+                            type: string
+                        artista:
+                          type: array
+                          items:
+                            type: string
+                        genero:
+                          type: array
+                          items:
+                            type: string
+              example:
+                preferences:
+                  u1:
+                    cancion: []
+                    artista: [id2]
+                    genero: [indie-rock]
+                  u2:
+                    cancion: []
+                    artista: []
+                    genero: []
+        '400':
+          description: Entrada o tipos inválidos (INVALID_PARAMETER)
+        '422':
+          description: Más de 200 IDs, incluidos duplicados (TOO_MANY_USERS)
+        '503':
+          description: Base de datos no disponible o no configurada (PREFERENCES_UNAVAILABLE)
   /internal/v1/music/genres/{genre}/artists:
     get:
       summary: Consultar artistas por género para servicios internos

@@ -18,6 +18,7 @@ type Config struct {
 	SpotifyMarket       string
 	RedisURL            string
 	DatabaseURL         string
+	RabbitMQURL         string
 }
 
 func Load() Config {
@@ -33,6 +34,7 @@ func Load() Config {
 		SpotifyMarket:       strings.ToUpper(strings.TrimSpace(os.Getenv("SPOTIFY_MARKET"))),
 		RedisURL:            strings.TrimSpace(os.Getenv("REDIS_URL")),
 		DatabaseURL:         strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		RabbitMQURL:         strings.TrimSpace(os.Getenv("RABBITMQ_URL")),
 	}
 }
 

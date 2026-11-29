@@ -31,6 +31,7 @@ func SetupRoutes(router *gin.Engine, musicCtrl *controllers.MusicController) {
 	music.GET("/albums/:id", musicCtrl.Album)
 	internal := router.Group("/internal/v1/music", musicRequestContext)
 	internal.GET("/genres/:genre/artists", musicCtrl.GenreArtists)
+	internal.POST("/preferences/batch", musicCtrl.PreferencesBatch)
 }
 
 func musicRequestContext(c *gin.Context) {
