@@ -11,6 +11,11 @@ import (
 // UploadFile es una función que retorna el handler de Gin, inyectando el cliente de MinIO
 func UploadFile(minioClient *minio.Client) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		ownerID := c.GetString("userID")
+		if ownerID == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
+			return
+		}
 		// 1. Extraer el archivo enviado bajo la llave "file"
 		file, err := c.FormFile("file")
 		if err != nil {
@@ -19,7 +24,7 @@ func UploadFile(minioClient *minio.Client) gin.HandlerFunc {
 		}
 
 		// 2. Procesar y subir usando nuestro media_service
-		url, err := services.UploadMedia(minioClient, file)
+		url, err := services.UploadMedia(minioClient, ownerID, file)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return

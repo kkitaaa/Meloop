@@ -75,6 +75,7 @@ func main() {
 	}
 
 	postRepo := repositories.NewPostRepository(sqlDB)
+	go services.RunMediaCleanup(outboxContext, postRepo, minioClient)
 	postService := services.NewPostService(postRepo, minioClient)
 	postController := controllers.NewPostController(postService)
 

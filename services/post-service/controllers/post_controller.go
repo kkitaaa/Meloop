@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -28,7 +29,7 @@ type UpdatePostRequest struct {
 	Content string `json:"content" binding:"required"`
 }
 
-// CreatePost maneja la peticiÃ³n POST para crear una publicaciÃ³n y guardarla en BD
+// CreatePost maneja la petición POST para crear una publicación y guardarla en BD
 func (ctrl *PostController) CreatePost(c *gin.Context) {
 	authorID := c.GetString("userID")
 	if authorID == "" {
@@ -38,22 +39,22 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 
 	var req CreatePostRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "datos invÃ¡lidos o incompletos"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "datos inválidos o incompletos"})
 		return
 	}
 
 	post, err := ctrl.postService.CreatePost(c.Request.Context(), authorID, req.Content, req.MediaURLs)
 	if err != nil {
 		log.Printf("ERROR AL GUARDAR POST: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo guardar la publicaciÃ³n en la base de datos"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo guardar la publicación en la base de datos"})
 		return
 	}
 
-	// El evento post.created se escribe en el Outbox dentro de la transacciÃ³n del repositorio.
+	// El evento post.created se escribe en el Outbox dentro de la transacción del repositorio.
 	c.JSON(http.StatusCreated, post)
 }
 
-// UpdatePost maneja la peticiÃ³n PUT/PATCH para editar contenido (RF-17)
+// UpdatePost maneja la petición PUT/PATCH para editar contenido (RF-17)
 func (ctrl *PostController) UpdatePost(c *gin.Context) {
 	postID := c.Param("id")
 
@@ -65,7 +66,7 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 
 	var req UpdatePostRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "datos invÃ¡lidos o incompletos"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "datos inválidos o incompletos"})
 		return
 	}
 
@@ -83,10 +84,10 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "publicaciÃ³n actualizada correctamente"})
+	c.JSON(http.StatusOK, gin.H{"message": "publicación actualizada correctamente"})
 }
 
-// DeletePost maneja la peticiÃ³n DELETE para eliminar la publicaciÃ³n (RF-18)
+// DeletePost maneja la petición DELETE para eliminar la publicación (RF-18)
 func (ctrl *PostController) DeletePost(c *gin.Context) {
 	postID := c.Param("id")
 
@@ -110,7 +111,7 @@ func (ctrl *PostController) DeletePost(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "publicaciÃ³n eliminada correctamente"})
+	c.JSON(http.StatusOK, gin.H{"message": "publicación eliminada correctamente"})
 }
 
 func getPaginationParams(c *gin.Context) (int, int) {
@@ -150,7 +151,7 @@ func (ctrl *PostController) GetPostsByAuthor(c *gin.Context) {
 	c.JSON(http.StatusOK, posts)
 }
 
-// Search busca posts por texto, canciÃ³n o categorÃ­a (paginado)
+// Search busca posts por texto, canción o categoría (paginado)
 func (ctrl *PostController) Search(c *gin.Context) {
 	query := c.Query("q")
 	category := c.Query("category")

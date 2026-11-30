@@ -96,7 +96,7 @@ func setupPostTestRouter(repo *memoryPostRepo) *gin.Engine {
 		}
 		c.Next()
 	})
-	svc := services.NewPostService(repo, nil)
+	svc := services.NewPostService(repo)
 	ctrl := NewPostController(svc)
 	r.POST("/api/v1/posts", ctrl.CreatePost)
 	r.GET("/api/v1/posts/:id", ctrl.GetPostByID)

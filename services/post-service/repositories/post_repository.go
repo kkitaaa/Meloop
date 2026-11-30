@@ -10,17 +10,19 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/meloop/post-service/models"
+	"github.com/meloop/services/common/outbox"
 )
 
 var (
-	ErrPostNotFound               = errors.New("publicaciÃ³n no encontrada")
-	ErrUnauthorized               = errors.New("no tienes permisos para modificar esta publicaciÃ³n")
-	ErrPostNotOwned               = errors.New("no tienes permisos de autor sobre esta publicaciÃ³n")
-	ErrPostNotFoundOrUnauthorized = errors.New("publicaciÃ³n no encontrada o no tienes permisos de autor")
-	ErrAlreadyLiked               = errors.New("el usuario ya dio me gusta a esta publicaciÃ³n")
+	ErrPostNotFound               = errors.New("publicación no encontrada")
+	ErrUnauthorized               = errors.New("no tienes permisos para modificar esta publicación")
+	ErrPostNotOwned               = errors.New("no tienes permisos de autor sobre esta publicación")
+	ErrPostNotFoundOrUnauthorized = errors.New("publicación no encontrada o no tienes permisos de autor")
+	ErrAlreadyLiked               = errors.New("el usuario ya dio me gusta a esta publicación")
 )
 
-// SongSummary representa los metadatos musicales asociados a una publicaciÃ³n (CU-10)
+// SongSummary representa los metadatos musicales asociados a una publicación (CU-10)
 type SongSummary struct {
 	ID         string  `json:"id"`
 	SpotifyID  *string `json:"spotify_id,omitempty"`
@@ -28,7 +30,7 @@ type SongSummary struct {
 	ArtistName *string `json:"artist_name,omitempty"`
 }
 
-// Post representa una publicaciÃ³n basada estrictamente en el MER
+// Post representa una publicación basada estrictamente en el MER
 type Post struct {
 	ID             string       `json:"id"`
 	AuthorID       string       `json:"author_id"`
@@ -43,7 +45,7 @@ type Post struct {
 	IsLiked        bool         `json:"is_liked"`
 }
 
-// PostSearchFilters encapsula los criterios de bÃºsqueda de publicaciones y mÃºsica (RF-50, CU-10)
+// PostSearchFilters encapsula los criterios de búsqueda de publicaciones y música (RF-50, CU-10)
 type PostSearchFilters struct {
 	Query       string
 	Category    string
@@ -76,7 +78,7 @@ func NewPostRepository(db *sql.DB) *SQLPostRepository {
 	return &SQLPostRepository{db: db}
 }
 
-// classifyOwnershipFailure determina si una operaciÃ³n con 0 filas afectadas se debe a que el post no existe (404) o pertenece a otro autor (403)
+// classifyOwnershipFailure determina si una operación con 0 filas afectadas se debe a que el post no existe (404) o pertenece a otro autor (403)
 func (r *SQLPostRepository) classifyOwnershipFailure(ctx context.Context, postID string) error {
 	var ownerID string
 	query := `SELECT id_usuario FROM publicacion WHERE id_publicacion = $1`
@@ -86,19 +88,19 @@ func (r *SQLPostRepository) classifyOwnershipFailure(ctx context.Context, postID
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrPostNotFound
 		}
-		return fmt.Errorf("error al verificar publicaciÃ³n: %w", err)
+		return fmt.Errorf("error al verificar publicación: %w", err)
 	}
 
 	return ErrUnauthorized
 }
 
-// UpdatePost modifica el contenido de una publicaciÃ³n de forma atÃ³mica validando autorÃ­a y filas afectadas (RF-17)
+// UpdatePost modifica el contenido de una publicación de forma atómica validando autoría y filas afectadas (RF-17)
 func escapeLikePattern(s string) string {
 	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return replacer.Replace(s)
 }
 
-// UpdatePost modifica el contenido de una publicaciÃ³n usando el esquema real del MER
+// UpdatePost modifica el contenido de una publicación usando el esquema real del MER
 func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID string, authorID string, newContent string) error {
 	query := `
 		UPDATE publicacion 
@@ -107,7 +109,7 @@ func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID string, autho
 	`
 	res, err := r.db.ExecContext(ctx, query, newContent, postID, authorID)
 	if err != nil {
-		return fmt.Errorf("error al actualizar la publicaciÃ³n: %w", err)
+		return fmt.Errorf("error al actualizar la publicación: %w", err)
 	}
 
 	rowsAffected, err := res.RowsAffected()
@@ -122,8 +124,14 @@ func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID string, autho
 	return nil
 }
 
-// DeletePost elimina atÃ³micamente una publicaciÃ³n validando autorÃ­a y retornando su url_multimedia para limpieza en MinIO (RF-18)
+// DeletePost elimina atómicamente una publicación validando autoría y retornando su url_multimedia para limpieza en MinIO (RF-18)
 func (r *SQLPostRepository) DeletePost(ctx context.Context, postID string, authorID string) (string, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("iniciar eliminación de publicación: %w", err)
+	}
+	defer tx.Rollback()
+
 	query := `
 		DELETE FROM publicacion 
 		WHERE id_publicacion = $1 AND id_usuario = $2
@@ -131,21 +139,112 @@ func (r *SQLPostRepository) DeletePost(ctx context.Context, postID string, autho
 	`
 
 	var mediaURL string
-	err := r.db.QueryRowContext(ctx, query, postID, authorID).Scan(&mediaURL)
+	err = tx.QueryRowContext(ctx, query, postID, authorID).Scan(&mediaURL)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			_ = tx.Rollback()
 			return "", r.classifyOwnershipFailure(ctx, postID)
 		}
-		return "", fmt.Errorf("error al eliminar la publicaciÃ³n: %w", err)
+		return "", fmt.Errorf("error al eliminar la publicación: %w", err)
+	}
+	if mediaURL != "" {
+		payload, marshalErr := json.Marshal(struct {
+			PostID   string `json:"post_id"`
+			OwnerID  string `json:"owner_id"`
+			MediaURL string `json:"media_url"`
+		}{PostID: postID, OwnerID: authorID, MediaURL: mediaURL})
+		if marshalErr != nil {
+			return "", fmt.Errorf("serializar tarea de limpieza multimedia: %w", marshalErr)
+		}
+		if _, err = tx.ExecContext(ctx, `
+			INSERT INTO event_outbox (id_evento, productor, routing_key, payload, proximo_intento)
+			VALUES ($1, 'post-media-cleanup', 'post.media.cleanup', $2::jsonb, NOW())`, uuid.NewString(), payload); err != nil {
+			return "", fmt.Errorf("encolar limpieza multimedia: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("confirmar eliminación de publicación: %w", err)
 	}
 
 	return mediaURL, nil
 }
 
+func (r *SQLPostRepository) ListPendingMediaCleanup(ctx context.Context, limit int) ([]models.OutboxEvent, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT id_evento, routing_key, payload, fecha_creacion, intentos, proximo_intento, COALESCE(ultimo_error, '')
+		FROM event_outbox
+		WHERE productor = 'post-media-cleanup' AND fecha_publicacion IS NULL AND proximo_intento <= NOW()
+		ORDER BY fecha_creacion ASC
+		LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	events := make([]models.OutboxEvent, 0)
+	for rows.Next() {
+		var event models.OutboxEvent
+		if err := rows.Scan(&event.EventID, &event.RoutingKey, &event.Payload, &event.CreatedAt, &event.Attempts, &event.NextAttemptAt, &event.LastError); err != nil {
+			return nil, err
+		}
+		events = append(events, event)
+	}
+	return events, rows.Err()
+}
+
+func (r *SQLPostRepository) MarkMediaCleanupComplete(ctx context.Context, eventID string) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE event_outbox SET fecha_publicacion = NOW(), ultimo_error = ''
+		WHERE productor = 'post-media-cleanup' AND id_evento = $1 AND fecha_publicacion IS NULL`, eventID)
+	return err
+}
+
+func (r *SQLPostRepository) MarkMediaCleanupRejected(ctx context.Context, eventID string, message string) error {
+	if len(message) > 1000 {
+		message = message[:1000]
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE event_outbox SET fecha_publicacion = NOW(), ultimo_error = $1
+		WHERE productor = 'post-media-cleanup' AND id_evento = $2 AND fecha_publicacion IS NULL`, message, eventID)
+	return err
+}
+
+func (r *SQLPostRepository) RecordMediaCleanupFailure(ctx context.Context, eventID string, message string) error {
+	if len(message) > 1000 {
+		message = message[:1000]
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var attempts int
+	err = tx.QueryRowContext(ctx, `
+		SELECT intentos FROM event_outbox
+		WHERE productor = 'post-media-cleanup' AND id_evento = $1 AND fecha_publicacion IS NULL
+		FOR UPDATE`, eventID).Scan(&attempts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
+		UPDATE event_outbox SET intentos = $1, proximo_intento = $2, ultimo_error = $3
+		WHERE productor = 'post-media-cleanup' AND id_evento = $4`, attempts+1, time.Now().UTC().Add(outbox.RetryDelay(attempts)), message, eventID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (r *SQLPostRepository) classifyPostMutation(ctx context.Context, postID string) error {
 	var exists bool
 	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM publicacion WHERE id_publicacion = $1)`, postID).Scan(&exists); err != nil {
-		return fmt.Errorf("error al verificar la publicaciÃ³n: %w", err)
+		return fmt.Errorf("error al verificar la publicación: %w", err)
 	}
 	if !exists {
 		return ErrPostNotFound
@@ -196,7 +295,7 @@ func (r *SQLPostRepository) GetPostByID(ctx context.Context, postID string, requ
 	return &post, nil
 }
 
-// GetPostsByAuthor obtiene los posts de un perfil con paginaciÃ³n
+// GetPostsByAuthor obtiene los posts de un perfil con paginación
 func (r *SQLPostRepository) GetPostsByAuthor(ctx context.Context, authorID string, requesterID string, limit int, offset int) ([]Post, error) {
 	query := `
 		SELECT p.id_publicacion, p.id_usuario, p.texto, p.id_cancion, p.url_multimedia, p.fecha_creacion,
@@ -248,7 +347,7 @@ func (r *SQLPostRepository) GetPostsByAuthor(ctx context.Context, authorID strin
 	return posts, nil
 }
 
-// SearchPosts busca posts por texto o canciÃ³n respetando bloqueos y privacidad
+// SearchPosts busca posts por texto o canción respetando bloqueos y privacidad
 func (r *SQLPostRepository) SearchPosts(ctx context.Context, searchTerm string, requesterID string, limit int, offset int) ([]Post, error) {
 	return r.SearchPostsWithFilters(ctx, PostSearchFilters{
 		Query:       searchTerm,
@@ -258,7 +357,7 @@ func (r *SQLPostRepository) SearchPosts(ctx context.Context, searchTerm string, 
 	})
 }
 
-// SearchPostsWithFilters busca publicaciones por texto, canciÃ³n, categorÃ­a o autor
+// SearchPostsWithFilters busca publicaciones por texto, canción, categoría o autor
 // filtrando por privacidad del autor y bloqueos bidireccionales (RF-50, CU-10, RF-13, RF-52).
 func (r *SQLPostRepository) SearchPostsWithFilters(ctx context.Context, filters PostSearchFilters) ([]Post, error) {
 	trimmedQuery := strings.TrimSpace(filters.Query)
@@ -310,7 +409,7 @@ func (r *SQLPostRepository) SearchPostsWithFilters(ctx context.Context, filters 
 		conditions = append(conditions, fmt.Sprintf("p.id_usuario = %s", authorArg))
 	}
 
-	// Visibilidad segÃºn CONFIGURACION_PRIVACIDAD y AMISTAD
+	// Visibilidad según CONFIGURACION_PRIVACIDAD y AMISTAD
 	conditions = append(conditions, `(
 		($1 <> '' AND p.id_usuario = $1)
 		OR UPPER(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO')) = 'PUBLICO'
@@ -327,7 +426,7 @@ func (r *SQLPostRepository) SearchPostsWithFilters(ctx context.Context, filters 
 		)
 	)`)
 
-	// ExclusiÃ³n de bloqueos bidireccionales (RF-13, RF-52)
+	// Exclusión de bloqueos bidireccionales (RF-13, RF-52)
 	conditions = append(conditions, `(
 		$1 = ''
 		OR NOT EXISTS (
@@ -432,7 +531,7 @@ func (r *SQLPostRepository) SearchPostsWithFilters(ctx context.Context, filters 
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterando resultados de bÃºsqueda: %w", err)
+		return nil, fmt.Errorf("error iterando resultados de búsqueda: %w", err)
 	}
 
 	if posts == nil {
@@ -441,7 +540,7 @@ func (r *SQLPostRepository) SearchPostsWithFilters(ctx context.Context, filters 
 	return posts, nil
 }
 
-// CreatePost inserta una nueva publicaciÃ³n en la base de datos usando UUID vÃ¡lido
+// CreatePost inserta una nueva publicación en la base de datos usando UUID válido
 func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID string, content string, urlMultimedia *string) (*Post, error) {
 	newID := uuid.New().String()
 
@@ -461,7 +560,7 @@ func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID string, con
 	)
 
 	if err != nil {
-		return nil, fmt.Errorf("error insertando publicaciÃ³n: %w", err)
+		return nil, fmt.Errorf("error insertando publicación: %w", err)
 	}
 	eventID := uuid.NewString()
 	body, err := json.Marshal(struct {
@@ -483,7 +582,7 @@ func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID string, con
 	return &post, nil
 }
 
-// AddLike inserta una interacciÃ³n de tipo 'like' validando que no exista previamente (RF-20)
+// AddLike inserta una interacción de tipo 'like' validando que no exista previamente (RF-20)
 func (r *SQLPostRepository) AddLike(ctx context.Context, postID string, userID string) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -500,7 +599,7 @@ func (r *SQLPostRepository) AddLike(ctx context.Context, postID string, userID s
 		return ErrAlreadyLiked
 	}
 
-	interaccionID := fmt.Sprintf("like-%s-%d", userID, time.Now().UnixMilli())
+	interaccionID := uuid.NewString()
 
 	query := `
 		INSERT INTO interaccion (id_interaccion, id_usuario, id_publicacion, tipo, fecha_creacion)
@@ -530,7 +629,7 @@ func (r *SQLPostRepository) AddLike(ctx context.Context, postID string, userID s
 	return nil
 }
 
-// RemoveLike elimina una interacciÃ³n de tipo 'like' de la base de datos (RF-20)
+// RemoveLike elimina una interacción de tipo 'like' de la base de datos (RF-20)
 func (r *SQLPostRepository) RemoveLike(ctx context.Context, postID string, userID string) error {
 	query := `
 		DELETE FROM interaccion 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"strings"
 
@@ -13,9 +12,9 @@ import (
 	"github.com/minio/minio-go/v7"
 )
 
-var ErrInvalidSearchCategory = errors.New("categorÃ­a de bÃºsqueda invÃ¡lida; valores permitidos: all, music, media, text")
+var ErrInvalidSearchCategory = errors.New("categoría de búsqueda inválida; valores permitidos: all, music, media, text")
 
-// spotifyIDRegex valida que el ID sea alfanumÃ©rico y de exactamente 22 caracteres
+// spotifyIDRegex valida que el ID sea alfanumérico y de exactamente 22 caracteres
 var spotifyIDRegex = regexp.MustCompile(`^[a-zA-Z0-9]{22}$`)
 
 // PostRepository abstrae la persistencia de publicaciones
@@ -29,13 +28,13 @@ type PostRepository interface {
 	RemoveLike(ctx context.Context, postID string, userID string) error
 }
 
-// ValidateMusicReferences encapsula la lÃ³gica de negocio para validar los metadatos musicales
+// ValidateMusicReferences encapsula la lógica de negocio para validar los metadatos musicales
 func ValidateMusicReferences(refs []models.MusicReference) error {
 	for _, ref := range refs {
 		if ref.ReferenceType != models.TrackReference &&
 			ref.ReferenceType != models.ArtistReference &&
 			ref.ReferenceType != models.AlbumReference {
-			return fmt.Errorf("tipo de referencia invÃ¡lido: %s", ref.ReferenceType)
+			return fmt.Errorf("tipo de referencia inválido: %s", ref.ReferenceType)
 		}
 
 		if ref.Provider != "spotify" && ref.Provider != "youtube" {
@@ -43,12 +42,12 @@ func ValidateMusicReferences(refs []models.MusicReference) error {
 		}
 
 		if ref.ReferenceID == "" {
-			return errors.New("el reference_id no puede estar vacÃ­o")
+			return errors.New("el reference_id no puede estar vacío")
 		}
 
 		if ref.Provider == "spotify" {
 			if !spotifyIDRegex.MatchString(ref.ReferenceID) {
-				return fmt.Errorf("formato de spotify_id invÃ¡lido: %s", ref.ReferenceID)
+				return fmt.Errorf("formato de spotify_id inválido: %s", ref.ReferenceID)
 			}
 		}
 	}
@@ -67,22 +66,25 @@ type filteredPostSearchRepository interface {
 	SearchPostsWithFilters(context.Context, repositories.PostSearchFilters) ([]repositories.Post, error)
 }
 
-func NewPostService(repo PostRepository, clients ...*minio.Client) *PostService {
-	s := &PostService{repo: repo}
-	if len(clients) > 0 {
-		s.minioClient = clients[0]
+func NewPostService(repo PostRepository, minioClient ...*minio.Client) *PostService {
+	service := &PostService{repo: repo}
+	if len(minioClient) > 0 {
+		service.minioClient = minioClient[0]
 	}
-	return s
+	return service
 }
 
-// CreatePost valida y envÃ­a la nueva publicaciÃ³n al repositorio
+// CreatePost valida y envía la nueva publicación al repositorio
 func (s *PostService) CreatePost(ctx context.Context, authorID string, content string, mediaURLs []string) (*repositories.Post, error) {
 	if content == "" {
-		return nil, errors.New("el contenido de la publicaciÃ³n no puede estar vacÃ­o")
+		return nil, errors.New("el contenido de la publicación no puede estar vacío")
 	}
 
 	var url *string
 	if len(mediaURLs) > 0 && mediaURLs[0] != "" {
+		if err := ValidateMediaURL(s.minioClient, authorID, mediaURLs[0]); err != nil {
+			return nil, err
+		}
 		url = &mediaURLs[0]
 	}
 
@@ -92,29 +94,22 @@ func (s *PostService) CreatePost(ctx context.Context, authorID string, content s
 // EditPost valida los datos antes de enviarlos a la base de datos (RF-17)
 func (s *PostService) EditPost(ctx context.Context, postID string, authorID string, newContent string) error {
 	if newContent == "" {
-		return errors.New("el contenido de la publicaciÃ³n no puede estar vacÃ­o")
+		return errors.New("el contenido de la publicación no puede estar vacío")
 	}
 
 	return s.repo.UpdatePost(ctx, postID, authorID, newContent)
 }
 
-// DeletePost elimina la publicaciÃ³n en BD y limpia su archivo multimedia en MinIO si existe (RF-18)
+// DeletePost elimina la publicación y encola la limpieza multimedia en la misma transacción (RF-18).
 func (s *PostService) DeletePost(ctx context.Context, postID string, authorID string) error {
 	deleter, ok := s.repo.(postDeleteRepository)
 	if !ok {
 		return errors.New("el repositorio no admite eliminar publicaciones")
 	}
-	mediaURL, err := deleter.DeletePost(ctx, postID, authorID)
+	_, err := deleter.DeletePost(ctx, postID, authorID)
 	if err != nil {
 		return err
 	}
-
-	if mediaURL != "" && s.minioClient != nil {
-		if delErr := DeleteMedia(ctx, s.minioClient, mediaURL); delErr != nil {
-			log.Printf("[Alerta] Post %s eliminado de BD, pero fallÃ³ la limpieza en MinIO (%s): %v", postID, mediaURL, delErr)
-		}
-	}
-
 	return nil
 }
 
