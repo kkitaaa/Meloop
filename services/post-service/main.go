@@ -44,7 +44,7 @@ func loadDotEnvIfPresent(paths ...string) {
 			}
 			key := strings.TrimSpace(parts[0])
 			val := strings.Trim(strings.TrimSpace(parts[1]), `"'`)
-			if (strings.HasPrefix(key, "REDIS_") || key == "AUTH_SERVICE_URL") && os.Getenv(key) == "" {
+			if (strings.HasPrefix(key, "REDIS_") || key == "AUTH_SERVICE_URL" || key == "SOCIAL_SERVICE_URL" || key == "SOCIAL_SERVICE_INTERNAL_TOKEN") && os.Getenv(key) == "" {
 				_ = os.Setenv(key, val)
 			}
 		}
@@ -183,7 +183,7 @@ func main() {
 	feedService := services.NewFeedService(
 		repositories.NewPostgresFeedRepository(db, postgresTimeout),
 		repositories.NewRedisFeedSnapshotStore(feedRedis, redisTimeout),
-		services.NewSocialFeedClient(socialServiceURL, socialTimeout),
+		services.NewSocialFeedClientWithToken(socialServiceURL, os.Getenv("SOCIAL_SERVICE_INTERNAL_TOKEN"), socialTimeout),
 		services.NewHTTPFeedRecommendationProvider(recommendationServiceURL, recommendationTimeout),
 	)
 	feedController := controllers.NewFeedController(feedService, feedTimeout("FEED_REQUEST_TIMEOUT", 480*time.Millisecond))
@@ -210,11 +210,11 @@ func main() {
 	}
 
 	// 10. Inicializar validador de sesiones contra auth-service (sin confiar en X-User-ID)
-	authValidator := middlewares.NewAuthServiceTokenValidator(os.Getenv("AUTH_SERVICE_URL"))
+	authValidator := middlewares.NewAuthServiceTokenValidator(authServiceURL)
 
 	// Configurar rutas y middlewares.
 	router := gin.Default()
-	authMiddleware := controllers.AuthRequired(services.NewHTTPFeedIdentityVerifier(os.Getenv("AUTH_SERVICE_URL"), authTimeout))
+	authMiddleware := controllers.AuthRequired(services.NewHTTPFeedIdentityVerifier(authServiceURL, authTimeout))
 
 	// Resolver la identidad del token Bearer antes del control de cuota anti-spam
 	router.Use(middlewares.OptionalAuthMiddleware(authValidator))

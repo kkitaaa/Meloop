@@ -46,6 +46,20 @@ kubectl get resourcequota -n student-acofre
 kubectl describe resourcequota -n student-acofre
 ```
 
+## Habilitar el filtrado de bloqueos del feed
+
+El post-service del namespace `student-mcrisosto` llama al servicio `meloop-social` de `student-acofre`. Carga el mismo token aleatorio en ambos namespaces antes de aplicar los manifiestos:
+
+```powershell
+if (-not $env:SOCIAL_SERVICE_INTERNAL_TOKEN) { throw 'Carga SOCIAL_SERVICE_INTERNAL_TOKEN desde tu gestor de secretos.' }
+foreach ($namespace in @('student-acofre', 'student-mcrisosto')) {
+    kubectl create secret generic meloop-social-internal --namespace $namespace --from-literal=token="$env:SOCIAL_SERVICE_INTERNAL_TOKEN" --dry-run=client --output=yaml | kubectl apply -f -
+}
+Remove-Item Env:SOCIAL_SERVICE_INTERNAL_TOKEN
+```
+
+El Deployment del post-service apunta a `http://meloop-social.student-acofre.svc.cluster.local:8086` y ambos servicios leen el token del Secret `meloop-social-internal`.
+
 ## Ejecutar las seis migraciones
 
 Desde la raíz del repositorio:
