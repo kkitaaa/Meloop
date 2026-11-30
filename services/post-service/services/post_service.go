@@ -92,8 +92,9 @@ type CreatePostInput struct {
 }
 
 type PostService struct {
-	repo    repositories.PostRepository
-	storage MediaStorage
+	repo         repositories.PostRepository
+	storage      MediaStorage
+	blockedUsers BlockedUsersProvider
 }
 
 func NewPostService(repo repositories.PostRepository, minioClients ...*minio.Client) *PostService {
@@ -105,6 +106,10 @@ func NewPostService(repo repositories.PostRepository, minioClients ...*minio.Cli
 		repo:    repo,
 		storage: storage,
 	}
+}
+
+func (s *PostService) SetBlockedUsersProvider(provider BlockedUsersProvider) {
+	s.blockedUsers = provider
 }
 
 func NewPostServiceWithStorage(repo repositories.PostRepository, storage MediaStorage) *PostService {
