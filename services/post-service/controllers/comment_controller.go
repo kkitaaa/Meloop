@@ -10,13 +10,26 @@ import (
 )
 
 type CommentController struct {
-	service *services.CommentService
+	service           *services.CommentService
+	restrictionClient *services.PostingRestrictionChecker
 }
 
-func NewCommentController(service *services.CommentService) *CommentController {
-	return &CommentController{
-		service: service,
+func NewCommentController(service *services.CommentService, restrictionClient ...*services.PostingRestrictionChecker) *CommentController {
+	var checker *services.PostingRestrictionChecker
+	if len(restrictionClient) > 0 {
+		checker = restrictionClient[0]
 	}
+	return &CommentController{
+		service:           service,
+		restrictionClient: checker,
+	}
+}
+
+func resolveCommentActorID(c *gin.Context, bodyAuthorID string) string {
+	if ctxUserID := c.GetString("userID"); ctxUserID != "" {
+		return ctxUserID
+	}
+	return bodyAuthorID
 }
 
 // CreateComment crea un comentario principal en una publicación.
@@ -34,6 +47,11 @@ func (controller *CommentController) CreateComment(c *gin.Context) {
 		return
 	}
 
+	actorID := resolveCommentActorID(c, request.AuthorID)
+	if !enforcePostingAllowed(c, controller.restrictionClient, actorID) {
+		return
+	}
+
 	created, err := controller.service.CreateComment(postID, request)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -45,8 +63,8 @@ func (controller *CommentController) CreateComment(c *gin.Context) {
 
 // CreateReply crea una respuesta asociada a un comentario.
 func (controller *CommentController) CreateReply(c *gin.Context) {
-	postID := c.Param("id")           // ID del post en la URL (ej: /posts/:id/comments/:commentId/replies)
-	commentID := c.Param("commentId") // Asumimos que agregas commentId a la ruta
+	postID := c.Param("id")
+	commentID := c.Param("commentId")
 
 	var request models.CreateCommentRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
@@ -56,6 +74,11 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 
 	if request.AuthorID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "author id is required"})
+		return
+	}
+
+	actorID := resolveCommentActorID(c, request.AuthorID)
+	if !enforcePostingAllowed(c, controller.restrictionClient, actorID) {
 		return
 	}
 
@@ -71,10 +94,9 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 // GetComments maneja la obtención del listado paginado y anidado
 func (controller *CommentController) GetComments(c *gin.Context) {
 	postID := c.Param("id")
-	requestingUserID := c.GetString("userID") // Idealmente viene del token JWT
+	requestingUserID := c.GetString("userID")
 
-	// 1. Leer parámetros de paginación
-	limit := 10 // Por defecto
+	limit := 10
 	cursorStr := c.Query("cursor")
 	var cursor time.Time
 	if cursorStr != "" {
@@ -84,17 +106,14 @@ func (controller *CommentController) GetComments(c *gin.Context) {
 		}
 	}
 
-	// 2. Obtener lista de usuarios excluidos (bloqueados o inactivos)
 	excludedUserIDs := getExcludedUsers(requestingUserID)
 
-	// 3. Consultar a la Base de Datos
 	comments, err := controller.service.GetThreadedComments(postID, cursor, limit, excludedUserIDs)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "error fetching comments"})
 		return
 	}
 
-	// 4. Mapear a DTO (JSON listo para pintar en Frontend)
 	var responseComments []models.CommentResponse
 	var nextCursor string
 
@@ -108,11 +127,9 @@ func (controller *CommentController) GetComments(c *gin.Context) {
 		parentDTO.Replies = repliesDTO
 		responseComments = append(responseComments, parentDTO)
 
-		// El cursor será el CreatedAt del último comentario
 		nextCursor = c.CreatedAt.Format(time.RFC3339)
 	}
 
-	// Si trajimos menos del límite, ya no hay más páginas
 	if len(comments) < limit {
 		nextCursor = ""
 	}
@@ -123,23 +140,20 @@ func (controller *CommentController) GetComments(c *gin.Context) {
 	})
 }
 
-// mapToCommentResponse es un helper para formatear el DTO
 func mapToCommentResponse(c models.Comment) models.CommentResponse {
 	return models.CommentResponse{
 		ID:        c.ID,
 		Content:   c.Content,
 		CreatedAt: c.CreatedAt,
-		Likes:     0, // Placeholder para el contador real
+		Likes:     0,
 		Author: models.AuthorInfo{
 			ID:       c.AuthorID,
-			Username: c.AuthorID, // Usamos el ID directamente como nombre de usuario por ahora
+			Username: c.AuthorID,
 			Avatar:   "https://avatar.placeholder.com/150",
 		},
 	}
 }
 
-// getExcludedUsers simula la llamada al servicio de usuarios para cumplir RF-64, RN-17, RN-05
 func getExcludedUsers(userID string) []string {
-	// Lógica futura: Llamar a UserService vía gRPC o HTTP para traer bloqueados
 	return []string{"user-bloqueado-1", "user-inactivo-2"}
 }

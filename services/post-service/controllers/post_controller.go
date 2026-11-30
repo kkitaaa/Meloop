@@ -3,24 +3,54 @@ package controllers
 import (
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/post-service/services"
 )
 
 type PostController struct {
-	postService *services.PostService
+	postService       *services.PostService
+	restrictionClient *services.PostingRestrictionChecker
 }
 
-func NewPostController(postService *services.PostService) *PostController {
-	return &PostController{postService: postService}
+func NewPostController(postService *services.PostService, restrictionClient ...*services.PostingRestrictionChecker) *PostController {
+	var checker *services.PostingRestrictionChecker
+	if len(restrictionClient) > 0 {
+		checker = restrictionClient[0]
+	}
+	return &PostController{
+		postService:       postService,
+		restrictionClient: checker,
+	}
+}
+
+func enforcePostingAllowed(c *gin.Context, checker *services.PostingRestrictionChecker, userID string) bool {
+	if checker == nil || userID == "" {
+		return true
+	}
+	status, err := checker.CheckPostingAllowed(c.Request.Context(), userID)
+	if err == nil && status != nil && status.Restricted {
+		untilStr := ""
+		if status.Until != nil {
+			untilStr = status.Until.UTC().Format(time.RFC3339)
+		} else if status.UntilRaw != "" {
+			untilStr = status.UntilRaw
+		}
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "POSTING_RESTRICTED",
+			"until": untilStr,
+		})
+		return false
+	}
+	return true
 }
 
 // Estructura para recibir los datos de la nueva publicación
 type CreatePostRequest struct {
 	Content   string   `json:"content" binding:"required"`
-	MediaURLs []string `json:"media_urls"` // Opcional, si manejas imágenes
-	MusicID   string   `json:"music_id"`   // Agregado para usar el nuevo campo
+	MediaURLs []string `json:"media_urls"`
+	MusicID   string   `json:"music_id"`
 }
 
 // Estructura para recibir el nuevo contenido en formato JSON (Edición)
@@ -30,21 +60,22 @@ type UpdatePostRequest struct {
 
 // CreatePost maneja la petición POST para crear una publicación y guardarla en BD
 func (ctrl *PostController) CreatePost(c *gin.Context) {
-	// 1. Obtener el ID del autor desde el token/contexto
 	authorID := c.GetString("userID")
 	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
 		return
 	}
 
-	// 2. Validar el cuerpo de la petición (JSON)
+	if !enforcePostingAllowed(c, ctrl.restrictionClient, authorID) {
+		return
+	}
+
 	var req CreatePostRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "datos inválidos o incompletos"})
 		return
 	}
 
-	// 3. ENVIAR A GUARDAR
 	post, err := ctrl.postService.CreatePost(c.Request.Context(), authorID, req.Content, req.MediaURLs)
 	if err != nil {
 		println("ERROR AL GUARDAR POST:", err.Error())
@@ -52,7 +83,6 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 		return
 	}
 
-	// El evento post.created se escribe en el Outbox dentro de la transacción del repositorio.
 	c.JSON(http.StatusCreated, post)
 }
 
@@ -60,7 +90,6 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 func (ctrl *PostController) UpdatePost(c *gin.Context) {
 	postID := c.Param("id")
 
-	// IMPORTANTE: Obtenemos el ID del usuario directamente del contexto de Gin
 	authorID := c.GetString("userID")
 	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
@@ -76,7 +105,7 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 	err := ctrl.postService.EditPost(c.Request.Context(), postID, authorID, req.Content)
 	if err != nil {
 		if err.Error() == "publicación no encontrada o no tienes permisos de autor" {
-			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()}) // 403 Forbidden
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno al actualizar"})
@@ -90,7 +119,6 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 func (ctrl *PostController) DeletePost(c *gin.Context) {
 	postID := c.Param("id")
 
-	// Validación de seguridad obligatoria
 	authorID := c.GetString("userID")
 	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
@@ -100,7 +128,7 @@ func (ctrl *PostController) DeletePost(c *gin.Context) {
 	err := ctrl.postService.DeletePost(c.Request.Context(), postID, authorID)
 	if err != nil {
 		if err.Error() == "publicación no encontrada o no tienes permisos de autor" {
-			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()}) // 403 Forbidden
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno al eliminar"})
@@ -110,7 +138,6 @@ func (ctrl *PostController) DeletePost(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "publicación eliminada correctamente"})
 }
 
-// helper para extraer limit y offset de la URL de forma segura
 func getPaginationParams(c *gin.Context) (int, int) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
