@@ -27,6 +27,8 @@ const (
 	compensationRetryDelay  = 150 * time.Millisecond
 )
 
+var ErrInvalidSearchCategory = errors.New("categoría de búsqueda inválida; valores permitidos: all, music, media, text")
+
 // spotifyIDRegex valida que el ID sea alfanumérico y de exactamente 22 caracteres
 var spotifyIDRegex = regexp.MustCompile(`^[a-zA-Z0-9]{22}$`)
 
@@ -245,13 +247,31 @@ func (s *PostService) GetAuthorPosts(ctx context.Context, authorID string, reque
 }
 
 func (s *PostService) SearchPosts(ctx context.Context, query string, requesterID string, limit int, offset int) ([]repositories.Post, error) {
-	if limit <= 0 || limit > 50 {
-		limit = 10
+	return s.SearchPostsWithFilters(ctx, repositories.PostSearchFilters{
+		Query:       query,
+		RequesterID: requesterID,
+		Limit:       limit,
+		Offset:      offset,
+	})
+}
+
+func (s *PostService) SearchPostsWithFilters(ctx context.Context, filters repositories.PostSearchFilters) ([]repositories.Post, error) {
+	if filters.Limit <= 0 || filters.Limit > 50 {
+		filters.Limit = 10
 	}
-	if offset < 0 {
-		offset = 0
+	if filters.Offset < 0 {
+		filters.Offset = 0
 	}
-	return s.repo.SearchPosts(ctx, query, requesterID, limit, offset)
+
+	normalizedCategory := strings.ToLower(strings.TrimSpace(filters.Category))
+	switch normalizedCategory {
+	case "", "all", "music", "musica", "media", "multimedia", "image", "video", "text", "texto":
+		filters.Category = normalizedCategory
+	default:
+		return nil, ErrInvalidSearchCategory
+	}
+
+	return s.repo.SearchPostsWithFilters(ctx, filters)
 }
 
 // RF-20: Agregar Me gusta
