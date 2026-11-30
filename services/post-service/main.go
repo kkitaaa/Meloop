@@ -173,7 +173,7 @@ func main() {
 	socialTimeout := feedTimeout("SOCIAL_BLOCKS_TIMEOUT", 400*time.Millisecond)
 	recommendationTimeout := feedTimeout("FEED_RECOMMENDATION_TIMEOUT", 50*time.Millisecond)
 	authTimeout := feedTimeout("AUTH_SERVICE_TIMEOUT", 5*time.Second)
-	socialClient := services.NewSocialFeedClient(socialServiceURL, socialTimeout)
+	socialClient := services.NewSocialFeedClientWithToken(socialServiceURL, os.Getenv("SOCIAL_SERVICE_INTERNAL_TOKEN"), socialTimeout)
 	blockedUsers := services.NewSocialBlockedUsers(socialClient)
 	postService.SetBlockedUsersProvider(blockedUsers)
 	likeController := controllers.NewLikeController(likeService, postService)
@@ -182,7 +182,7 @@ func main() {
 	feedService := services.NewFeedService(
 		repositories.NewPostgresFeedRepository(db, postgresTimeout),
 		repositories.NewRedisFeedSnapshotStore(redisClient, redisTimeout),
-		services.NewSocialFeedClientWithToken(socialServiceURL, os.Getenv("SOCIAL_SERVICE_INTERNAL_TOKEN"), socialTimeout),
+		blockedUsers,
 		services.NewHTTPFeedRecommendationProvider(recommendationServiceURL, recommendationTimeout),
 	)
 	feedService.SetWeights(cfg.FeedWeights)
