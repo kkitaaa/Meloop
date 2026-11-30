@@ -87,6 +87,14 @@ func (r *fakePostRepo) GetPostByID(ctx context.Context, postID, requesterID stri
 	return p, nil
 }
 
+func (r *fakePostRepo) GetPostAuthorID(_ context.Context, postID string) (string, error) {
+	p, ok := r.posts[postID]
+	if !ok {
+		return "", repositories.ErrPostNotFound
+	}
+	return p.AuthorID, nil
+}
+
 func (r *fakePostRepo) GetPostsByAuthor(ctx context.Context, authorID, requesterID string, limit, offset int) ([]repositories.Post, error) {
 	return []repositories.Post{}, nil
 }
