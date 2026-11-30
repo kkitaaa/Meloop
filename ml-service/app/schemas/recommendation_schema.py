@@ -68,8 +68,10 @@ class MusicRecommendationRequest(BaseModel):
     )
     catalog: list[MusicCatalogItem] = Field(
         ...,
-        min_length=1,
-        description="Canciones o artistas candidatos que se deben ordenar.",
+        description=(
+            "Canciones o artistas candidatos que se deben ordenar. "
+            "Puede estar vacío si no hay candidatos disponibles."
+        ),
     )
 
 

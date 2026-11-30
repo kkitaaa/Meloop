@@ -106,8 +106,7 @@ class RecommendationService:
             request.preferences
         )
         explicit_features.update(
-            feature if ":" in feature else f"genre:{feature}"
-            for feature in normalized_preferences
+            feature if ":" in feature else f"genre:{feature}" for feature in normalized_preferences
         )
 
         inferred_feature_counts: Counter[str] = Counter()
@@ -121,9 +120,7 @@ class RecommendationService:
             ).normalized_data.iloc[0]
             user_data["genres"].extend(liked_profile["genres"])
             user_data["artists"].extend(liked_profile["artists"])
-            inferred_feature_counts.update(
-                f"genre:{genre}" for genre in liked_profile["genres"]
-            )
+            inferred_feature_counts.update(f"genre:{genre}" for genre in liked_profile["genres"])
             inferred_feature_counts.update(
                 f"artist:{artist}" for artist in liked_profile["artists"]
             )
@@ -135,9 +132,9 @@ class RecommendationService:
 
         feature_weights = {feature: 1.0 for feature in base_user.preference_features}
         for feature, count in inferred_feature_counts.items():
-            feature_weights[feature] = (
-                1.0 if feature in explicit_features else 0.0
-            ) + min(count * LIKE_FEATURE_WEIGHT, MAX_LIKE_FEATURE_WEIGHT)
+            feature_weights[feature] = (1.0 if feature in explicit_features else 0.0) + min(
+                count * LIKE_FEATURE_WEIGHT, MAX_LIKE_FEATURE_WEIGHT
+            )
 
         processed_user = self.preferences_pipeline.transform(
             user_data,
@@ -157,20 +154,16 @@ class RecommendationService:
         user_features = set(processed_user.preference_features) | explicit_features
         user_features.update(self._interaction_features(request.interactions))
         catalog_features = [
-            set(processed.preference_features)
-            | self._interaction_features(item.interactions)
+            set(processed.preference_features) | self._interaction_features(item.interactions)
             for processed, item in zip(processed_catalog, catalog, strict=True)
         ]
         feature_names = tuple(
             sorted(
-                user_features
-                | {feature for features in catalog_features for feature in features}
+                user_features | {feature for features in catalog_features for feature in features}
             )
         )
         feature_positions = {name: index for index, name in enumerate(feature_names)}
-        user_indices = [
-            feature_positions[name] for name in processed_user.preference_features
-        ]
+        user_indices = [feature_positions[name] for name in processed_user.preference_features]
         user_values = processed_user.preference_matrix.data.astype(float).tolist()
         user_vector = csr_matrix(
             (
@@ -329,8 +322,7 @@ class RecommendationService:
             request.preferences
         )
         features.update(
-            feature if ":" in feature else f"genre:{feature}"
-            for feature in normalized_preferences
+            feature if ":" in feature else f"genre:{feature}" for feature in normalized_preferences
         )
         features.update(self._interaction_features(request.interactions))
         return features

@@ -70,9 +70,6 @@ Los pesos predeterminados se encuentran en `config/weights.yaml`. Se cargan al i
 
 La configuración de logging se realiza en `app/logging_config.py`. Un valor no reconocido utiliza `INFO` como nivel efectivo. El servicio escucha en el puerto indicado por el comando de Uvicorn (8001 en los comandos de este documento y en Docker Compose); el puerto no se lee desde una variable de entorno.
 
-<<<<<<< Updated upstream
-Las canciones con `type: "like"` aportan los géneros y artistas de sus perfiles de catálogo al vector del usuario y luego se excluyen de los resultados. Las señales explícitas pesan 1.0; las características inferidas suman 0.5 por canción distinta marcada con like, hasta un máximo de 2.0 adicionales. El pipeline normaliza y deduplica las características antes de ponderarlas. Si no hay señales musicales, el servicio devuelve los primeros elementos disponibles del catálogo como recomendaciones de descubrimiento; si todos están marcados con like, devuelve una lista vacía.
-=======
 El backend envía los metadatos de canciones con like por separado en
 `liked_items`; este campo no depende de que una canción aparezca en el catálogo
 candidato. Sus géneros y artistas enriquecen el vector del usuario, y sus IDs se
@@ -83,7 +80,6 @@ pipeline normaliza y deduplica las características antes de ponderarlas. Si no
 hay señales musicales, el servicio devuelve los primeros elementos disponibles
 del catálogo como recomendaciones de descubrimiento; si todos están marcados
 con like, devuelve una lista vacía.
->>>>>>> Stashed changes
 
 Ejemplo de petición:
 
@@ -267,7 +263,7 @@ La puntuación es similitud coseno expresada entre 0 y 1. Si el perfil del usuar
 
 ### POST /recommendations/music
 
-Ordena el catálogo proporcionado por el backend según la similitud coseno entre las preferencias del usuario y las características de cada elemento. El catálogo debe incluir al menos un elemento.
+Ordena el catálogo proporcionado por el backend según la similitud coseno entre las preferencias del usuario y las características de cada elemento. El campo `catalog` es obligatorio, pero puede estar vacío; si no hay candidatos, responde HTTP 200 con una lista vacía.
 
 Petición:
 
@@ -298,7 +294,7 @@ Respuesta:
 }
 ```
 
-Si el usuario no tiene preferencias musicales suficientes, devuelve una lista vacía. La razón se construye con los géneros, artistas o canciones que coinciden.
+Si el usuario no tiene preferencias musicales suficientes y el catálogo contiene elementos, devuelve hasta `limit` canciones como sugerencias de descubrimiento. Si no hay candidatos, devuelve una lista vacía. La razón se construye con los géneros, artistas o canciones que coinciden.
 
 ## Cómo funciona el recomendador
 
@@ -398,7 +394,7 @@ ml-service/
 | PowerShell bloquea `Activate.ps1` | Política de ejecución de scripts. | Ejecuta `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` y vuelve a activar el entorno, o usa `.venv\Scripts\activate.bat` en CMD. |
 | Puerto 8001 ocupado | Otro proceso utiliza el puerto. | Identifica el proceso con `netstat -ano | findstr :8001` en Windows o `lsof -i :8001` en macOS/Linux; deténlo o utiliza otro puerto en Uvicorn. |
 | `/ready` responde 503 | El modelo o el pipeline no está inicializado. | Revisa el log de inicio y confirma que la aplicación puede importar sus dependencias. |
-| POST responde 422 | El JSON no cumple el esquema. | Revisa los campos requeridos, IDs positivos, `limit` entre 1 y 50 y que `catalog` no esté vacío para música. |
+| POST responde 422 | El JSON no cumple el esquema. | Revisa los campos requeridos, IDs como cadenas, `limit` entre 1 y 50 y que la petición de música incluya el campo `catalog`. |
 | Docker no publica el servicio | Contenedor detenido, build fallido o puerto ocupado. | Ejecuta `docker compose ps`, `docker compose logs ml-service` y `docker compose up --build ml-service`. |
 | `make test-ml` no se reconoce | GNU Make no está instalado o no está en PATH. | Usa el comando pytest de PowerShell indicado arriba o instala GNU Make. |
 

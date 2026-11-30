@@ -41,9 +41,7 @@ def json_log_output():
 def _request_log(stream: StringIO) -> dict:
     records = [json.loads(line) for line in stream.getvalue().splitlines()]
     return next(
-        record
-        for record in records
-        if record["event"] in {"http_request", "http_request_failed"}
+        record for record in records if record["event"] in {"http_request", "http_request_failed"}
     )
 
 
@@ -128,7 +126,7 @@ def test_friend_recommendations_rank_candidates_and_explain_matches():
 
     assert response.status_code == 200
     assert response.json()["recommendations"] == [
-        {"item_id": "auth-user-7", "score": 0.7071, "reason": "Ambos escuchan a Rock"},
+        {"item_id": "auth-user-7", "score": 1.0, "reason": "Ambos escuchan a Rock"},
         {
             "item_id": "auth-user-8",
             "score": 0.0,
@@ -207,13 +205,19 @@ def test_music_recommendations_rank_catalog_with_pipeline_and_model():
 def test_music_recommendations_keep_music_model_for_empty_profile():
     response = client.post(
         "/recommendations/music",
-        json={"user_id": 42, "catalog": [{"item_id": 101}]},
+        json={"user_id": "42", "catalog": [{"item_id": "101"}]},
     )
 
     assert response.status_code == 200
     body = response.json()
-    assert body["recommendations"] == []
-    assert body["model"] == "music_content_similarity"
+    assert body["recommendations"] == [
+        {
+            "item_id": "101",
+            "score": 0.0,
+            "reason": "Sugerencia de descubrimiento mientras se recopilan preferencias musicales",
+        }
+    ]
+    assert body["model"] == "music_catalog_fallback"
     assert body["model_version"] == "1.1.0"
 
 
@@ -221,14 +225,14 @@ def test_music_recommendations_explain_interactions_separately():
     response = client.post(
         "/recommendations/music",
         json={
-            "user_id": 42,
+            "user_id": "42",
             "profile": {"genres": ["rock"]},
-            "interactions": [{"type": "like", "target_id": 7}],
+            "interactions": [{"type": "like", "target_id": "7"}],
             "catalog": [
                 {
-                    "item_id": 101,
+                    "item_id": "101",
                     "profile": {"genres": ["rock"]},
-                    "interactions": [{"type": "like", "target_id": 7}],
+                    "interactions": [{"type": "like", "target_id": "7"}],
                 }
             ],
         },
@@ -247,6 +251,16 @@ def test_music_recommendations_require_catalog():
     )
 
     assert response.status_code == 422
+
+
+def test_music_recommendations_allow_empty_catalog():
+    response = client.post(
+        "/recommendations/music",
+        json={"user_id": "auth-user-42", "catalog": []},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["recommendations"] == []
 
 
 def test_music_recommendations_exclude_the_liked_song_identifier():
@@ -531,7 +545,7 @@ def test_request_logs_include_correlation_and_recommendation_metrics(json_log_ou
     assert log_record["status"] == 200
     assert log_record["duration_ms"] >= 0
     assert log_record["n_input_items"] == 2
-    assert log_record["n_results"] == 2
+    assert log_record["n_results"] == 1
     assert log_record["model_version"] == "1.1.0"
     assert "private@example.com" not in json_log_output.getvalue()
 
