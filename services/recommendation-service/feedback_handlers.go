@@ -16,7 +16,8 @@ import (
 )
 
 type recommendationFeedbackRequest struct {
- RecommendationType string `json:"recommendation_type"`
+ ItemType string `json:"item_type"`
+ Feedback string `json:"feedback"`
  ItemID string `json:"item_id"`
 }
 
@@ -31,12 +32,13 @@ func recommendationFeedbackCollectionHandler(service *services.RecommendationSer
   var payload recommendationFeedbackRequest
   if err:=decoder.Decode(&payload);err!=nil { writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid feedback payload"}); return }
   if err:=decoder.Decode(&struct{}{});!errors.Is(err,io.EOF) { writeJSON(w,http.StatusBadRequest,map[string]string{"error":"request must contain one JSON object"}); return }
-  payload.RecommendationType=strings.ToLower(strings.TrimSpace(payload.RecommendationType))
+  payload.ItemType=strings.ToLower(strings.TrimSpace(payload.ItemType))
+  payload.Feedback=strings.ToLower(strings.TrimSpace(payload.Feedback))
   payload.ItemID=strings.TrimSpace(payload.ItemID)
-  if (payload.RecommendationType!="music"&&payload.RecommendationType!="user")||payload.ItemID==""||len(payload.ItemID)>64||strings.ContainsRune(payload.ItemID,0) {
+  if (payload.ItemType!="artist"&&payload.ItemType!="song"&&payload.ItemType!="user")||payload.Feedback!="not_interested"||payload.ItemID==""||len(payload.ItemID)>64||strings.ContainsRune(payload.ItemID,0) {
    writeJSON(w,http.StatusBadRequest,map[string]string{"error":"recommendation_type or item_id is invalid"}); return
   }
-  feedback,err:=service.RecordRecommendationFeedback(r.Context(),userID,payload.RecommendationType,payload.ItemID)
+  feedback,err:=service.RecordRecommendationFeedback(r.Context(),userID,payload.ItemType,payload.ItemID,payload.Feedback)
   if err!=nil { writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"could not save recommendation feedback"}); return }
   writeJSON(w,http.StatusCreated,feedback)
  }
