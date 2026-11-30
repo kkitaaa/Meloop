@@ -87,17 +87,27 @@ func (m *memoryPostRepo) GetPostAuthorID(_ context.Context, postID string) (stri
 
 func (m *memoryPostRepo) GetPostByIDExcluding(ctx context.Context, postID, requesterID string, excludedAuthorIDs []string) (*repositories.Post, error) {
 	p, err := m.GetPostByID(ctx, postID, requesterID)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	for _, excludedID := range excludedAuthorIDs {
-		if p.AuthorID == excludedID { return nil, repositories.ErrPostNotFound }
+		if p.AuthorID == excludedID {
+			return nil, repositories.ErrPostNotFound
+		}
 	}
 	return p, nil
 }
-func (m *memoryPostRepo) GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) { return []repositories.Post{}, nil }
-func (m *memoryPostRepo) SavePost(context.Context, string, string) error { return nil }
+func (m *memoryPostRepo) GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) {
+	return []repositories.Post{}, nil
+}
+func (m *memoryPostRepo) SavePost(context.Context, string, string) error   { return nil }
 func (m *memoryPostRepo) UnsavePost(context.Context, string, string) error { return nil }
-func (m *memoryPostRepo) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) { return []string{}, nil }
-func (m *memoryPostRepo) GetSavedPosts(context.Context, string, []string, int, int) ([]repositories.Post, error) { return []repositories.Post{}, nil }
+func (m *memoryPostRepo) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
+	return []string{}, nil
+}
+func (m *memoryPostRepo) GetSavedPosts(context.Context, string, []string, int, int) ([]repositories.Post, error) {
+	return []repositories.Post{}, nil
+}
 
 func (m *memoryPostRepo) GetPostsByAuthor(ctx context.Context, authorID string, requesterID string, limit int, offset int) ([]repositories.Post, error) {
 	return []repositories.Post{}, nil

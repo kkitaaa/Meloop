@@ -824,7 +824,6 @@ func (r *SQLPostRepository) GetSavedPosts(ctx context.Context, userID string, ex
 	return posts, nil
 }
 
-
 // AddLike inserta una interacción de tipo 'like' validando que no exista previamente (RF-20)
 func (r *SQLPostRepository) AddLike(ctx context.Context, postID string, userID string) error {
 	tx, err := r.db.BeginTx(ctx, nil)

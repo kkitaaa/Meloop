@@ -54,12 +54,20 @@ func (r *stubPostRepo) DeletePost(_ context.Context, postID, authorID string) (s
 func (r *stubPostRepo) GetPostByID(_ context.Context, _, _ string) (*repositories.Post, error) {
 	return nil, nil
 }
-func (r *stubPostRepo) GetPostByIDExcluding(_ context.Context, _, _ string, _ []string) (*repositories.Post, error) { return nil, nil }
-func (r *stubPostRepo) GetPostsByAuthorExcluding(_ context.Context, _, _ string, _, _ int, _ []string) ([]repositories.Post, error) { return nil, nil }
-func (r *stubPostRepo) SavePost(context.Context, string, string) error { return nil }
+func (r *stubPostRepo) GetPostByIDExcluding(_ context.Context, _, _ string, _ []string) (*repositories.Post, error) {
+	return nil, nil
+}
+func (r *stubPostRepo) GetPostsByAuthorExcluding(_ context.Context, _, _ string, _, _ int, _ []string) ([]repositories.Post, error) {
+	return nil, nil
+}
+func (r *stubPostRepo) SavePost(context.Context, string, string) error   { return nil }
 func (r *stubPostRepo) UnsavePost(context.Context, string, string) error { return nil }
-func (r *stubPostRepo) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) { return []string{}, nil }
-func (r *stubPostRepo) GetSavedPosts(context.Context, string, []string, int, int) ([]repositories.Post, error) { return []repositories.Post{}, nil }
+func (r *stubPostRepo) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
+	return []string{}, nil
+}
+func (r *stubPostRepo) GetSavedPosts(context.Context, string, []string, int, int) ([]repositories.Post, error) {
+	return []repositories.Post{}, nil
+}
 func (r *stubPostRepo) GetPostAuthorID(_ context.Context, postID string) (string, error) {
 	post, ok := r.posts[postID]
 	if !ok {

@@ -25,7 +25,6 @@ func NewInteractionController(service ...*services.PostService) *InteractionCont
 	return controller
 }
 
-
 // SavePost permite al usuario guardar una publicación (RF-23)
 func (ctrl *InteractionController) SavePost(c *gin.Context) {
 	userID := c.GetString("userID")

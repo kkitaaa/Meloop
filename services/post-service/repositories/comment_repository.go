@@ -206,7 +206,6 @@ func (r *PostgresCommentRepository) GetThreadedComments(postID string, cursor ti
 	return comments, err
 }
 
-
 func (r *PostgresCommentRepository) ListCommentAuthorIDs(postID string) ([]string, error) {
 	var authorIDs []string
 	err := r.db.Model(&models.Comment{}).

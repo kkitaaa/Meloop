@@ -97,17 +97,27 @@ func (r *fakePostRepo) GetPostAuthorID(_ context.Context, postID string) (string
 
 func (r *fakePostRepo) GetPostByIDExcluding(ctx context.Context, postID, requesterID string, excludedAuthorIDs []string) (*repositories.Post, error) {
 	p, err := r.GetPostByID(ctx, postID, requesterID)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	for _, excludedID := range excludedAuthorIDs {
-		if p.AuthorID == excludedID { return nil, repositories.ErrPostNotFound }
+		if p.AuthorID == excludedID {
+			return nil, repositories.ErrPostNotFound
+		}
 	}
 	return p, nil
 }
-func (r *fakePostRepo) GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) { return []repositories.Post{}, nil }
-func (r *fakePostRepo) SavePost(context.Context, string, string) error { return nil }
+func (r *fakePostRepo) GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) {
+	return []repositories.Post{}, nil
+}
+func (r *fakePostRepo) SavePost(context.Context, string, string) error   { return nil }
 func (r *fakePostRepo) UnsavePost(context.Context, string, string) error { return nil }
-func (r *fakePostRepo) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) { return []string{}, nil }
-func (r *fakePostRepo) GetSavedPosts(context.Context, string, []string, int, int) ([]repositories.Post, error) { return []repositories.Post{}, nil }
+func (r *fakePostRepo) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
+	return []string{}, nil
+}
+func (r *fakePostRepo) GetSavedPosts(context.Context, string, []string, int, int) ([]repositories.Post, error) {
+	return []repositories.Post{}, nil
+}
 
 func (r *fakePostRepo) GetPostsByAuthor(ctx context.Context, authorID, requesterID string, limit, offset int) ([]repositories.Post, error) {
 	return []repositories.Post{}, nil
