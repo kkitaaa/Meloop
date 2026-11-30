@@ -27,8 +27,6 @@ type friendshipValidator interface {
 	ValidateFriendship(context.Context, string, string) error
 }
 
-func NewFriendshipController(service services.FriendshipService) *FriendshipController {
-	return &FriendshipController{service: service}
 const interactionUnavailable = "Interacción no disponible"
 
 func NewFriendshipController(service services.FriendshipService, avatarResolver ...AvatarResolver) *FriendshipController {
