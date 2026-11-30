@@ -1,6 +1,8 @@
 package repositories
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"time"
 
@@ -10,9 +12,18 @@ import (
 
 type CommentRepository interface {
 	Create(comment models.Comment) (models.Comment, error)
+	CreateWithOutbox(comment models.Comment, buildOutbox OutboxBuilder) (models.Comment, error)
 	GetThreadedComments(postID string, cursor time.Time, limit int, excludedUserIDs []string) ([]models.Comment, error)
-	GetCommentAuthorID(commentID string) (string, error)
+	GetPostAuthorID(postID string) (string, error)
+	GetCommentAuthorID(postID, commentID string) (string, error)
+	Delete(postID, commentID, authorID string) error
+	ListCommentAuthorIDs(postID string) ([]string, error)
+	ListPendingOutbox(context.Context, int) ([]models.OutboxEvent, error)
+	MarkOutboxPublished(context.Context, string) error
+	RecordOutboxFailure(context.Context, string, string) error
 }
+
+type OutboxBuilder func(models.Comment) (models.OutboxEvent, error)
 
 var ErrCommentNotFound = errors.New("comment not found")
 
@@ -26,6 +37,26 @@ func NewPostgresCommentRepository(db *gorm.DB) *PostgresCommentRepository {
 
 func (r *PostgresCommentRepository) Create(comment models.Comment) (models.Comment, error) {
 	if err := r.db.Create(&comment).Error; err != nil {
+		return models.Comment{}, err
+	}
+	return comment, nil
+}
+
+func (r *PostgresCommentRepository) CreateWithOutbox(comment models.Comment, buildOutbox OutboxBuilder) (models.Comment, error) {
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&comment).Error; err != nil {
+			return err
+		}
+		if buildOutbox == nil {
+			return nil
+		}
+		event, err := buildOutbox(comment)
+		if err != nil {
+			return err
+		}
+		return tx.Create(&event).Error
+	})
+	if err != nil {
 		return models.Comment{}, err
 	}
 	return comment, nil
@@ -61,9 +92,21 @@ func (r *PostgresCommentRepository) GetThreadedComments(postID string, cursor ti
 	return comments, err
 }
 
-func (r *PostgresCommentRepository) GetCommentAuthorID(commentID string) (string, error) {
+func (r *PostgresCommentRepository) GetPostAuthorID(postID string) (string, error) {
+	var authorID string
+	err := r.db.Table("publicacion").Select("id_usuario").Where("id_publicacion = ? AND deleted_at IS NULL", postID).Scan(&authorID).Error
+	if err != nil {
+		return "", err
+	}
+	if authorID == "" {
+		return "", sql.ErrNoRows
+	}
+	return authorID, nil
+}
+
+func (r *PostgresCommentRepository) GetCommentAuthorID(postID, commentID string) (string, error) {
 	var comment models.Comment
-	err := r.db.Select("id_usuario").Where("id_comentario = ? AND deleted_at IS NULL", commentID).First(&comment).Error
+	err := r.db.Select("id_usuario").Where("id_comentario = ? AND id_publicacion = ? AND deleted_at IS NULL", commentID, postID).First(&comment).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", ErrCommentNotFound
 	}
@@ -71,4 +114,51 @@ func (r *PostgresCommentRepository) GetCommentAuthorID(commentID string) (string
 		return "", err
 	}
 	return comment.AuthorID, nil
+}
+
+func (r *PostgresCommentRepository) Delete(postID, commentID, authorID string) error {
+	result := r.db.Model(&models.Comment{}).
+		Where("id_publicacion = ? AND id_comentario = ? AND id_usuario = ? AND deleted_at IS NULL", postID, commentID, authorID).
+		Update("deleted_at", time.Now().UTC())
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrCommentNotFound
+	}
+	return nil
+}
+
+func (r *PostgresCommentRepository) ListCommentAuthorIDs(postID string) ([]string, error) {
+	var authorIDs []string
+	err := r.db.Model(&models.Comment{}).
+		Where("id_publicacion = ? AND deleted_at IS NULL", postID).
+		Distinct().Pluck("id_usuario", &authorIDs).Error
+	if err != nil {
+		return nil, err
+	}
+	if authorIDs == nil {
+		authorIDs = []string{}
+	}
+	return authorIDs, nil
+}
+
+func (r *PostgresCommentRepository) ListPendingOutbox(ctx context.Context, limit int) ([]models.OutboxEvent, error) {
+	var events []models.OutboxEvent
+	err := r.db.WithContext(ctx).
+		Where("fecha_publicacion IS NULL AND proximo_intento <= ?", time.Now().UTC()).
+		Order("fecha_creacion ASC").Limit(limit).Find(&events).Error
+	return events, err
+}
+
+func (r *PostgresCommentRepository) MarkOutboxPublished(ctx context.Context, eventID string) error {
+	now := time.Now().UTC()
+	return r.db.WithContext(ctx).Model(&models.OutboxEvent{}).
+		Where("id_evento = ?", eventID).Update("fecha_publicacion", now).Error
+}
+
+func (r *PostgresCommentRepository) RecordOutboxFailure(ctx context.Context, eventID, message string) error {
+	return r.db.WithContext(ctx).Model(&models.OutboxEvent{}).
+		Where("id_evento = ?", eventID).
+		Updates(map[string]any{"intentos": gorm.Expr("intentos + 1"), "ultimo_error": message, "proximo_intento": time.Now().UTC().Add(time.Minute)}).Error
 }

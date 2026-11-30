@@ -10,6 +10,10 @@ type BlockedUsersProvider interface {
 	BlockedWith(ctx context.Context, userID string, candidateIDs []string) ([]string, error)
 }
 
+type FreshBlockedUsersProvider interface {
+	BlockedWithFresh(ctx context.Context, userID string, candidateIDs []string) ([]string, error)
+}
+
 type blockedCandidatesProvider interface {
 	GetBlockedCandidateIDs(ctx context.Context, userID string, candidateIDs []string) ([]string, error)
 }
@@ -23,6 +27,14 @@ func NewSocialBlockedUsers(social blockedCandidatesProvider) *SocialBlockedUsers
 }
 
 func (s *SocialBlockedUsers) BlockedWith(ctx context.Context, userID string, candidateIDs []string) ([]string, error) {
+	return s.blockedWith(ctx, userID, candidateIDs)
+}
+
+func (s *SocialBlockedUsers) BlockedWithFresh(ctx context.Context, userID string, candidateIDs []string) ([]string, error) {
+	return s.blockedWith(ctx, userID, candidateIDs)
+}
+
+func (s *SocialBlockedUsers) blockedWith(ctx context.Context, userID string, candidateIDs []string) ([]string, error) {
 	if userID == "" || s == nil || s.social == nil {
 		return nil, errors.New("blocked users provider is not configured")
 	}

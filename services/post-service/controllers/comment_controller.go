@@ -108,7 +108,7 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 		writeCommentAccessError(c, err)
 		return
 	}
-	commentAuthorID, err := controller.service.GetCommentAuthorID(commentID)
+	commentAuthorID, err := controller.service.GetCommentAuthorID(postID, commentID)
 	if err != nil {
 		if errors.Is(err, repositories.ErrCommentNotFound) {
 			httpresponse.NotFoundGin(c, "Comentario no encontrado")
@@ -159,6 +159,35 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 }
 
 // GetComments maneja la obtención del listado paginado y anidado
+func (controller *CommentController) DeleteComment(c *gin.Context) {
+	if !controller.ready(c) {
+		return
+	}
+	postID, commentID, authorID := c.Param("id"), c.Param("commentId"), c.GetString("userID")
+	if authorID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
+		return
+	}
+	if err := controller.postAccess.EnsureCanInteract(c.Request.Context(), authorID, postID); err != nil {
+		writeCommentAccessError(c, err)
+		return
+	}
+	commentAuthorID, err := controller.service.GetCommentAuthorID(postID, commentID)
+	if err != nil {
+		writeCommentAccessError(c, err)
+		return
+	}
+	if commentAuthorID != authorID {
+		httpresponse.ForbiddenGin(c, "No tienes permisos para eliminar este comentario")
+		return
+	}
+	if err := controller.service.DeleteComment(postID, commentID, authorID); err != nil {
+		writeCommentAccessError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (controller *CommentController) GetComments(c *gin.Context) {
 	if !controller.ready(c) {
 		return
@@ -182,7 +211,12 @@ func (controller *CommentController) GetComments(c *gin.Context) {
 	}
 
 	// 2. Obtener lista de usuarios excluidos (bloqueados o inactivos)
-	excludedUserIDs, err := controller.blockedUsers.BlockedWith(c.Request.Context(), requestingUserID)
+	commentAuthors, err := controller.service.ListCommentAuthorIDs(postID)
+	if err != nil {
+		httpresponse.InternalErrorGin(c)
+		return
+	}
+	excludedUserIDs, err := controller.blockedUsers.BlockedWith(c.Request.Context(), requestingUserID, commentAuthors)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudieron cargar los bloqueos"})
 		return

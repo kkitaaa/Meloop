@@ -37,9 +37,9 @@ func (s *ModerationContentService) GetContent(ctx context.Context, contentType, 
 	}
 	var blocked []string
 	if provider, ok := s.blockedUsers.(FreshBlockedUsersProvider); ok {
-		blocked, err = provider.BlockedWithFresh(ctx, viewerID)
+		blocked, err = provider.BlockedWithFresh(ctx, viewerID, []string{content.AuthorID, content.ParentAuthorID})
 	} else {
-		blocked, err = s.blockedUsers.BlockedWith(ctx, viewerID)
+		blocked, err = s.blockedUsers.BlockedWith(ctx, viewerID, []string{content.AuthorID, content.ParentAuthorID})
 	}
 	if err != nil {
 		return models.ModerationContent{}, fmt.Errorf("load viewer blocks for moderation content: %w", err)

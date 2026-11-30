@@ -11,6 +11,11 @@ import (
 	"time"
 )
 
+var (
+	ErrSharingUnavailable = errors.New("post sharing is unavailable")
+	ErrNotFriend          = errors.New("recipient is not an eligible friend")
+)
+
 type HTTPFriendshipValidator struct {
 	baseURL string
 	client  *http.Client

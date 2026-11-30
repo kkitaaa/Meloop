@@ -112,8 +112,16 @@ func main() {
 	recommendationTimeout := feedTimeout("FEED_RECOMMENDATION_TIMEOUT", 50*time.Millisecond)
 	authTimeout := feedTimeout("AUTH_SERVICE_TIMEOUT", 5*time.Second)
 	socialClient := services.NewSocialFeedClient(socialServiceURL, socialTimeout)
-	blockedUsers := services.NewRedisBlockedUsers(redisClient, postRepo, socialClient)
+	blockedUsers := services.NewSocialBlockedUsers(socialClient)
 	postService := services.NewPostService(postRepo, blockedUsers)
+	chatServiceURL := os.Getenv("CHAT_SERVICE_URL")
+	if chatServiceURL == "" {
+		chatServiceURL = "http://localhost:8088"
+	}
+	postService.ConfigureSharing(
+		services.NewHTTPFriendshipValidator(socialServiceURL, socialTimeout),
+		services.NewHTTPPostShareSender(chatServiceURL, os.Getenv("CHAT_SERVICE_INTERNAL_TOKEN"), socialTimeout),
+	)
 	likeController := controllers.NewLikeController(likeService, postService)
 	commentController := controllers.NewCommentController(commentService, postService, blockedUsers)
 	postController := controllers.NewPostController(postService)
@@ -136,8 +144,7 @@ func main() {
 	authMiddleware := controllers.AuthRequired(services.NewHTTPFeedIdentityVerifier(authServiceURL, authTimeout))
 
 	// Rutas de módulos (Mezclado: con middleware de tu rama y likeController de la rama main)
-	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, minioClient)
-	routes.SetupInteractionRoutes(router, controllers.NewInteractionController(postService), authMiddleware)
+	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, controllers.NewInteractionController(postService), minioClient)
 	routes.SetupInternalContentRoutes(router, moderationContentController, os.Getenv("POST_SERVICE_INTERNAL_TOKEN"))
 
 	// Nota: Tu puerto actual en este archivo es 8084

@@ -56,8 +56,14 @@ type PostRepository interface {
 }
 
 type PostService struct {
-	repo         PostRepository
-	blockedUsers BlockedUsersProvider
+	repo                PostRepository
+	blockedUsers        BlockedUsersProvider
+	friendshipValidator interface {
+		ValidateFriendship(context.Context, string, string, string) error
+	}
+	postShareSender interface {
+		SendPostShare(context.Context, string, string, string) (string, error)
+	}
 }
 
 func NewPostService(repo PostRepository, blockedUsers ...BlockedUsersProvider) *PostService {
@@ -155,7 +161,7 @@ func (s *PostService) EnsureCanInteract(ctx context.Context, userID, postID stri
 }
 
 func (s *PostService) EnsureCanInteractWithUser(ctx context.Context, userID, targetUserID string) error {
-	blocked, err := s.blockedWithFresh(ctx, userID)
+	blocked, err := s.blockedWithFresh(ctx, userID, []string{targetUserID})
 	if err != nil {
 		return err
 	}
@@ -203,25 +209,54 @@ func (s *PostService) GetSavedPosts(ctx context.Context, userID string, limit, o
 	return posts, hasMore, nil
 }
 
-func (s *PostService) SharePost(ctx context.Context, userID, postID string) error {
-	return s.EnsureCanInteract(ctx, userID, postID)
+func (s *PostService) ConfigureSharing(validator interface {
+	ValidateFriendship(context.Context, string, string, string) error
+}, sender interface {
+	SendPostShare(context.Context, string, string, string) (string, error)
+}) {
+	s.friendshipValidator = validator
+	s.postShareSender = sender
 }
 
-func (s *PostService) blockedWith(ctx context.Context, userID string) ([]string, error) {
+func (s *PostService) SharePost(ctx context.Context, userID, postID, friendID, authorization string) (string, error) {
+	if err := s.EnsureCanInteract(ctx, userID, postID); err != nil {
+		return "", err
+	}
+	if err := s.EnsureCanInteractWithUser(ctx, userID, friendID); err != nil {
+		return "", err
+	}
+	if s.friendshipValidator == nil || s.postShareSender == nil {
+		return "", ErrSharingUnavailable
+	}
+	if err := s.friendshipValidator.ValidateFriendship(ctx, userID, friendID, authorization); err != nil {
+		return "", err
+	}
+	return s.postShareSender.SendPostShare(ctx, userID, friendID, postID)
+}
+
+func (s *PostService) blockedWith(ctx context.Context, userID string, candidates ...[]string) ([]string, error) {
 	if s.blockedUsers == nil {
 		return nil, errors.New("blocked users provider is not configured")
 	}
-	return s.blockedUsers.BlockedWith(ctx, userID)
+	var candidateIDs []string
+	if len(candidates) > 0 {
+		candidateIDs = candidates[0]
+	}
+	return s.blockedUsers.BlockedWith(ctx, userID, candidateIDs)
 }
 
-func (s *PostService) blockedWithFresh(ctx context.Context, userID string) ([]string, error) {
+func (s *PostService) blockedWithFresh(ctx context.Context, userID string, candidates ...[]string) ([]string, error) {
 	if s.blockedUsers == nil {
 		return nil, errors.New("blocked users provider is not configured")
+	}
+	var candidateIDs []string
+	if len(candidates) > 0 {
+		candidateIDs = candidates[0]
 	}
 	if provider, ok := s.blockedUsers.(FreshBlockedUsersProvider); ok {
-		return provider.BlockedWithFresh(ctx, userID)
+		return provider.BlockedWithFresh(ctx, userID, candidateIDs)
 	}
-	return s.blockedUsers.BlockedWith(ctx, userID)
+	return s.blockedUsers.BlockedWith(ctx, userID, candidateIDs)
 }
 
 // RF-20: Quitar Me gusta

@@ -11,9 +11,10 @@ import (
 )
 
 var (
-	ErrAlreadyLiked = errors.New("el usuario ya dio me gusta a esta publicación")
-	ErrPostNotFound = errors.New("publicación no encontrada")
-	ErrUnauthorized = errors.New("no tienes permisos para modificar esta publicación")
+	ErrAlreadyLiked      = errors.New("el usuario ya dio me gusta a esta publicación")
+	ErrPostNotFound      = errors.New("publicación no encontrada")
+	ErrUnauthorized      = errors.New("no tienes permisos para modificar esta publicación")
+	ErrSavedPostNotFound = errors.New("publicación no guardada")
 )
 
 // Post representa una publicación basada estrictamente en el MER
@@ -341,12 +342,19 @@ func (r *SQLPostRepository) SavePost(ctx context.Context, userID, postID string)
 }
 
 func (r *SQLPostRepository) UnsavePost(ctx context.Context, userID, postID string) error {
-	_, err := r.db.ExecContext(ctx, `
+	result, err := r.db.ExecContext(ctx, `
 		DELETE FROM interaccion
 		WHERE id_usuario = $1 AND id_publicacion = $2 AND LOWER(tipo) = 'save'
 	`, userID, postID)
 	if err != nil {
 		return fmt.Errorf("unsave post: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check unsaved post: %w", err)
+	}
+	if rows == 0 {
+		return ErrSavedPostNotFound
 	}
 	return nil
 }
