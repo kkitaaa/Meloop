@@ -71,13 +71,19 @@ class RecommendationService:
     def generate_music_recommendations(
         self, request: MusicRecommendationRequest
     ) -> RecommendationResponse:
-        liked_items = {
+        liked_ids = {
             interaction.target_id
             for interaction in request.interactions
             if interaction.type == "like"
         }
-        liked_items.update(item.item_id for item in request.liked_items)
-        catalog = [item for item in request.catalog if item.item_id not in liked_items]
+        liked_ids.update(item.item_id for item in request.liked_items)
+
+        liked_profiles: dict[str, MusicCatalogItem] = {}
+        for item in [*request.liked_items, *request.catalog]:
+            if item.item_id in liked_ids:
+                liked_profiles.setdefault(item.item_id, item)
+
+        catalog = [item for item in request.catalog if item.item_id not in liked_ids]
         if not catalog:
             return RecommendationResponse(
                 user_id=request.user_id,
@@ -85,81 +91,99 @@ class RecommendationService:
                 model="music_content_similarity",
                 model_version=self.model.version,
                 interaction_count=len(request.interactions),
+                meta=self._metadata(),
             )
 
         user_data = self._profile_data(
-            [*request.profile.genres, *request.preferences],
+            request.profile.genres,
             request.profile.artists,
             request.profile.songs,
         )
         user_data["user_id"] = request.user_id
         base_user = self.preferences_pipeline.transform(user_data)
         explicit_features = set(base_user.preference_features)
-        explicit_features.update(
-            self.preferences_pipeline.normalize_preference_features(request.preferences)
+        normalized_preferences = self.preferences_pipeline.normalize_preference_features(
+            request.preferences
         )
+        explicit_features.update(
+            feature if ":" in feature else f"genre:{feature}"
+            for feature in normalized_preferences
+        )
+
         inferred_feature_counts: Counter[str] = Counter()
-        seen_liked_items: set[str] = set()
-        for item in request.liked_items:
-            if item.item_id in seen_liked_items:
-                continue
-            seen_liked_items.add(item.item_id)
+        for item in liked_profiles.values():
             liked_profile = self.preferences_pipeline.transform(
-                self._profile_data(item.profile.genres, item.profile.artists, item.profile.songs)
+                self._profile_data(
+                    item.profile.genres,
+                    item.profile.artists,
+                    item.profile.songs,
+                )
             ).normalized_data.iloc[0]
             user_data["genres"].extend(liked_profile["genres"])
             user_data["artists"].extend(liked_profile["artists"])
-            inferred_feature_counts.update(f"genre:{genre}" for genre in liked_profile["genres"])
+            inferred_feature_counts.update(
+                f"genre:{genre}" for genre in liked_profile["genres"]
+            )
             inferred_feature_counts.update(
                 f"artist:{artist}" for artist in liked_profile["artists"]
             )
-        preference_features = explicit_features | set(inferred_feature_counts)
-        feature_weights = {feature: 1.0 for feature in explicit_features}
-        feature_weights.update(
-            {
-                feature: min(count * 0.5, 2.0)
-                for feature, count in inferred_feature_counts.items()
-                if feature not in explicit_features
-            }
-        )
-            )
 
-        processed_user = self.preferences_pipeline.transform(user_data)
-        preference_features = set(processed_user.preference_features) | explicit_features
+        processed_base = self.preferences_pipeline.transform(user_data)
+        preference_features = set(processed_base.preference_features) | explicit_features
         if not preference_features:
             return self._catalog_fallback(request, catalog)
 
         feature_weights = {feature: 1.0 for feature in base_user.preference_features}
         for feature, count in inferred_feature_counts.items():
-            feature_weights[feature] = (1.0 if feature in explicit_features else 0.0) + min(
-                count * LIKE_FEATURE_WEIGHT, MAX_LIKE_FEATURE_WEIGHT
-            )
+            feature_weights[feature] = (
+                1.0 if feature in explicit_features else 0.0
+            ) + min(count * LIKE_FEATURE_WEIGHT, MAX_LIKE_FEATURE_WEIGHT)
+
         processed_user = self.preferences_pipeline.transform(
-            user_data, preference_weights=feature_weights
+            user_data,
+            preference_weights=feature_weights,
         )
         processed_catalog = [
             self.preferences_pipeline.transform(
-                self._profile_data(item.profile.genres, item.profile.artists, item.profile.songs)
+                self._profile_data(
+                    item.profile.genres,
+                    item.profile.artists,
+                    item.profile.songs,
+                )
             )
             for item in catalog
         ]
-        user_features = set(processed_user.preference_features)
+
+        user_features = set(processed_user.preference_features) | explicit_features
         user_features.update(self._interaction_features(request.interactions))
         catalog_features = [
-            set(processed.preference_features) | self._interaction_features(item.interactions)
-            for processed, item in zip(processed_catalog, request.catalog, strict=True)
+            set(processed.preference_features)
+            | self._interaction_features(item.interactions)
+            for processed, item in zip(processed_catalog, catalog, strict=True)
         ]
         feature_names = tuple(
             sorted(
-                preference_features
-                | {feature for item in processed_catalog for feature in item.preference_features}
+                user_features
+                | {feature for features in catalog_features for feature in features}
             )
         )
-        user_vector = self._align_vector(
-            processed_user.preference_matrix, processed_user.preference_features, feature_names
+        feature_positions = {name: index for index, name in enumerate(feature_names)}
+        user_indices = [
+            feature_positions[name] for name in processed_user.preference_features
+        ]
+        user_values = processed_user.preference_matrix.data.astype(float).tolist()
+        user_vector = csr_matrix(
+            (
+                user_values,
+                ([0] * len(user_indices), user_indices),
+            ),
+            shape=(1, len(feature_names)),
         )
-        for feature in preference_features - set(processed_user.preference_features):
-            user_vector[0, feature_names.index(feature)] = feature_weights.get(feature, 1.0)
+        for feature in explicit_features - set(processed_user.preference_features):
+            user_vector[0, feature_positions[feature]] = 1.0
+        for feature in self._interaction_features(request.interactions):
+            user_vector[0, feature_positions[feature]] = 1.0
+
         catalog_vectors = vstack(
             [self._build_vector(features, feature_names) for features in catalog_features]
         )
@@ -168,11 +192,12 @@ class RecommendationService:
             catalog_vectors,
             [item.item_id for item in catalog],
             feature_names,
-            request.limit,
+            len(catalog),
         )
-        ranked = tuple(item for item in ranked if item.score > 0.0)
+        ranked = [item for item in ranked if item.score > 0.0][: request.limit]
         if not ranked:
             return self._catalog_fallback(request, catalog)
+
         return RecommendationResponse(
             user_id=request.user_id,
             recommendations=[
@@ -205,6 +230,7 @@ class RecommendationService:
             model="music_catalog_fallback",
             model_version=self.model.version,
             interaction_count=len(request.interactions),
+            meta=self._metadata(),
         )
 
     def generate(self, request: RecommendationRequest) -> RecommendationResponse:
@@ -293,31 +319,25 @@ class RecommendationService:
             meta=self._metadata(),
         )
 
-<<<<<<< Updated upstream
-    @staticmethod
-    def _profile_features(request: RecommendationRequest) -> set[str]:
-        features = RecommendationService._features(
+    def _profile_features(self, request: RecommendationRequest) -> set[str]:
+        features = self._features(
             request.profile.genres,
             request.profile.artists,
             request.profile.songs,
+        )
+        normalized_preferences = self.preferences_pipeline.normalize_preference_features(
+            request.preferences
         )
         features.update(
-            f"genre:{value.casefold().strip()}" for value in request.preferences if value.strip()
+            feature if ":" in feature else f"genre:{feature}"
+            for feature in normalized_preferences
         )
-        features.update(RecommendationService._interaction_features(request.interactions))
+        features.update(self._interaction_features(request.interactions))
         return features
-=======
-    def _profile_features(self, request: RecommendationRequest) -> set[str]:
-        return RecommendationService._features(
-            request.profile.genres,
-            request.profile.artists,
-            request.profile.songs,
-        ) | self.preferences_pipeline.normalize_preference_features(request.preferences)
->>>>>>> Stashed changes
 
     @staticmethod
     def _profile_data(genres: list[str], artists: list[str], songs: list[str]) -> dict:
-        return {"genres": genres, "artists": artists, "songs": songs}
+        return {"genres": list(genres), "artists": list(artists), "songs": list(songs)}
 
     @staticmethod
     def _build_vector(features: set[str], feature_names: list[str] | tuple[str, ...]) -> csr_matrix:
