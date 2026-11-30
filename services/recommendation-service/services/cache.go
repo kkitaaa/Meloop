@@ -1,7 +1,8 @@
 package services
 
 import (
-	"fmt"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,12 +50,14 @@ func (cache *RecommendationCache) Delete(key string) {
 }
 
 func (cache *RecommendationCache) InvalidateUser(userID int) {
+	cache.InvalidateUserID(strconv.Itoa(userID))
+}
+
+func (cache *RecommendationCache) InvalidateUserID(userID string) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
+	prefix := "user:" + strings.TrimSpace(userID) + ":"
 	for key := range cache.entries {
-		var cachedUserID int
-		if _, err := fmt.Sscanf(key, "user:%d:", &cachedUserID); err == nil && cachedUserID == userID {
-			delete(cache.entries, key)
-		}
+		if strings.HasPrefix(key, prefix) { delete(cache.entries, key) }
 	}
 }
