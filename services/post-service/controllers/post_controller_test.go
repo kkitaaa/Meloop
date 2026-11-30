@@ -71,6 +71,14 @@ func (m *memoryPostRepo) GetPostByID(ctx context.Context, postID string, request
 	return &p, nil
 }
 
+func (m *memoryPostRepo) GetPostAuthorID(_ context.Context, postID string) (string, error) {
+	p, ok := m.posts[postID]
+	if !ok {
+		return "", repositories.ErrPostNotFound
+	}
+	return p.AuthorID, nil
+}
+
 func (m *memoryPostRepo) GetPostsByAuthor(ctx context.Context, authorID string, requesterID string, limit int, offset int) ([]repositories.Post, error) {
 	return []repositories.Post{}, nil
 }
