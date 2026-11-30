@@ -32,6 +32,31 @@ spec:
               value: redis://redis:6379
             - name: SESSION_TTL_HOURS
               value: "24"
+            - name: AUTH_LOGIN_MAX_ACCOUNT_FAILURES
+              valueFrom:
+                configMapKeyRef:
+                  name: meloop-config
+                  key: AUTH_LOGIN_MAX_ACCOUNT_FAILURES
+            - name: AUTH_LOGIN_MAX_IP_FAILURES
+              valueFrom:
+                configMapKeyRef:
+                  name: meloop-config
+                  key: AUTH_LOGIN_MAX_IP_FAILURES
+            - name: AUTH_LOGIN_WINDOW_MINUTES
+              valueFrom:
+                configMapKeyRef:
+                  name: meloop-config
+                  key: AUTH_LOGIN_WINDOW_MINUTES
+            - name: AUTH_LOGIN_BLOCK_MINUTES
+              valueFrom:
+                configMapKeyRef:
+                  name: meloop-config
+                  key: AUTH_LOGIN_BLOCK_MINUTES
+            - name: INTERNAL_GATEWAY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: meloop-secrets
+                  key: INTERNAL_GATEWAY_TOKEN
           readinessProbe:
             tcpSocket:
               port: http

@@ -1,38 +1,32 @@
 package controllers
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/meloop/post-service/client"
+	"github.com/meloop/post-service/services"
+	"github.com/meloop/services/common/authz"
 	"github.com/meloop/services/common/httpresponse"
 )
 
-const ContextUserIDKey = "user_id"
-
-type SessionValidator interface {
-	ValidateToken(ctx context.Context, token string) (string, error)
-}
-
-func AuthRequired(validator SessionValidator) gin.HandlerFunc {
+func AuthRequired(verifier services.FeedIdentityVerifier) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		authHeader := strings.Fields(strings.TrimSpace(c.GetHeader("Authorization")))
-		if len(authHeader) != 2 || !strings.EqualFold(authHeader[0], "Bearer") {
+		parts := strings.Fields(strings.TrimSpace(c.GetHeader("Authorization")))
+		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || parts[1] == "" {
 			httpresponse.UnauthorizedGin(c, "Token de sesión no proporcionado")
 			c.Abort()
 			return
 		}
-		if validator == nil {
+		if verifier == nil {
 			httpresponse.ErrorGin(c, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "Servicio de autenticación no disponible")
 			c.Abort()
 			return
 		}
 
-		userID, err := validator.ValidateToken(c.Request.Context(), authHeader[1])
-		if errors.Is(err, client.ErrInvalidSession) {
+		userID, err := verifier.AuthenticatedUserID(c.Request.Context(), "Bearer "+parts[1])
+		if errors.Is(err, services.ErrInvalidFeedIdentity) {
 			httpresponse.UnauthorizedGin(c, "Sesión inválida o expirada")
 			c.Abort()
 			return
@@ -42,14 +36,16 @@ func AuthRequired(validator SessionValidator) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+
 		userID = strings.TrimSpace(userID)
-		if userID == "" {
-			httpresponse.ErrorGin(c, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "Servicio de autenticación no disponible")
+		if !services.ValidateFeedUserID(userID) {
+			httpresponse.UnauthorizedGin(c, "Sesión inválida o expirada")
 			c.Abort()
 			return
 		}
 
-		c.Set(ContextUserIDKey, userID)
+		c.Set("userID", userID)
+		c.Set(authz.ContextUserIDKey, userID)
 		c.Next()
 	}
 }

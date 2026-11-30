@@ -7,15 +7,16 @@ import (
 
 // Config almacena la configuración para el microservicio media-service
 type Config struct {
-	Port                string
-	DatabaseURL         string
-	MinIOEndpoint       string
-	MinIOPublicEndpoint string
-	MinIOAccessKey      string
-	MinIOSecretKey      string
-	BucketName          string
-	UseSSL              bool
-	Region              string
+	Port                      string
+	DatabaseURL               string
+	MinIOEndpoint             string
+	MinIOPublicEndpoint       string
+	MinIOAccessKey            string
+	MinIOSecretKey            string
+	BucketName                string
+	UseSSL                    bool
+	Region                    string
+	MediaServiceInternalToken string
 }
 
 // Load carga la configuración desde variables de entorno o valores por defecto
@@ -84,14 +85,15 @@ func Load() *Config {
 	}
 
 	return &Config{
-		Port:                port,
-		DatabaseURL:         dbURL,
-		MinIOEndpoint:       minioEndpoint,
-		MinIOPublicEndpoint: minioPublicEndpoint,
-		MinIOAccessKey:      accessKey,
-		MinIOSecretKey:      secretKey,
-		BucketName:          bucketName,
-		UseSSL:              useSSL,
-		Region:              region,
+		Port:                      port,
+		DatabaseURL:               dbURL,
+		MinIOEndpoint:             minioEndpoint,
+		MinIOPublicEndpoint:       minioPublicEndpoint,
+		MinIOAccessKey:            accessKey,
+		MinIOSecretKey:            secretKey,
+		BucketName:                bucketName,
+		UseSSL:                    useSSL,
+		Region:                    region,
+		MediaServiceInternalToken: os.Getenv("MEDIA_SERVICE_INTERNAL_TOKEN"),
 	}
 }

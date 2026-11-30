@@ -36,6 +36,10 @@ type friendshipRepositoryFake struct {
 	blockedPairs      map[string]map[string]bool
 }
 
+func (f *friendshipRepositoryFake) ListBlocked(context.Context, string, int, *models.BlockCursor) (models.BlockPage, error) {
+	return models.BlockPage{}, nil
+}
+
 func (f *friendshipRepositoryFake) CreatePending(context.Context, string, string) (*models.FriendRequest, error) {
 	if f.createErr != nil {
 		return nil, f.createErr
@@ -204,6 +208,11 @@ type eventPublisherFake struct {
 }
 
 func (f *eventPublisherFake) PublishFriendAccepted(context.Context, *models.FriendRequest) error {
+	f.called = true
+	return f.err
+}
+
+func (f *eventPublisherFake) PublishFriendRequested(context.Context, *models.FriendRequest) error {
 	f.called = true
 	return f.err
 }
@@ -401,7 +410,7 @@ func TestFriendshipServiceMutualFriendsPrivacyFailClosed(t *testing.T) {
 	}
 }
 
-func TestFriendshipServiceAcceptPublishesEventAfterRepositoryAction(t *testing.T) {
+func TestFriendshipServiceAcceptLeavesEventPublicationToTransactionalOutbox(t *testing.T) {
 	repo := &friendshipRepositoryFake{
 		request: &models.FriendRequest{ID: "1", SenderID: "sender", ReceiverID: "receiver", Status: models.FriendshipAccepted},
 	}
@@ -415,27 +424,8 @@ func TestFriendshipServiceAcceptPublishesEventAfterRepositoryAction(t *testing.T
 	if request.Status != models.FriendshipAccepted {
 		t.Fatalf("status = %q, want %q", request.Status, models.FriendshipAccepted)
 	}
-	if !publisher.called {
-		t.Fatal("expected friend.accepted event to be published")
-	}
-}
-
-func TestFriendshipServiceAcceptIsBestEffortWhenEventPublishFails(t *testing.T) {
-	repo := &friendshipRepositoryFake{
-		request: &models.FriendRequest{ID: "1", SenderID: "sender", ReceiverID: "receiver", Status: models.FriendshipAccepted},
-	}
-	publisher := &eventPublisherFake{err: errors.New("broker unavailable")}
-	service := NewFriendshipService(repo, publisher)
-
-	request, err := service.AcceptRequest(context.Background(), "1", "receiver")
-	if err != nil {
-		t.Fatalf("AcceptRequest() error = %v, want best-effort success", err)
-	}
-	if request.Status != models.FriendshipAccepted {
-		t.Fatalf("status = %q, want %q", request.Status, models.FriendshipAccepted)
-	}
-	if !publisher.called {
-		t.Fatal("expected friend.accepted event publication attempt")
+	if publisher.called {
+		t.Fatal("friend.accepted must be published by the transactional outbox, not inline")
 	}
 }
 

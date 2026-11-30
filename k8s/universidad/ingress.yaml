@@ -1,3 +1,7 @@
+# El Gateway del entorno universitario no tiene Deployment en este repositorio.
+# Antes de desplegar, configura allí (no aquí) INTERNAL_GATEWAY_TOKEN y
+# TRUSTED_PROXIES con la CIDR verificada de los pods del Ingress; Auth Service
+# debe recibir el mismo token para validar X-Client-IP.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
