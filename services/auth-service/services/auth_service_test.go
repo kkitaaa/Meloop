@@ -217,6 +217,32 @@ func (m *mockEmailService) SendPasswordRecoveryEmail(ctx context.Context, toEmai
 	return nil
 }
 
+type mockLoginAttemptRepository struct{}
+
+func (*mockLoginAttemptRepository) CheckBlocks(
+	context.Context,
+	string,
+	string,
+) (*repositories.LoginAttemptDecision, error) {
+	return &repositories.LoginAttemptDecision{}, nil
+}
+
+func (*mockLoginAttemptRepository) RecordFailure(
+	context.Context,
+	string,
+	string,
+) (*repositories.LoginAttemptDecision, error) {
+	return &repositories.LoginAttemptDecision{}, nil
+}
+
+func (*mockLoginAttemptRepository) FinalizeLogin(
+	context.Context,
+	string,
+	string,
+) (*repositories.LoginAttemptDecision, error) {
+	return &repositories.LoginAttemptDecision{}, nil
+}
+
 func createTestAuthService(
 	cfg *config.Config,
 	repo repositories.UserRepository,
@@ -230,7 +256,14 @@ func createTestAuthService(
 	if emailService == nil {
 		emailService = &mockEmailService{}
 	}
-	return services.NewAuthService(cfg, repo, sessionRepo, recoveryRepo, emailService)
+	return services.NewAuthService(
+		cfg,
+		repo,
+		sessionRepo,
+		recoveryRepo,
+		emailService,
+		&mockLoginAttemptRepository{},
+	)
 }
 
 func TestRegister_Success(t *testing.T) {
@@ -577,7 +610,7 @@ func TestLogin_Success(t *testing.T) {
 		Password: "meloop123",
 	}
 
-	res, err := srv.Login(context.Background(), req)
+	res, err := srv.Login(context.Background(), req, "203.0.113.10")
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -628,7 +661,7 @@ func TestLogin_InvalidCredentials(t *testing.T) {
 		Email:    "wrong@meloop.com",
 		Password: "meloop123",
 	}
-	_, err := srv.Login(context.Background(), req1)
+	_, err := srv.Login(context.Background(), req1, "203.0.113.11")
 	if !errors.Is(err, services.ErrInvalidCredentials) {
 		t.Errorf("expected ErrInvalidCredentials for non-existent email, got %v", err)
 	}
@@ -638,7 +671,7 @@ func TestLogin_InvalidCredentials(t *testing.T) {
 		Email:    "alan@meloop.com",
 		Password: "wrongpassword",
 	}
-	_, err = srv.Login(context.Background(), req2)
+	_, err = srv.Login(context.Background(), req2, "203.0.113.11")
 	if !errors.Is(err, services.ErrInvalidCredentials) {
 		t.Errorf("expected ErrInvalidCredentials for incorrect password, got %v", err)
 	}

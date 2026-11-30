@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"log/slog"
+	"os"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/auth-service/config"
@@ -12,10 +13,15 @@ import (
 	"github.com/meloop/auth-service/services"
 	"github.com/meloop/services/common/httpresponse"
 	"github.com/meloop/services/common/logging"
+	"github.com/meloop/services/common/security"
 )
 
 func main() {
 	logger := logging.New("auth-service")
+	if _, err := security.LoadInternalGatewayToken(); err != nil {
+		logger.Error("internal_gateway_token_invalid", "error", err)
+		os.Exit(1)
+	}
 	logger.Info("service_started", "port", 8083)
 
 	ctx := context.Background()
@@ -28,8 +34,6 @@ func main() {
 		defer dbPool.Close()
 		logConnectionResult(logger, "database", nil)
 	}
-	defer dbPool.Close()
-	logger.Info("database_connected")
 
 	rdbClient, err := repositories.InitRedis(ctx, cfg.RedisURL)
 	if err != nil {
@@ -38,17 +42,27 @@ func main() {
 		defer rdbClient.Close()
 		logConnectionResult(logger, "redis", nil)
 	}
-	defer rdbClient.Close()
-	logger.Info("redis_connected")
 
 	sessionRepo := repositories.NewSessionRepository(rdbClient)
+	loginAttempts := repositories.NewLoginAttemptRepository(
+		rdbClient,
+		cfg.LoginAccountThreshold,
+		cfg.LoginIPThreshold,
+		cfg.LoginWindow,
+		cfg.LoginBlockDuration,
+	)
 	userRepo := repositories.NewUserRepository(dbPool)
 	recoveryRepo := repositories.NewPasswordRecoveryRepository(dbPool)
 	emailService := services.NewEmailService(cfg)
-	authSrv := services.NewAuthService(cfg, userRepo, sessionRepo, recoveryRepo, emailService)
+	authSrv := services.NewAuthService(cfg, userRepo, sessionRepo, recoveryRepo, emailService, loginAttempts)
 	authCtrl := controllers.NewAuthController(authSrv)
 
 	router := gin.New()
+	// Auth Service no confía en cabeceras de reenvío: usa X-Client-IP firmada
+	// por el Gateway o, en su defecto, la IP peer de la conexión.
+	if err := router.SetTrustedProxies(nil); err != nil {
+		logger.Warn("trusted_proxies_disable_failed", "error", err)
+	}
 	router.Use(logging.GinMiddleware(logger))
 	router.Use(httpresponse.GinRecoveryWithLogger(logger))
 

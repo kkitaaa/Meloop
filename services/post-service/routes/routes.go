@@ -10,22 +10,26 @@ import (
 
 func SetupRoutes(
 	router *gin.Engine,
+	authMiddleware gin.HandlerFunc,
+	feedController *controllers.FeedController,
 	likeController *controllers.LikeController,
 	commentController *controllers.CommentController,
 	postController *controllers.PostController,
+	interactionController *controllers.InteractionController,
 	minioClient *minio.Client,
 ) {
 	router.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"service": "post-service", "status": "ok"})
 	})
 
-	// Estas se quedan igual porque están en la ruta base /posts, no en /api/v1/posts
-	router.POST("/posts/:postId/likes", likeController.AddLike)
-	router.DELETE("/posts/:postId/likes/:userId", likeController.RemoveLike)
+	protected := router.Group("")
+	protected.Use(authMiddleware)
+	protected.POST("/posts/:postId/likes", likeController.AddLike)
+	protected.DELETE("/posts/:postId/likes", likeController.RemoveLike)
 
-	api := router.Group("/api/v1/posts")
+	api := protected.Group("/api/v1/posts")
 	{
-		// 1. Creación de publicaciones
+		// 1. Creación de publicaciones y carga de medios (requieren sesión Bearer)
 		api.POST("", postController.CreatePost)
 		api.POST("/media", controllers.UploadFile(minioClient))
 
@@ -38,9 +42,24 @@ func SetupRoutes(
 		api.PUT("/:id", postController.UpdatePost)
 		api.DELETE("/:id", postController.DeletePost)
 
-		// 4. Comentarios y respuestas (Usamos :id en vez de :postId para evitar colisión)
+		// 4. Comentarios y respuestas
 		api.POST("/:id/comments", commentController.CreateComment)
 		api.GET("/:id/comments", commentController.GetComments)
 		api.POST("/:id/comments/:commentId/replies", commentController.CreateReply)
+		api.DELETE("/:id/comments/:commentId", commentController.DeleteComment)
 	}
+
+	protected.GET("/v1/feed", feedController.GetMainFeed)
+	protected.POST("/v1/posts/:id/like", likeController.AddLike)
+	protected.DELETE("/v1/posts/:id/like", likeController.RemoveLike)
+
+	setupInteractionRoutes(protected, interactionController)
+}
+
+// SetupCommentLikeRoutes registers comment-like operations behind identity authentication.
+func SetupCommentLikeRoutes(router *gin.Engine, controller *controllers.CommentLikeController, authMiddleware gin.HandlerFunc) {
+	protected := router.Group("")
+	protected.Use(authMiddleware)
+	protected.POST("/comments/:id/likes", controller.AddLike)
+	protected.DELETE("/comments/:id/likes/:userId", controller.RemoveLike)
 }
