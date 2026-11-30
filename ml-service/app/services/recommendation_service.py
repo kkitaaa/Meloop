@@ -65,6 +65,7 @@ class RecommendationService:
     def generate_music_recommendations(
         self, request: MusicRecommendationRequest
     ) -> RecommendationResponse:
+        excluded_ids = set(request.excluded_ids)
         user_data = self._profile_data(
             [*request.profile.genres, *request.preferences],
             request.profile.artists,
@@ -116,7 +117,7 @@ class RecommendationService:
                     reason=CompatibilityReason.from_features(item.matching_features),
                 )
                 for item in ranked
-                if str(item.item_id) not in set(request.excluded_ids)
+                if str(item.item_id) not in excluded_ids
             ],
             model="music_content_similarity",
             model_version=self.model.version,
@@ -128,6 +129,7 @@ class RecommendationService:
         if request.candidate_profiles:
             return self.generate_friend_recommendations(request)
 
+        excluded_ids = set(request.excluded_ids)
         recommendations: list[RecommendationItem] = []
         interaction_count = len(request.interactions)
         liked_items = {
@@ -155,7 +157,9 @@ class RecommendationService:
 
         return RecommendationResponse(
             user_id=request.user_id,
-            recommendations=[item for item in recommendations if str(item.item_id) not in set(request.excluded_ids)],
+            recommendations=[
+                item for item in recommendations if str(item.item_id) not in excluded_ids
+            ],
             model=self.model_name,
             model_version=self.model.version,
             interaction_count=interaction_count,
@@ -165,6 +169,7 @@ class RecommendationService:
     def generate_friend_recommendations(
         self, request: RecommendationRequest
     ) -> RecommendationResponse:
+        excluded_ids = set(request.excluded_ids)
         user_features = self._profile_features(request)
         if not user_features:
             return self._empty_response(request, "El usuario no tiene historial musical suficiente")
@@ -202,7 +207,9 @@ class RecommendationService:
         ranked.sort(key=lambda item: (-item.score, item.item_id))
         return RecommendationResponse(
             user_id=request.user_id,
-            recommendations=[item for item in ranked if str(item.item_id) not in set(request.excluded_ids)][: request.limit],
+            recommendations=[
+                item for item in ranked if str(item.item_id) not in excluded_ids
+            ][: request.limit],
             model=self.model_name,
             model_version=self.model.version,
             interaction_count=len(request.interactions),
