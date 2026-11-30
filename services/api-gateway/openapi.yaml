@@ -1993,17 +1993,21 @@ paths:
           application/json:
             schema:
               type: object
-              required: [recommendation_type, item_id]
+              required: [item_type, item_id, feedback]
               properties:
-                recommendation_type:
+                item_type:
                   type: string
-                  enum: [music, user]
+                  enum: [artist, song, user]
                 item_id:
                   type: string
                   maxLength: 64
+                feedback:
+                  type: string
+                  enum: [not_interested]
             example:
-              recommendation_type: music
+              item_type: song
               item_id: spotify-track-id
+              feedback: not_interested
       responses:
         '201':
           description: Feedback creado o renovado
