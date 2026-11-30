@@ -1,0 +1,639 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Meloop ML Service",
+    "version": "0.1.0",
+    "description": "API interna para ranking de recomendaciones musicales y de perfiles. El ranking activo es basado en contenido/perfiles mediante similitud coseno; /predict es una ruta demostrativa."
+  },
+  "paths": {
+    "/": {
+      "get": {
+        "summary": "Información del servicio",
+        "operationId": "root__get",
+        "responses": {
+          "200": {
+            "description": "Mensaje de bienvenida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "docs": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "docs"
+                  ]
+                },
+                "example": {
+                  "message": "Bienvenido al servicio de ML de Meloop",
+                  "docs": "/docs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "summary": "Health check",
+        "operationId": "health_check_health_get",
+        "responses": {
+          "200": {
+            "description": "El proceso está activo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                },
+                "example": {
+                  "status": "ok",
+                  "service": "ml-service"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "summary": "Readiness check",
+        "operationId": "readiness_check_ready_get",
+        "responses": {
+          "200": {
+            "description": "Modelo y pipeline inicializados",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                },
+                "example": {
+                  "status": "ready",
+                  "service": "ml-service",
+                  "model_loaded": true,
+                  "data_pipeline_loaded": true,
+                  "model_version": "1.0.0"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Modelo o pipeline no disponible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/predict": {
+      "post": {
+        "summary": "Predicción demostrativa",
+        "operationId": "predict_demo_predict_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecommendationRequest"
+              },
+              "example": {
+                "user_id": 42,
+                "limit": 2,
+                "interactions": [
+                  {
+                    "type": "like",
+                    "target_id": 7
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Respuesta demostrativa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/recommendations/friends": {
+      "post": {
+        "summary": "Recomendaciones de amigos por compatibilidad de perfil",
+        "operationId": "recommend_friends_recommendations_friends_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecommendationRequest"
+              },
+              "example": {
+                "user_id": 42,
+                "limit": 2,
+                "profile": {
+                  "genres": [
+                    "rock"
+                  ],
+                  "artists": [
+                    "Arctic Monkeys"
+                  ],
+                  "songs": []
+                },
+                "candidate_profiles": [
+                  {
+                    "user_id": 7,
+                    "profile": {
+                      "genres": [
+                        "rock"
+                      ],
+                      "artists": [
+                        "Radiohead"
+                      ],
+                      "songs": []
+                    }
+                  },
+                  {
+                    "user_id": 8,
+                    "profile": {
+                      "genres": [
+                        "jazz"
+                      ],
+                      "artists": [
+                        "Miles Davis"
+                      ],
+                      "songs": []
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Candidatos ordenados",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/recommendations/music": {
+      "post": {
+        "summary": "Ranking de catálogo musical por similitud de contenido",
+        "operationId": "recommend_music_recommendations_music_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MusicRecommendationRequest"
+              },
+              "example": {
+                "user_id": 42,
+                "limit": 2,
+                "profile": {
+                  "genres": [
+                    "rock"
+                  ],
+                  "artists": [
+                    "Arctic Monkeys"
+                  ],
+                  "songs": []
+                },
+                "catalog": [
+                  {
+                    "item_id": 101,
+                    "profile": {
+                      "genres": [
+                        "rock"
+                      ],
+                      "artists": [
+                        "Arctic Monkeys"
+                      ],
+                      "songs": []
+                    }
+                  },
+                  {
+                    "item_id": 102,
+                    "profile": {
+                      "genres": [
+                        "jazz"
+                      ],
+                      "artists": [
+                        "Miles Davis"
+                      ],
+                      "songs": []
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Elementos del catálogo ordenados",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Interaction": {
+        "title": "Interaction",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "like",
+              "friend_added",
+              "comment",
+              "post_interaction"
+            ]
+          },
+          "target_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "type",
+          "target_id"
+        ]
+      },
+      "UserProfile": {
+        "title": "UserProfile",
+        "type": "object",
+        "properties": {
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "artists": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "songs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          }
+        }
+      },
+      "CandidateProfile": {
+        "title": "CandidateProfile",
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "profile": {
+            "$ref": "#/components/schemas/UserProfile"
+          }
+        },
+        "required": [
+          "user_id"
+        ]
+      },
+      "RecommendationRequest": {
+        "title": "RecommendationRequest",
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "ID del usuario para generar recomendaciones."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "Cantidad máxima de sugerencias."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "all",
+              "music",
+              "friends"
+            ],
+            "default": "all"
+          },
+          "preferences": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Gustos o categorías del usuario."
+          },
+          "profile": {
+            "$ref": "#/components/schemas/UserProfile"
+          },
+          "candidate_profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CandidateProfile"
+            },
+            "default": [],
+            "description": "Perfiles candidatos que el modelo debe ordenar."
+          },
+          "interactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Interaction"
+            },
+            "default": [],
+            "description": "Interacciones recientes que pueden cambiar las sugerencias."
+          }
+        },
+        "required": [
+          "user_id"
+        ]
+      },
+      "MusicCatalogItem": {
+        "title": "MusicCatalogItem",
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "profile": {
+            "$ref": "#/components/schemas/UserProfile"
+          }
+        },
+        "required": [
+          "item_id"
+        ]
+      },
+      "MusicRecommendationRequest": {
+        "title": "MusicRecommendationRequest",
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "ID del usuario para generar recomendaciones."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "Cantidad máxima de sugerencias."
+          },
+          "preferences": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Gustos adicionales del usuario."
+          },
+          "profile": {
+            "$ref": "#/components/schemas/UserProfile"
+          },
+          "interactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Interaction"
+            },
+            "default": []
+          },
+          "catalog": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MusicCatalogItem"
+            },
+            "minItems": 1,
+            "description": "Canciones o artistas candidatos que se deben ordenar."
+          }
+        },
+        "required": [
+          "user_id",
+          "catalog"
+        ]
+      },
+      "RecommendationItem": {
+        "title": "RecommendationItem",
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "integer"
+          },
+          "score": {
+            "type": "number"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "score",
+          "reason"
+        ]
+      },
+      "RecommendationResponse": {
+        "title": "RecommendationResponse",
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer"
+          },
+          "recommendations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecommendationItem"
+            }
+          },
+          "model": {
+            "type": "string"
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "interaction_count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "recommendations",
+          "model",
+          "model_version",
+          "interaction_count"
+        ]
+      },
+      "HealthResponse": {
+        "title": "HealthResponse",
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "service"
+        ]
+      },
+      "ReadinessResponse": {
+        "title": "ReadinessResponse",
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "not_ready"
+            ]
+          },
+          "service": {
+            "type": "string"
+          },
+          "model_loaded": {
+            "type": "boolean"
+          },
+          "data_pipeline_loaded": {
+            "type": "boolean"
+          },
+          "model_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "status",
+          "service",
+          "model_loaded",
+          "data_pipeline_loaded"
+        ]
+      },
+      "HTTPValidationError": {
+        "title": "HTTPValidationError",
+        "type": "object",
+        "properties": {
+          "detail": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            }
+          }
+        }
+      },
+      "ValidationError": {
+        "title": "ValidationError",
+        "type": "object",
+        "properties": {
+          "loc": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          "msg": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ]
+      }
+    }
+  }
+}

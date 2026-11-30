@@ -1,0 +1,1 @@
+Error from server (Forbidden): secrets "meloop-redis-credentials" is forbidden: User "ldap:mcrisosto" cannot get resource "secrets" in API group "" in the namespace "student-acofre"

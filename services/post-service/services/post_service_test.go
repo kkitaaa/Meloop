@@ -11,38 +11,35 @@ import (
 )
 
 type postRepositoryFake struct {
-	post         *repositories.Post
-	posts        []repositories.Post
-	authorID     string
-	createErr    error
-	updateErr    error
-	likeErr      error
-	saveErr      error
-	unsaveErr    error
-	removeErr    error
-	getPostErr   error
-	getAuthorErr error
-	getSavedErr  error
-	deleteErr    error
-	createArgs   []any
-	updateArgs   []any
-	authorArgs   []any
-	searchArgs   []any
-	saveArgs     []any
-	unsaveArgs   []any
-	removeArgs   []any
-	likeArgs     []any
-	getPostArgs  []any
-	savedArgs    []any
-	deletedArgs  []any
+	post           *repositories.Post
+	posts          []repositories.Post
+	authorID       string
+	savedAuthorIDs []string
+	createErr      error
+	updateErr      error
+	likeErr        error
+	saveErr        error
+	unsaveErr      error
+	removeErr      error
+	getPostErr     error
+	getAuthorErr   error
+	getSavedErr    error
+	deleteErr      error
+	createArgs     []any
+	updateArgs     []any
+	authorArgs     []any
+	searchArgs     []any
+	saveArgs       []any
+	unsaveArgs     []any
+	removeArgs     []any
+	likeArgs       []any
+	getPostArgs    []any
+	savedArgs      []any
+	deletedArgs    []any
 }
 
-type allowMusicValidator struct{}
-
-func (allowMusicValidator) ValidateTrack(context.Context, string) error { return nil }
-
-func (repo *postRepositoryFake) CreatePost(_ context.Context, authorID, content string, musicID, mediaURL *string) (*repositories.Post, error) {
-	repo.createArgs = []any{authorID, content, musicID, mediaURL}
+func (repo *postRepositoryFake) CreatePost(_ context.Context, params repositories.CreatePostParams) (*repositories.Post, error) {
+	repo.createArgs = []any{params.AuthorID, params.Content, params.UrlMultimedia}
 	if repo.createErr != nil {
 		return nil, repo.createErr
 	}
@@ -54,14 +51,34 @@ func (repo *postRepositoryFake) UpdatePost(_ context.Context, postID, authorID, 
 	return repo.updateErr
 }
 
-func (repo *postRepositoryFake) DeletePost(_ context.Context, postID, authorID string) error {
+func (repo *postRepositoryFake) DeletePost(_ context.Context, postID, authorID string) (string, error) {
 	repo.deletedArgs = []any{postID, authorID}
-	return repo.deleteErr
+	return "", repo.deleteErr
 }
 
 func (repo *postRepositoryFake) GetPostByIDExcluding(_ context.Context, postID, requesterID string, excluded []string) (*repositories.Post, error) {
 	repo.getPostArgs = []any{postID, requesterID, excluded}
-	return repo.post, repo.getPostErr
+	if repo.getPostErr != nil {
+		return nil, repo.getPostErr
+	}
+	if repo.post != nil {
+		return repo.post, nil
+	}
+	return &repositories.Post{ID: postID, AuthorID: repo.authorID}, nil
+}
+
+func (repo *postRepositoryFake) GetPostAuthorID(_ context.Context, postID string) (string, error) {
+	repo.authorArgs = []any{postID}
+	if repo.getAuthorErr != nil {
+		return "", repo.getAuthorErr
+	}
+	if repo.authorID != "" {
+		return repo.authorID, nil
+	}
+	if repo.post != nil {
+		return repo.post.AuthorID, nil
+	}
+	return "", nil
 }
 
 func (repo *postRepositoryFake) GetPostsByAuthorExcluding(_ context.Context, authorID, requesterID string, limit, offset int, excluded []string) ([]repositories.Post, error) {
@@ -69,19 +86,21 @@ func (repo *postRepositoryFake) GetPostsByAuthorExcluding(_ context.Context, aut
 	return repo.posts, nil
 }
 
-func (repo *postRepositoryFake) SearchPostsExcluding(_ context.Context, query, requesterID string, limit, offset int, excluded []string) ([]repositories.Post, error) {
-	repo.searchArgs = []any{query, requesterID, limit, offset, excluded}
+func (repo *postRepositoryFake) SearchPostsWithFilters(_ context.Context, filters repositories.PostSearchFilters) ([]repositories.Post, error) {
+	repo.searchArgs = []any{filters.Query, filters.RequesterID, filters.Limit, filters.Offset, filters.Category, filters.MusicID, filters.AuthorID}
 	return repo.posts, nil
+}
+
+func (repo *postRepositoryFake) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
+	if repo.savedAuthorIDs != nil {
+		return repo.savedAuthorIDs, nil
+	}
+	return []string{"blocked-author"}, nil
 }
 
 func (repo *postRepositoryFake) AddLike(_ context.Context, postID, userID string) error {
 	repo.likeArgs = []any{postID, userID}
 	return repo.likeErr
-}
-
-func (repo *postRepositoryFake) GetPostAuthorID(_ context.Context, postID string) (string, error) {
-	repo.getPostArgs = []any{postID}
-	return repo.authorID, repo.getAuthorErr
 }
 
 func (repo *postRepositoryFake) SavePost(_ context.Context, userID, postID string) error {
@@ -113,23 +132,45 @@ type blockedUsersFake struct {
 	err error
 }
 
-func (provider blockedUsersFake) BlockedWith(context.Context, string) ([]string, error) {
+func (provider blockedUsersFake) BlockedWith(context.Context, string, []string) ([]string, error) {
 	return provider.ids, provider.err
 }
 
 type freshBlockedUsersFake struct {
-	cachedIDs []string
-	freshIDs  []string
-	calls     int
+	freshIDs []string
+	calls    int
 }
 
-func (provider *freshBlockedUsersFake) BlockedWith(context.Context, string) ([]string, error) {
-	return provider.cachedIDs, nil
-}
-
-func (provider *freshBlockedUsersFake) BlockedWithFresh(context.Context, string) ([]string, error) {
+func (provider *freshBlockedUsersFake) BlockedWith(context.Context, string, []string) ([]string, error) {
 	provider.calls++
 	return provider.freshIDs, nil
+}
+
+type friendshipValidatorFake struct {
+	args []any
+	err  error
+}
+
+func (validator *friendshipValidatorFake) ValidateFriendship(_ context.Context, userID, friendID, authorization string) error {
+	validator.args = []any{userID, friendID, authorization}
+	return validator.err
+}
+
+type postShareSenderFake struct {
+	args      []any
+	messageID string
+	err       error
+}
+
+func (sender *postShareSenderFake) SendPostShare(_ context.Context, senderID, friendID, postID string) (string, error) {
+	sender.args = []any{senderID, friendID, postID}
+	return sender.messageID, sender.err
+}
+
+func serviceWithBlockedUsers(repo PostRepository, provider BlockedUsersProvider) *PostService {
+	service := NewPostService(repo)
+	service.SetBlockedUsersProvider(provider)
+	return service
 }
 
 func TestCreatePostPersistsContentAndMediaURL(t *testing.T) {
@@ -140,24 +181,28 @@ func TestCreatePostPersistsContentAndMediaURL(t *testing.T) {
 	service := NewPostService(repo)
 	service.SetMusicValidator(allowMusicValidator{})
 
-	post, err := service.CreatePost(context.Background(), "author-1", "hello", musicID, []string{mediaURL})
+	post, err := service.CreatePost(context.Background(), CreatePostInput{
+		AuthorID: "author-1",
+		Content: "hello",
+		MediaURLs: []string{mediaURL},
+	})
 
 	require.NoError(t, err)
 	assert.Equal(t, wantPost, post)
 	assert.Equal(t, []any{"author-1", "hello", &musicID, &mediaURL}, repo.createArgs)
 }
 
-func TestCreatePostRejectsEmptyContentAndPropagatesRepositoryError(t *testing.T) {
+func TestCreatePostRejectsEmptyContentAndMasksRepositoryError(t *testing.T) {
 	repo := &postRepositoryFake{createErr: errors.New("database unavailable")}
 	service := NewPostService(repo)
 
-	post, err := service.CreatePost(context.Background(), "author-1", "", "", nil)
-	require.ErrorContains(t, err, "no puede estar vacío")
+	post, err := service.CreatePost(context.Background(), CreatePostInput{AuthorID: "author-1"})
+	require.ErrorIs(t, err, ErrInvalidPostInput)
 	assert.Nil(t, post)
 	assert.Nil(t, repo.createArgs)
 
-	post, err = service.CreatePost(context.Background(), "author-1", "content", "", nil)
-	require.EqualError(t, err, "database unavailable")
+	post, err = service.CreatePost(context.Background(), CreatePostInput{AuthorID: "author-1", Content: "content"})
+	require.ErrorIs(t, err, ErrInternalPostCreation)
 	assert.Nil(t, post)
 	assert.Equal(t, []any{"author-1", "content", (*string)(nil), (*string)(nil)}, repo.createArgs)
 }
@@ -176,43 +221,70 @@ func TestEditPostValidatesAndUpdatesContent(t *testing.T) {
 }
 
 func TestLikeSaveAndShareRespectBlockedIdentity(t *testing.T) {
-	repo := &postRepositoryFake{authorID: "author-1"}
-	service := NewPostService(repo, blockedUsersFake{ids: []string{"author-1"}})
+	repo := &postRepositoryFake{authorID: "author-1", post: &repositories.Post{ID: "post-1", AuthorID: "author-1"}}
+	service := serviceWithBlockedUsers(repo, blockedUsersFake{ids: []string{"author-1"}})
 	ctx := context.Background()
 
 	assert.ErrorIs(t, service.AddLike(ctx, "post-1", "reader-1"), ErrBlocked)
 	assert.Nil(t, repo.likeArgs)
 	assert.ErrorIs(t, service.SavePost(ctx, "reader-1", "post-1"), ErrBlocked)
 	assert.Nil(t, repo.saveArgs)
-	assert.ErrorIs(t, service.SharePost(ctx, "reader-1", "post-1"), ErrBlocked)
+	_, err := service.SharePost(ctx, "reader-1", "post-1", "friend-1", "Bearer token")
+	assert.ErrorIs(t, err, ErrBlocked)
 
-	service = NewPostService(repo, blockedUsersFake{})
+	validator := &friendshipValidatorFake{}
+	sender := &postShareSenderFake{messageID: "message-1"}
+	service = NewPostServiceWithSharing(repo, blockedUsersFake{}, validator, sender)
 	require.NoError(t, service.AddLike(ctx, "post-1", "reader-1"))
 	require.NoError(t, service.SavePost(ctx, "reader-1", "post-1"))
-	require.NoError(t, service.SharePost(ctx, "reader-1", "post-1"))
+	messageID, err := service.SharePost(ctx, "reader-1", "post-1", "friend-1", "Bearer token")
+	require.NoError(t, err)
+	assert.Equal(t, "message-1", messageID)
+	assert.Equal(t, []any{"reader-1", "friend-1", "Bearer token"}, validator.args)
+	assert.Equal(t, []any{"reader-1", "friend-1", "post-1"}, sender.args)
 	assert.Equal(t, []any{"post-1", "reader-1"}, repo.likeArgs)
 	assert.Equal(t, []any{"reader-1", "post-1"}, repo.saveArgs)
 }
 
 func TestInteractionsUseFreshBlockStatusInsteadOfCachedStatus(t *testing.T) {
-	repo := &postRepositoryFake{authorID: "author-1"}
-	provider := &freshBlockedUsersFake{cachedIDs: []string{}, freshIDs: []string{"author-1"}}
-	service := NewPostService(repo, provider)
+	repo := &postRepositoryFake{authorID: "author-1", post: &repositories.Post{ID: "post-1", AuthorID: "author-1"}}
+	provider := &freshBlockedUsersFake{freshIDs: []string{"author-1"}}
+	service := serviceWithBlockedUsers(repo, provider)
 
 	assert.ErrorIs(t, service.AddLike(context.Background(), "post-1", "reader-1"), ErrBlocked)
 	assert.ErrorIs(t, service.SavePost(context.Background(), "reader-1", "post-1"), ErrBlocked)
-	assert.ErrorIs(t, service.SharePost(context.Background(), "reader-1", "post-1"), ErrBlocked)
+	_, err := service.SharePost(context.Background(), "reader-1", "post-1", "friend-1", "Bearer token")
+	assert.ErrorIs(t, err, ErrBlocked)
 	assert.Equal(t, 3, provider.calls)
 	assert.Nil(t, repo.likeArgs)
 	assert.Nil(t, repo.saveArgs)
 }
 
+func TestSaveAndShareRequirePostVisibility(t *testing.T) {
+	repo := &postRepositoryFake{authorID: "author-1", getPostErr: repositories.ErrPostNotFound}
+	validator := &friendshipValidatorFake{}
+	sender := &postShareSenderFake{}
+	service := NewPostServiceWithSharing(repo, blockedUsersFake{}, validator, sender)
+	ctx := context.Background()
+
+	assert.ErrorIs(t, service.SavePost(ctx, "reader-1", "private-post"), repositories.ErrPostNotFound)
+	_, err := service.SharePost(ctx, "reader-1", "private-post", "friend-1", "Bearer token")
+	assert.ErrorIs(t, err, repositories.ErrPostNotFound)
+	assert.Nil(t, repo.saveArgs)
+	assert.Nil(t, validator.args)
+	assert.Nil(t, sender.args)
+}
+
+func TestEnsureCanInteractWithUserRejectsTargetWhoBlockedRequester(t *testing.T) {
+	service := serviceWithBlockedUsers(&postRepositoryFake{}, blockedUsersFake{ids: []string{"target-1"}})
+	assert.ErrorIs(t, service.EnsureCanInteractWithUser(context.Background(), "requester-1", "target-1"), ErrBlocked)
+}
+
 func TestGetSavedPostsAddsLookaheadAndNormalizesPagination(t *testing.T) {
-	repo := &postRepositoryFake{}
-	service := NewPostService(repo, blockedUsersFake{ids: []string{"blocked-author"}})
+	repo := &postRepositoryFake{savedAuthorIDs: []string{"blocked-author"}}
+	service := serviceWithBlockedUsers(repo, blockedUsersFake{ids: []string{"blocked-author"}})
 
 	posts, hasMore, err := service.GetSavedPosts(context.Background(), "reader-1", 0, -2)
-
 	require.NoError(t, err)
 	assert.False(t, hasMore)
 	assert.Equal(t, []repositories.Post{{ID: "saved"}}, posts)
@@ -234,9 +306,12 @@ func TestGetSavedPostsAddsLookaheadAndNormalizesPagination(t *testing.T) {
 }
 
 func TestPostQueriesApplySafePaginationAndBlockedUsers(t *testing.T) {
-	repo := &postRepositoryFake{post: &repositories.Post{ID: "post-1"}, posts: []repositories.Post{{ID: "post-1"}}}
+	repo := &postRepositoryFake{
+		post:  &repositories.Post{ID: "post-1", AuthorID: "author-1"},
+		posts: []repositories.Post{{ID: "post-1"}},
+	}
 	provider := blockedUsersFake{ids: []string{"blocked-author"}}
-	service := NewPostService(repo, provider)
+	service := serviceWithBlockedUsers(repo, provider)
 	ctx := context.Background()
 
 	post, err := service.GetPost(ctx, "post-1", "reader-1")
@@ -252,9 +327,9 @@ func TestPostQueriesApplySafePaginationAndBlockedUsers(t *testing.T) {
 	posts, err = service.SearchPosts(ctx, "song", "reader-1", 5, 2)
 	require.NoError(t, err)
 	assert.Len(t, posts, 1)
-	assert.Equal(t, []any{"song", "reader-1", 5, 2, []string{"blocked-author"}}, repo.searchArgs)
+	assert.Equal(t, []any{"song", "reader-1", 5, 2, "", "", ""}, repo.searchArgs)
 
-	service = NewPostService(repo, blockedUsersFake{err: errors.New("social service unavailable")})
+	service = serviceWithBlockedUsers(repo, blockedUsersFake{err: errors.New("social service unavailable")})
 	_, err = service.GetPost(ctx, "post-1", "reader-1")
 	require.EqualError(t, err, "social service unavailable")
 
@@ -264,7 +339,7 @@ func TestPostQueriesApplySafePaginationAndBlockedUsers(t *testing.T) {
 }
 
 func TestDeleteUnsaveAndRemoveLikeDelegateToRepository(t *testing.T) {
-	repo := &postRepositoryFake{}
+	repo := &postRepositoryFake{authorID: "author-1"}
 	service := NewPostService(repo)
 	ctx := context.Background()
 

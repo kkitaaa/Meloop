@@ -15,6 +15,9 @@ func TestSocialFeedClientUsesCentralBlockExclusionEndpoint(t *testing.T) {
 		if request.Method != http.MethodPost || request.URL.Path != "/internal/blocks/exclude" {
 			t.Errorf("request = %s %s, want POST /internal/blocks/exclude", request.Method, request.URL.Path)
 		}
+		if got, want := request.Header.Get("Authorization"), "Bearer shared-internal-token"; got != want {
+			t.Errorf("Authorization = %q, want %q", got, want)
+		}
 		var payload struct {
 			UserID       string   `json:"user_id"`
 			CandidateIDs []string `json:"candidate_ids"`
@@ -30,7 +33,8 @@ func TestSocialFeedClientUsesCentralBlockExclusionEndpoint(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := &SocialFeedClient{baseURL: server.URL, client: server.Client()}
+	client := NewSocialFeedClientWithToken(server.URL, "shared-internal-token")
+	client.client = server.Client()
 	allowed, err := client.ExcludeBlocked(context.Background(), "viewer", []string{"author-a", "author-b"})
 	if err != nil {
 		t.Fatalf("exclude blocked authors: %v", err)
@@ -44,6 +48,13 @@ func TestSocialFeedClientUsesCentralBlockExclusionEndpoint(t *testing.T) {
 	}
 	if !reflect.DeepEqual(blocked, []string{"author-b"}) {
 		t.Fatalf("blocked authors = %v, want [author-b]", blocked)
+	}
+}
+
+func TestSocialFeedClientRejectsMissingInternalToken(t *testing.T) {
+	client := NewSocialFeedClient("http://127.0.0.1:1")
+	if _, err := client.ExcludeBlocked(context.Background(), "viewer", []string{"author-a"}); err == nil {
+		t.Fatal("expected an error when the social-service internal token is missing")
 	}
 }
 
@@ -108,6 +119,18 @@ func TestFeedIdentityVerifierUsesAuthenticatedSession(t *testing.T) {
 	}
 	if userID != "user-42" {
 		t.Fatalf("authenticated user ID = %q, want user-42", userID)
+	}
+}
+
+func TestFeedIdentityVerifierTreatsUncontractedForbiddenAsServiceError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		http.Error(writer, `{"code":"ACCOUNT_SUSPENDED"}`, http.StatusForbidden)
+	}))
+	defer server.Close()
+
+	verifier := NewHTTPFeedIdentityVerifier(server.URL, time.Second)
+	if _, err := verifier.AuthenticatedUserID(context.Background(), "Bearer suspended-session"); err == nil {
+		t.Fatal("expected an error for an unsupported forbidden response")
 	}
 }
 
