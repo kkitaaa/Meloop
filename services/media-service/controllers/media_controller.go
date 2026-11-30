@@ -132,3 +132,35 @@ func (ctrl *MediaController) VerifyMedia(c *gin.Context) {
 
 	httpresponse.SuccessGin(c, http.StatusOK, resp)
 }
+
+// ResolveProfileImageURLs devuelve URLs de descarga firmadas para fotos de perfil existentes.
+func (ctrl *MediaController) ResolveProfileImageURLs(c *gin.Context) {
+	var req models.ProfileImageURLsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpresponse.BadRequestGin(c, "Formato JSON de petición inválido")
+		return
+	}
+
+	urls, err := ctrl.mediaService.ResolveProfileImageURLs(c.Request.Context(), req.ObjectKeys)
+	if err != nil {
+		var valErr *services.ValidationError
+		if errors.As(err, &valErr) {
+			httpresponse.ErrorWithDetailsGin(
+				c,
+				http.StatusBadRequest,
+				httpresponse.ErrValidation,
+				valErr.Message,
+				map[string]string{"field": valErr.Field, "issue": valErr.Issue},
+			)
+			return
+		}
+		if errors.Is(err, services.ErrStorageUnreachable) {
+			httpresponse.ErrorGin(c, http.StatusBadGateway, httpresponse.ErrInternal, "No se pudo conectar con el almacenamiento MinIO/S3")
+			return
+		}
+		httpresponse.InternalErrorGin(c)
+		return
+	}
+
+	httpresponse.SuccessGin(c, http.StatusOK, models.ProfileImageURLsResponse{URLs: urls})
+}

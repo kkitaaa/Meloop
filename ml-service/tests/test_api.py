@@ -55,7 +55,7 @@ def test_ready_reports_loaded_model_and_data_pipeline():
         "service": "ml-service",
         "model_loaded": True,
         "data_pipeline_loaded": True,
-        "model_version": "1.0.0",
+        "model_version": "1.1.0",
     }
 
 
@@ -120,7 +120,7 @@ def test_friend_recommendations_rank_candidates_and_explain_matches():
 
     assert response.status_code == 200
     assert response.json()["recommendations"] == [
-        {"item_id": 7, "score": 0.7071, "reason": "Ambos escuchan a Rock"},
+        {"item_id": 7, "score": 1.0, "reason": "Ambos escuchan a Rock"},
         {
             "item_id": 8,
             "score": 0.0,
@@ -137,6 +137,7 @@ def test_friend_recommendations_return_empty_for_new_user():
 
     assert response.status_code == 200
     assert response.json()["recommendations"] == []
+    assert response.json()["meta"]["weights_used"]["genres"] == 0.35
 
 
 def test_music_recommendations_rank_catalog_with_pipeline_and_model():
@@ -157,9 +158,54 @@ def test_music_recommendations_rank_catalog_with_pipeline_and_model():
     assert response.status_code == 200
     body = response.json()
     assert body["model"] == "music_content_similarity"
-    assert body["model_version"] == "1.0.0"
+    assert body["model_version"] == "1.1.0"
     assert [item["item_id"] for item in body["recommendations"]] == [101, 102]
     assert body["recommendations"][0]["score"] == 1.0
+    assert body["meta"] == {
+        "weights_used": {
+            "genres": 0.35,
+            "artists": 0.35,
+            "songs": 0.15,
+            "interactions": 0.15,
+        },
+        "model_version": "1.1.0",
+    }
+
+
+def test_music_recommendations_keep_music_model_for_empty_profile():
+    response = client.post(
+        "/recommendations/music",
+        json={"user_id": 42, "catalog": [{"item_id": 101}]},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["recommendations"] == []
+    assert body["model"] == "music_content_similarity"
+    assert body["model_version"] == "1.1.0"
+
+
+def test_music_recommendations_explain_interactions_separately():
+    response = client.post(
+        "/recommendations/music",
+        json={
+            "user_id": 42,
+            "profile": {"genres": ["rock"]},
+            "interactions": [{"type": "like", "target_id": 7}],
+            "catalog": [
+                {
+                    "item_id": 101,
+                    "profile": {"genres": ["rock"]},
+                    "interactions": [{"type": "like", "target_id": 7}],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    reason = response.json()["recommendations"][0]["reason"]
+    assert reason == ("Coincide con tus preferencias: Rock. También comparten interacciones: like")
+    assert "Like:7" not in reason
 
 
 def test_music_recommendations_require_catalog():
@@ -201,7 +247,7 @@ def test_request_logs_include_correlation_and_recommendation_metrics(json_log_ou
     assert log_record["duration_ms"] >= 0
     assert log_record["n_input_items"] == 2
     assert log_record["n_results"] == 2
-    assert log_record["model_version"] == "1.0.0"
+    assert log_record["model_version"] == "1.1.0"
     assert "private@example.com" not in json_log_output.getvalue()
 
 

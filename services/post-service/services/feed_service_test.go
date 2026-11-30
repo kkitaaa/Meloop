@@ -1,234 +1,311 @@
-package services_test
+package services
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"math"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
-	"github.com/meloop/post-service/config"
-	"github.com/meloop/post-service/controllers"
 	"github.com/meloop/post-service/models"
-	"github.com/meloop/post-service/services"
+	"github.com/meloop/post-service/repositories"
+	"github.com/redis/go-redis/v9"
 )
 
-type stubFeedRepo struct {
-	candidates    []models.FeedPost
-	recentFeed    []models.FeedPost
-	preferences   models.UserMusicPreferences
-	socialScores  map[string]float64
-	candidateHits int
+type feedRepositoryFake struct {
+	candidates []repositories.FeedCandidate
+	posts      map[string]repositories.Post
+	blocked    map[string]bool
+	blockErr   error
 }
 
-func (r *stubFeedRepo) GetMainFeed(_ string, limit, offset int) ([]models.FeedPost, error) {
-	if offset >= len(r.recentFeed) {
-		return []models.FeedPost{}, nil
+func (repo *feedRepositoryFake) ListCandidates(context.Context, string, []string, int) ([]repositories.FeedCandidate, error) {
+	return repo.candidates, nil
+}
+
+func (repo *feedRepositoryFake) GetPostsByIDs(_ context.Context, _ string, postIDs []string) ([]repositories.Post, error) {
+	posts := make([]repositories.Post, 0, len(postIDs))
+	for _, postID := range postIDs {
+		if post, ok := repo.posts[postID]; ok {
+			posts = append(posts, post)
+		}
 	}
-	end := offset + limit
-	if end > len(r.recentFeed) {
-		end = len(r.recentFeed)
+	return posts, nil
+}
+
+func (repo *feedRepositoryFake) ExcludeBlockedAuthors(_ context.Context, _ string, authorIDs []string) ([]string, error) {
+	if repo.blockErr != nil {
+		return nil, repo.blockErr
 	}
-	return r.recentFeed[offset:end], nil
-}
-
-func (r *stubFeedRepo) GetCandidatePosts(_ context.Context, _ string, _ int) ([]models.FeedPost, error) {
-	r.candidateHits++
-	return r.candidates, nil
-}
-
-func (r *stubFeedRepo) GetUserMusicPreferences(_ context.Context, _ string) (models.UserMusicPreferences, error) {
-	return r.preferences, nil
-}
-
-func (r *stubFeedRepo) GetAuthorInteractionScores(_ context.Context, _ string, _ []string) (map[string]float64, error) {
-	return r.socialScores, nil
-}
-
-type memoryFeedCache struct {
-	pages map[string][]models.FeedPost
-	prefs map[string]models.UserMusicPreferences
-}
-
-func newMemoryFeedCache() *memoryFeedCache {
-	return &memoryFeedCache{
-		pages: make(map[string][]models.FeedPost),
-		prefs: make(map[string]models.UserMusicPreferences),
+	allowed := make([]string, 0, len(authorIDs))
+	for _, authorID := range authorIDs {
+		if !repo.blocked[authorID] {
+			allowed = append(allowed, authorID)
+		}
 	}
+	return allowed, nil
 }
 
-func (m *memoryFeedCache) GetFeedPage(_ context.Context, userID, mode string, page, limit int) ([]models.FeedPost, bool) {
-	key := fmt.Sprintf("%s:%s:%d:%d", userID, mode, page, limit)
-	val, ok := m.pages[key]
-	return val, ok
+type feedSnapshotStoreFake struct {
+	snapshot models.FeedSnapshot
+	getErr   error
+	setErr   error
 }
 
-func (m *memoryFeedCache) SetFeedPage(_ context.Context, userID, mode string, page, limit int, posts []models.FeedPost) {
-	key := fmt.Sprintf("%s:%s:%d:%d", userID, mode, page, limit)
-	m.pages[key] = posts
-}
-
-func (m *memoryFeedCache) GetUserMusicPreferences(_ context.Context, userID string) (models.UserMusicPreferences, bool) {
-	val, ok := m.prefs[userID]
-	return val, ok
-}
-
-func (m *memoryFeedCache) SetUserMusicPreferences(_ context.Context, userID string, prefs models.UserMusicPreferences) {
-	m.prefs[userID] = prefs
-}
-
-func (m *memoryFeedCache) InvalidateUserFeed(_ context.Context, _ string) {
-	m.pages = make(map[string][]models.FeedPost)
-}
-
-func TestConfigLoadsExternalFeedWeights(t *testing.T) {
-	weightsPath := filepath.Join("..", "config", "feed_weights.json")
-	t.Setenv("FEED_WEIGHTS_FILE", weightsPath)
-
-	cfg := config.Load()
-	if math.Abs(cfg.FeedWeights.Recency-0.35) > 1e-9 ||
-		math.Abs(cfg.FeedWeights.Popularity-0.25) > 1e-9 ||
-		math.Abs(cfg.FeedWeights.MusicAffinity-0.25) > 1e-9 ||
-		math.Abs(cfg.FeedWeights.SocialAffinity-0.15) > 1e-9 {
-		t.Fatalf("pesos cargados inesperados: %+v", cfg.FeedWeights)
+func (store *feedSnapshotStoreFake) Get(context.Context, string) (models.FeedSnapshot, error) {
+	if store.getErr != nil {
+		return models.FeedSnapshot{}, store.getErr
 	}
-
-	t.Setenv("FEED_WEIGHT_MUSIC_AFFINITY", "0.40")
-	cfgOverride := config.Load()
-	if math.Abs(cfgOverride.FeedWeights.MusicAffinity-0.40) > 1e-9 {
-		t.Fatalf("esperado w3=0.40 desde env, obtenido %v", cfgOverride.FeedWeights.MusicAffinity)
+	if store.snapshot.ID == "" {
+		return models.FeedSnapshot{}, redis.Nil
 	}
+	return store.snapshot, nil
 }
 
-func TestFeedPersonalization_RockPreferenceRanksRockPostFirstAndRecentModeChronological(t *testing.T) {
-	now := time.Date(2026, 11, 29, 18, 0, 0, 0, time.UTC)
-
-	popMusicID := "song-pop-1"
-	rockMusicID := "song-rock-1"
-	jazzMusicID := "song-jazz-1"
-
-	// Publicación 1: más reciente (hace 30 min), género Pop (sin afinidad con "rock")
-	popPost := models.FeedPost{
-		ID:             "post-pop",
-		Content:        "Nuevo tema pop del verano",
-		MusicID:        &popMusicID,
-		SongTitle:      "Neon Lights",
-		SongArtist:     "Pop Star",
-		SongGenre:      "pop",
-		CreatedAt:      now.Add(-30 * time.Minute),
-		AuthorID:       "author-pop",
-		AuthorUsername: "pop_lover",
-		LikesCount:     4,
-		CommentsCount:  1,
+func (store *feedSnapshotStoreFake) Set(_ context.Context, _ string, snapshot models.FeedSnapshot, ttl time.Duration) error {
+	if ttl != feedSnapshotTTL {
+		return errors.New("unexpected feed snapshot TTL")
 	}
-
-	// Publicación 2: hace 2 horas, género Rock (coincide con preferencia "rock" del usuario)
-	rockPost := models.FeedPost{
-		ID:             "post-rock",
-		Content:        "Clásico de rock alternativo en vivo",
-		MusicID:        &rockMusicID,
-		SongTitle:      "Echoes of Thunder",
-		SongArtist:     "The Riffers",
-		SongGenre:      "rock",
-		CreatedAt:      now.Add(-2 * time.Hour),
-		AuthorID:       "author-rock",
-		AuthorUsername: "rock_fan",
-		LikesCount:     5,
-		CommentsCount:  2,
+	if store.setErr != nil {
+		return store.setErr
 	}
+	store.snapshot = snapshot
+	return nil
+}
 
-	// Publicación 3: hace 6 horas, género Jazz con más likes pero sin afinidad musical ni social
-	jazzPost := models.FeedPost{
-		ID:             "post-jazz",
-		Content:        "Sesión nocturna de saxofón",
-		MusicID:        &jazzMusicID,
-		SongTitle:      "Blue Midnight",
-		SongArtist:     "Miles Trio",
-		SongGenre:      "jazz",
-		CreatedAt:      now.Add(-6 * time.Hour),
-		AuthorID:       "author-jazz",
-		AuthorUsername: "jazz_cat",
-		LikesCount:     10,
-		CommentsCount:  2,
+type feedBlockFilterFake struct {
+	blocked map[string]bool
+	err     error
+}
+
+func (filter feedBlockFilterFake) ExcludeBlocked(_ context.Context, _ string, authorIDs []string) ([]string, error) {
+	if filter.err != nil {
+		return nil, filter.err
 	}
+	allowed := make([]string, 0, len(authorIDs))
+	for _, authorID := range authorIDs {
+		if !filter.blocked[authorID] {
+			allowed = append(allowed, authorID)
+		}
+	}
+	return allowed, nil
+}
 
-	repo := &stubFeedRepo{
-		candidates: []models.FeedPost{popPost, rockPost, jazzPost},
-		recentFeed: []models.FeedPost{popPost, rockPost, jazzPost},
-		preferences: models.UserMusicPreferences{
-			Genres: []string{"rock"},
+type feedRecommendationFake []FeedRecommendation
+
+func (recommendations feedRecommendationFake) GetPostRecommendations(context.Context, string, int) ([]FeedRecommendation, error) {
+	return recommendations, nil
+}
+
+func TestGetFeedKeepsSnapshotOrderAndFiltersBlockedAuthors(t *testing.T) {
+	now := time.Now()
+	repo := &feedRepositoryFake{
+		candidates: []repositories.FeedCandidate{
+			{Post: repositories.Post{ID: "post-a", AuthorID: "author-a", CreatedAt: now.Add(-time.Hour)}, CommentsCount: 1},
+			{Post: repositories.Post{ID: "post-a", AuthorID: "author-a", CreatedAt: now.Add(-time.Hour)}, CommentsCount: 1},
+			{Post: repositories.Post{ID: "post-b", AuthorID: "author-b", CreatedAt: now.Add(-2 * time.Hour)}},
+			{Post: repositories.Post{ID: "post-blocked", AuthorID: "author-blocked", CreatedAt: now}},
 		},
-		socialScores: map[string]float64{
-			"author-rock": 3.0,
+		posts: map[string]repositories.Post{
+			"post-a":       {ID: "post-a", AuthorID: "author-a"},
+			"post-b":       {ID: "post-b", AuthorID: "author-b"},
+			"post-blocked": {ID: "post-blocked", AuthorID: "author-blocked"},
 		},
 	}
+	store := &feedSnapshotStoreFake{}
+	service := NewFeedService(
+		repo,
+		store,
+		feedBlockFilterFake{blocked: map[string]bool{"author-blocked": true}},
+		feedRecommendationFake{{PostID: "post-b", Score: 2}},
+	)
 
-	weights := config.FeedWeights{
-		Recency:        0.35,
-		Popularity:     0.25,
-		MusicAffinity:  0.25,
-		SocialAffinity: 0.15,
-	}
-
-	cache := newMemoryFeedCache()
-	svc := services.NewFeedService(repo, weights)
-	svc.SetNowFunc(func() time.Time { return now })
-	svc.SetCache(cache)
-
-	// 1. Modo personalizado por defecto: usuario con preferencia "rock" ve primero el post de rock
-	start := time.Now()
-	personalized, err := svc.GetFeedWithMode(context.Background(), "user-rock-1", 1, 10, "")
-	elapsed := time.Since(start)
+	firstPage, err := service.GetFeed(context.Background(), "viewer", 1, "")
 	if err != nil {
-		t.Fatalf("error inesperado en GetFeedWithMode: %v", err)
+		t.Fatalf("get first feed page: %v", err)
 	}
-	if len(personalized) != 3 {
-		t.Fatalf("se esperaban 3 publicaciones, se obtuvieron %d", len(personalized))
+	if len(firstPage.Posts) != 1 || firstPage.Posts[0].ID != "post-b" {
+		t.Fatalf("first page = %#v, want recommended post-b", firstPage.Posts)
 	}
-	if personalized[0].ID != "post-rock" {
-		t.Fatalf("se esperaba 'post-rock' primero, obtenido '%s' (scores: %+v)", personalized[0].ID, personalized)
+	if firstPage.NextCursor == "" {
+		t.Fatal("expected a cursor for the next page")
 	}
-	if elapsed > 200*time.Millisecond {
-		t.Fatalf("latencia excedió el umbral esperado: %v", elapsed)
+	if got, want := store.snapshot.PostIDs, []string{"post-b", "post-a"}; !equalStrings(got, want) {
+		t.Fatalf("snapshot IDs = %v, want %v", got, want)
 	}
 
-	// 2. Segunda lectura usa caché sin reconsultar candidatos en BD
-	_, err = svc.GetFeedWithMode(context.Background(), "user-rock-1", 1, 10, models.FeedModePersonalized)
+	repo.candidates = append(repo.candidates,
+		repositories.FeedCandidate{Post: repositories.Post{ID: "new-post", AuthorID: "author-new", CreatedAt: now.Add(time.Minute)}})
+	repo.posts["new-post"] = repositories.Post{ID: "new-post", AuthorID: "author-new"}
+
+	secondPage, err := service.GetFeed(context.Background(), "viewer", 1, firstPage.NextCursor)
 	if err != nil {
-		t.Fatalf("error inesperado en segunda lectura cacheada: %v", err)
+		t.Fatalf("get second feed page: %v", err)
 	}
-	if repo.candidateHits != 1 {
-		t.Fatalf("se esperaba 1 consulta a BD y hit en caché, hubo %d consultas", repo.candidateHits)
+	if len(secondPage.Posts) != 1 || secondPage.Posts[0].ID != "post-a" {
+		t.Fatalf("second page = %#v, want post-a from the original snapshot", secondPage.Posts)
+	}
+	if secondPage.NextCursor != "" {
+		t.Fatalf("last page cursor = %q, want empty", secondPage.NextCursor)
+	}
+}
+
+func TestGetFeedRejectsExpiredAndMalformedCursors(t *testing.T) {
+	service := NewFeedService(
+		&feedRepositoryFake{},
+		&feedSnapshotStoreFake{},
+		feedBlockFilterFake{},
+		nil,
+	)
+	if _, err := service.GetFeed(context.Background(), "viewer", 20, "not-a-cursor"); !errors.Is(err, ErrInvalidFeedCursor) {
+		t.Fatalf("malformed cursor error = %v, want ErrInvalidFeedCursor", err)
+	}
+	cursor, err := encodeFeedCursor(feedCursor{SnapshotID: "expired", Offset: 0})
+	if err != nil {
+		t.Fatalf("encode test cursor: %v", err)
+	}
+	if _, err := service.GetFeed(context.Background(), "viewer", 20, cursor); !errors.Is(err, ErrFeedSnapshotExpired) {
+		t.Fatalf("expired cursor error = %v, want ErrFeedSnapshotExpired", err)
+	}
+}
+
+func TestGetFeedFallsBackToPostgresWhenSocialServiceFails(t *testing.T) {
+	socialServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		http.Error(writer, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer socialServer.Close()
+
+	repo := &feedRepositoryFake{
+		candidates: []repositories.FeedCandidate{
+			{Post: repositories.Post{ID: "allowed", AuthorID: "author-allowed"}},
+			{Post: repositories.Post{ID: "blocked", AuthorID: "author-blocked"}},
+		},
+		posts: map[string]repositories.Post{
+			"allowed": {ID: "allowed", AuthorID: "author-allowed"},
+			"blocked": {ID: "blocked", AuthorID: "author-blocked"},
+		},
+		blocked: map[string]bool{"author-blocked": true},
+	}
+	service := NewFeedService(
+		repo,
+		&feedSnapshotStoreFake{},
+		NewSocialFeedClient(socialServer.URL, time.Second),
+		nil,
+	)
+
+	page, err := service.GetFeed(context.Background(), "viewer", 20, "")
+	if err != nil {
+		t.Fatalf("get feed with PostgreSQL block fallback: %v", err)
+	}
+	if len(page.Posts) != 1 || page.Posts[0].ID != "allowed" {
+		t.Fatalf("feed posts = %#v, want only allowed post", page.Posts)
+	}
+}
+
+func TestGetFeedFailsClosedWhenBothBlockFiltersFail(t *testing.T) {
+	repo := &feedRepositoryFake{
+		candidates: []repositories.FeedCandidate{{Post: repositories.Post{ID: "candidate", AuthorID: "author"}}},
+		blockErr:   errors.New("database unavailable"),
+	}
+	service := NewFeedService(
+		repo,
+		&feedSnapshotStoreFake{},
+		feedBlockFilterFake{err: errors.New("social-service unavailable")},
+		nil,
+	)
+	if _, err := service.GetFeed(context.Background(), "viewer", 20, ""); err == nil {
+		t.Fatal("expected an error when both block filters fail")
+	}
+}
+
+func TestGetFeedContinuesWhenRedisIsUnavailable(t *testing.T) {
+	now := time.Now()
+	repo := &feedRepositoryFake{
+		candidates: []repositories.FeedCandidate{
+			{Post: repositories.Post{ID: "post-a", AuthorID: "author-a", CreatedAt: now}},
+			{Post: repositories.Post{ID: "post-b", AuthorID: "author-b", CreatedAt: now.Add(-time.Minute)}},
+		},
+		posts: map[string]repositories.Post{
+			"post-a": {ID: "post-a", AuthorID: "author-a"},
+			"post-b": {ID: "post-b", AuthorID: "author-b"},
+		},
+	}
+	store := &feedSnapshotStoreFake{
+		getErr: errors.New("redis unavailable"),
+		setErr: errors.New("redis unavailable"),
+	}
+	recommendationServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		http.Error(writer, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer recommendationServer.Close()
+	service := NewFeedService(
+		repo,
+		store,
+		feedBlockFilterFake{},
+		NewHTTPFeedRecommendationProvider(recommendationServer.URL, time.Second),
+	)
+
+	firstPage, err := service.GetFeed(context.Background(), "viewer", 1, "")
+	if err != nil {
+		t.Fatalf("get first page while Redis is unavailable: %v", err)
+	}
+	if len(firstPage.Posts) != 1 || firstPage.NextCursor == "" {
+		t.Fatalf("first page = %+v, want one post and a cursor", firstPage)
 	}
 
-	// 3. Parámetro ?mode=recent devuelve orden puramente cronológico (popPost primero)
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	controller := controllers.NewFeedController(svc)
-	router.GET("/v1/feed", controller.GetMainFeed)
+	secondPage, err := service.GetFeed(context.Background(), "viewer", 1, firstPage.NextCursor)
+	if err != nil {
+		t.Fatalf("get next page from in-memory snapshot: %v", err)
+	}
+	if len(secondPage.Posts) != 1 || secondPage.Posts[0].ID == firstPage.Posts[0].ID {
+		t.Fatalf("second page = %+v, want the next distinct post", secondPage)
+	}
+}
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/feed?mode=recent&page=1&limit=10", nil)
-	req.Header.Set("X-User-ID", "user-rock-1")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+func TestGetFeedSkipsPostsDeletedAfterSnapshot(t *testing.T) {
+	now := time.Now()
+	repo := &feedRepositoryFake{
+		candidates: []repositories.FeedCandidate{
+			{Post: repositories.Post{ID: "first", AuthorID: "author-first", CreatedAt: now}},
+			{Post: repositories.Post{ID: "deleted", AuthorID: "author-deleted", CreatedAt: now.Add(-time.Minute)}},
+			{Post: repositories.Post{ID: "later", AuthorID: "author-later", CreatedAt: now.Add(-2 * time.Minute)}},
+		},
+		posts: map[string]repositories.Post{
+			"first":   {ID: "first", AuthorID: "author-first"},
+			"deleted": {ID: "deleted", AuthorID: "author-deleted"},
+			"later":   {ID: "later", AuthorID: "author-later"},
+		},
+	}
+	store := &feedSnapshotStoreFake{}
+	service := NewFeedService(repo, store, feedBlockFilterFake{}, nil)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status HTTP inesperado: %d (%s)", rec.Code, rec.Body.String())
+	firstPage, err := service.GetFeed(context.Background(), "viewer", 1, "")
+	if err != nil {
+		t.Fatalf("get first page: %v", err)
 	}
+	delete(repo.posts, "deleted")
 
-	var payload struct {
-		Mode string            `json:"mode"`
-		Data []models.FeedPost `json:"data"`
+	secondPage, err := service.GetFeed(context.Background(), "viewer", 1, firstPage.NextCursor)
+	if err != nil {
+		t.Fatalf("get page after a post was deleted: %v", err)
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("error decodificando respuesta JSON: %v", err)
+	if len(secondPage.Posts) != 1 || secondPage.Posts[0].ID != "later" {
+		t.Fatalf("second page = %+v, want later post after skipping deleted post", secondPage.Posts)
 	}
-	if payload.Mode != models.FeedModeRecent || len(payload.Data) == 0 || payload.Data[0].ID != "post-pop" {
-		t.Fatalf("en mode=recent se esperaba 'post-pop' primero, obtenido: %+v", payload)
+	if secondPage.NextCursor != "" {
+		t.Fatalf("next cursor = %q, want empty", secondPage.NextCursor)
 	}
+}
+
+func equalStrings(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
 }

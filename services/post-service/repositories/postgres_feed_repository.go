@@ -2,279 +2,320 @@ package repositories
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
-	"github.com/meloop/post-service/models"
 	"gorm.io/gorm"
 )
 
-const socialAffinityWindow = 30 * 24 * time.Hour
+const maxFeedCandidates = 200
+const postgresMaxParameters = 65535
 
 type FeedRepository interface {
-	GetMainFeed(userID string, limit, offset int) ([]models.FeedPost, error)
-	GetCandidatePosts(ctx context.Context, userID string, candidateLimit int) ([]models.FeedPost, error)
-	GetUserMusicPreferences(ctx context.Context, userID string) (models.UserMusicPreferences, error)
-	GetAuthorInteractionScores(ctx context.Context, userID string, authorIDs []string) (map[string]float64, error)
+	ListCandidates(ctx context.Context, userID string, recommendedIDs []string, limit int) ([]FeedCandidate, error)
+	GetPostsByIDs(ctx context.Context, userID string, postIDs []string) ([]Post, error)
+	ExcludeBlockedAuthors(ctx context.Context, userID string, authorIDs []string) ([]string, error)
+}
+
+type FeedCandidate struct {
+	Post
+	CommentsCount int
 }
 
 type PostgresFeedRepository struct {
-	db              *gorm.DB
-	musicServiceURL string
-	httpClient      *http.Client
+	db      *gorm.DB
+	timeout time.Duration
 }
 
-func NewPostgresFeedRepository(db *gorm.DB) *PostgresFeedRepository {
-	return &PostgresFeedRepository{
-		db: db,
-		httpClient: &http.Client{
-			Timeout: 300 * time.Millisecond,
-		},
+func NewPostgresFeedRepository(db *gorm.DB, timeouts ...time.Duration) *PostgresFeedRepository {
+	timeout := 220 * time.Millisecond
+	if len(timeouts) > 0 && timeouts[0] > 0 {
+		timeout = timeouts[0]
 	}
+	return &PostgresFeedRepository{db: db, timeout: timeout}
 }
 
-func (r *PostgresFeedRepository) SetMusicServiceURL(baseURL string) {
-	r.musicServiceURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-}
+func (r *PostgresFeedRepository) ListCandidates(ctx context.Context, userID string, recommendedIDs []string, limit int) ([]FeedCandidate, error) {
+	if len(recommendedIDs) > maxFeedCandidates {
+		recommendedIDs = recommendedIDs[:maxFeedCandidates]
+	}
+	if limit < 1 || limit > maxFeedCandidates {
+		limit = maxFeedCandidates
+	}
 
-const baseFeedSelectSQL = `
-	SELECT DISTINCT ON (p.fecha_creacion, p.id_publicacion)
-		p.id_publicacion AS id,
-		COALESCE(p.texto, '') AS content,
-		COALESCE(p.url_multimedia, '') AS media_url,
-		p.id_cancion AS music_id,
-		COALESCE(c.titulo, '') AS song_title,
-		COALESCE(c.artista_nombre, '') AS song_artist,
-		'' AS song_genre,
-		COALESCE(c.spotify_id, '') AS song_spotify_id,
-		p.fecha_creacion AS created_at,
-		u.id_usuario AS author_id,
-		u.username AS author_username,
-		'' AS author_avatar,
-		COALESCE(l.likes_count, 0) AS likes_count,
-		EXISTS (
-			SELECT 1 FROM INTERACCION il
-			WHERE il.id_publicacion = p.id_publicacion
-				AND il.id_usuario = ?
-				AND LOWER(il.tipo) = 'like'
-		) AS is_liked,
-		COALESCE(cm.comments_count, 0) AS comments_count
-	FROM PUBLICACION p
-	JOIN USUARIO u ON p.id_usuario = u.id_usuario
-	LEFT JOIN CANCION c ON p.id_cancion = c.id_cancion
-	LEFT JOIN CONFIGURACION_PRIVACIDAD privacy
-		ON privacy.id_usuario = p.id_usuario
-	LEFT JOIN (
-		SELECT id_publicacion, COUNT(*) AS likes_count
-		FROM INTERACCION
-		WHERE LOWER(tipo) = 'like'
-		GROUP BY id_publicacion
-	) l ON p.id_publicacion = l.id_publicacion
-	LEFT JOIN (
-		SELECT id_publicacion, COUNT(*) AS comments_count
-		FROM COMENTARIO
-		GROUP BY id_publicacion
-	) cm ON p.id_publicacion = cm.id_publicacion
-	WHERE (
-		p.id_usuario = ?
-		OR (
-			p.id_usuario IN (
-				SELECT id_usuario_2 FROM AMISTAD
-				WHERE id_usuario_1 = ?
-					AND UPPER(estado) = 'ACEPTADA'
-				UNION
-				SELECT id_usuario_1 FROM AMISTAD
-				WHERE id_usuario_2 = ?
-					AND UPPER(estado) = 'ACEPTADA'
+	query := `
+		SELECT p.id_publicacion AS id, p.id_usuario AS author_id, p.texto AS content,
+			p.id_cancion AS music_id, p.url_multimedia AS url_multimedia, p.fecha_creacion AS created_at,
+			COALESCE(l.likes_count, 0) AS likes_count,
+			EXISTS (
+				SELECT 1 FROM interaccion il
+				WHERE il.id_publicacion = p.id_publicacion
+					AND il.id_usuario = ?
+					AND LOWER(il.tipo) = 'like'
+			) AS is_liked,
+			COALESCE(c.comments_count, 0) AS comments_count
+		FROM publicacion p
+		JOIN usuario u ON u.id_usuario = p.id_usuario
+		LEFT JOIN configuracion_privacidad privacy ON privacy.id_usuario = p.id_usuario
+		LEFT JOIN (
+			SELECT id_publicacion, COUNT(*) AS likes_count
+			FROM interaccion WHERE LOWER(tipo) = 'like' GROUP BY id_publicacion
+		) l ON l.id_publicacion = p.id_publicacion
+		LEFT JOIN (
+			SELECT id_publicacion, COUNT(*) AS comments_count
+			FROM interaccion WHERE LOWER(tipo) = 'comentario' GROUP BY id_publicacion
+		) c ON c.id_publicacion = p.id_publicacion
+		WHERE p.fecha_creacion >= NOW() - INTERVAL '7 days'
+			AND (
+				p.id_usuario = ?
+				OR UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'PUBLICO'
+				OR (
+					UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'AMIGOS'
+					AND EXISTS (
+						SELECT 1 FROM amistad a
+						WHERE UPPER(TRIM(a.estado)) = 'ACEPTADA'
+							AND (
+								(a.id_usuario_1 = ? AND a.id_usuario_2 = p.id_usuario)
+								OR (a.id_usuario_2 = ? AND a.id_usuario_1 = p.id_usuario)
+							)
+					)
+				)
+				OR (%s)
 			)
-			AND UPPER(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO')) = 'AMIGOS'
-		)
-		OR UPPER(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO')) = 'PUBLICO'
-	)
-	AND NOT EXISTS (
-		SELECT 1 FROM BLOQUEO b
-		WHERE (
-			b.id_usuario_bloqueador = ?
-			AND b.id_usuario_bloqueado = p.id_usuario
-		) OR (
-			b.id_usuario_bloqueado = ?
-			AND b.id_usuario_bloqueador = p.id_usuario
-		)
-	)
-	ORDER BY p.fecha_creacion DESC, p.id_publicacion DESC
-	LIMIT ? OFFSET ?
-`
+			AND COALESCE(u.suspendido, FALSE) = FALSE
+			AND NOT EXISTS (
+				SELECT 1 FROM accion_moderacion am
+				WHERE am.id_usuario_afectado = p.id_usuario
+					AND UPPER(TRIM(am.tipo_accion)) IN ('BAN', 'SUSPENSION', 'INACTIVO', 'DESACTIVADO')
+			)
+			AND (
+				(u.fecha_creacion IS NOT NULL AND u.fecha_creacion >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months')
+				OR (u.fecha_ultimo_login IS NOT NULL AND u.fecha_ultimo_login >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months')
+				OR EXISTS (
+					SELECT 1 FROM publicacion active_post
+					WHERE active_post.id_usuario = p.id_usuario
+						AND active_post.fecha_creacion >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months'
+				)
+				OR EXISTS (
+					SELECT 1 FROM interaccion active_interaction
+					WHERE active_interaction.id_usuario = p.id_usuario
+						AND active_interaction.fecha_creacion >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months'
+				)
+				OR (
+					u.fecha_creacion IS NULL
+					AND u.fecha_ultimo_login IS NULL
+					AND NOT EXISTS (SELECT 1 FROM publicacion old_post WHERE old_post.id_usuario = p.id_usuario)
+					AND NOT EXISTS (SELECT 1 FROM interaccion old_interaction WHERE old_interaction.id_usuario = p.id_usuario)
+				)
+			)
+		ORDER BY (%s) DESC, p.fecha_creacion DESC, p.id_publicacion
+		LIMIT ?
+	`
 
-// GetMainFeed retorna el feed paginado en orden puramente cronológico (?mode=recent).
-func (r *PostgresFeedRepository) GetMainFeed(userID string, limit, offset int) ([]models.FeedPost, error) {
-	var feed []models.FeedPost
-
-	err := r.db.Raw(
-		baseFeedSelectSQL,
-		userID,
-		userID,
-		userID,
-		userID,
-		userID,
-		userID,
-		limit,
-		offset,
-	).Scan(&feed).Error
-	if err != nil {
-		return nil, err
+	recommendedClause := "FALSE"
+	recommendedOrder := "FALSE"
+	args := []any{userID, userID, userID, userID}
+	if len(recommendedIDs) > 0 {
+		idPlaceholders := strings.TrimSuffix(strings.Repeat("?,", len(recommendedIDs)), ",")
+		recommendedClause = fmt.Sprintf(`
+			p.id_publicacion IN (%s)
+			AND (
+				UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'PUBLICO'
+				OR (
+					UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'AMIGOS'
+					AND EXISTS (
+						SELECT 1 FROM amistad recommended_friend
+						WHERE UPPER(TRIM(recommended_friend.estado)) = 'ACEPTADA'
+							AND (
+								(recommended_friend.id_usuario_1 = ? AND recommended_friend.id_usuario_2 = p.id_usuario)
+								OR (recommended_friend.id_usuario_2 = ? AND recommended_friend.id_usuario_1 = p.id_usuario)
+							)
+					)
+				)
+			)
+		`, idPlaceholders)
+		args = append(args, stringArgsToAny(recommendedIDs)...)
+		args = append(args, userID, userID)
+		recommendedOrder = "p.id_publicacion IN (" + idPlaceholders + ")"
+		args = append(args, stringArgsToAny(recommendedIDs)...)
 	}
+	query = fmt.Sprintf(query, recommendedClause, recommendedOrder)
+	args = append(args, limit)
 
-	return feed, nil
-}
-
-// GetCandidatePosts obtiene el lote de publicaciones candidatas visibles para calcular el ranking RF-26.
-func (r *PostgresFeedRepository) GetCandidatePosts(ctx context.Context, userID string, candidateLimit int) ([]models.FeedPost, error) {
-	if candidateLimit <= 0 {
-		candidateLimit = 200
+	if len(args) > postgresMaxParameters {
+		return nil, fmt.Errorf("feed candidate query has %d parameters, maximum is %d", len(args), postgresMaxParameters)
 	}
+	queryCtx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
 
-	var candidates []models.FeedPost
-	err := r.db.WithContext(ctx).Raw(
-		baseFeedSelectSQL,
-		userID,
-		userID,
-		userID,
-		userID,
-		userID,
-		userID,
-		candidateLimit,
-		0,
-	).Scan(&candidates).Error
-	if err != nil {
-		return nil, err
+	var candidates []FeedCandidate
+	if err := r.db.WithContext(queryCtx).Raw(query, args...).Scan(&candidates).Error; err != nil {
+		return nil, fmt.Errorf("query feed candidates: %w", err)
 	}
-
+	if candidates == nil {
+		candidates = []FeedCandidate{}
+	}
 	return candidates, nil
 }
 
-// GetUserMusicPreferences consulta preferencias musicales desde music-service con respaldo en Supabase (PREFERENCIA_MUSICAL).
-func (r *PostgresFeedRepository) GetUserMusicPreferences(ctx context.Context, userID string) (models.UserMusicPreferences, error) {
-	if r.musicServiceURL != "" && r.httpClient != nil {
-		if prefs, ok := r.fetchPreferencesFromMusicService(ctx, userID); ok {
-			return prefs, nil
-		}
+func (r *PostgresFeedRepository) GetPostsByIDs(ctx context.Context, userID string, postIDs []string) ([]Post, error) {
+	if len(postIDs) == 0 {
+		return []Post{}, nil
+	}
+	if len(postIDs) > maxFeedCandidates {
+		return nil, fmt.Errorf("feed detail query has %d IDs, maximum is %d", len(postIDs), maxFeedCandidates)
 	}
 
-	type prefRow struct {
-		Tipo      string `gorm:"column:tipo"`
-		SpotifyID string `gorm:"column:spotify_id"`
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(postIDs)), ",")
+	query := fmt.Sprintf(`
+		SELECT p.id_publicacion AS id, p.id_usuario AS author_id, p.texto AS content,
+			p.id_cancion AS music_id, p.url_multimedia AS url_multimedia, p.fecha_creacion AS created_at,
+			COALESCE(l.likes_count, 0) AS likes_count,
+			EXISTS (
+				SELECT 1 FROM interaccion i
+				WHERE i.id_publicacion = p.id_publicacion
+					AND i.id_usuario = ?
+					AND LOWER(i.tipo) = 'like'
+			) AS is_liked
+		FROM publicacion p
+		JOIN usuario u ON u.id_usuario = p.id_usuario
+		LEFT JOIN configuracion_privacidad privacy ON privacy.id_usuario = p.id_usuario
+		LEFT JOIN (
+			SELECT id_publicacion, COUNT(*) AS likes_count
+			FROM interaccion WHERE LOWER(tipo) = 'like' GROUP BY id_publicacion
+		) l ON l.id_publicacion = p.id_publicacion
+		WHERE p.id_publicacion IN (%s)
+			AND (
+				p.id_usuario = ?
+				OR UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'PUBLICO'
+				OR (
+					UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'AMIGOS'
+					AND EXISTS (
+						SELECT 1 FROM amistad a
+						WHERE UPPER(TRIM(a.estado)) = 'ACEPTADA'
+							AND (
+								(a.id_usuario_1 = ? AND a.id_usuario_2 = p.id_usuario)
+								OR (a.id_usuario_2 = ? AND a.id_usuario_1 = p.id_usuario)
+							)
+					)
+				)
+			)
+			AND COALESCE(u.suspendido, FALSE) = FALSE
+			AND NOT EXISTS (
+				SELECT 1 FROM accion_moderacion am
+				WHERE am.id_usuario_afectado = p.id_usuario
+					AND UPPER(TRIM(am.tipo_accion)) IN ('BAN', 'SUSPENSION', 'INACTIVO', 'DESACTIVADO')
+			)
+			AND (
+				(u.fecha_creacion IS NOT NULL AND u.fecha_creacion >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months')
+				OR (u.fecha_ultimo_login IS NOT NULL AND u.fecha_ultimo_login >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months')
+				OR EXISTS (
+					SELECT 1 FROM publicacion active_post
+					WHERE active_post.id_usuario = p.id_usuario
+						AND active_post.fecha_creacion >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months'
+				)
+				OR EXISTS (
+					SELECT 1 FROM interaccion active_interaction
+					WHERE active_interaction.id_usuario = p.id_usuario
+						AND active_interaction.fecha_creacion >= DATE_TRUNC('day', NOW()) - INTERVAL '6 months'
+				)
+				OR (
+					u.fecha_creacion IS NULL
+					AND u.fecha_ultimo_login IS NULL
+					AND NOT EXISTS (SELECT 1 FROM publicacion old_post WHERE old_post.id_usuario = p.id_usuario)
+					AND NOT EXISTS (SELECT 1 FROM interaccion old_interaction WHERE old_interaction.id_usuario = p.id_usuario)
+				)
+			)
+	`, placeholders)
+
+	args := make([]any, 0, len(postIDs)+4)
+	args = append(args, userID)
+	for _, postID := range postIDs {
+		args = append(args, postID)
+	}
+	args = append(args, userID, userID, userID)
+	if len(args) > postgresMaxParameters {
+		return nil, fmt.Errorf("feed detail query has %d parameters, maximum is %d", len(args), postgresMaxParameters)
 	}
 
-	var rows []prefRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT UPPER(TRIM(COALESCE(tipo, ''))) AS tipo,
-		       TRIM(COALESCE(spotify_id, '')) AS spotify_id
-		FROM PREFERENCIA_MUSICAL
-		WHERE id_usuario = ?
-		  AND spotify_id IS NOT NULL
-		  AND TRIM(spotify_id) <> ''
-	`, userID).Scan(&rows).Error
-	if err != nil {
-		return models.UserMusicPreferences{}, fmt.Errorf("consultar preferencias musicales en Supabase: %w", err)
-	}
-
-	var prefs models.UserMusicPreferences
-	for _, row := range rows {
-		switch row.Tipo {
-		case "GENERO", "GENRE":
-			prefs.Genres = append(prefs.Genres, row.SpotifyID)
-		case "ARTISTA", "ARTIST":
-			prefs.Artists = append(prefs.Artists, row.SpotifyID)
-		case "CANCION", "SONG", "TRACK":
-			prefs.Songs = append(prefs.Songs, row.SpotifyID)
-		}
-	}
-
-	return prefs, nil
-}
-
-func (r *PostgresFeedRepository) fetchPreferencesFromMusicService(ctx context.Context, userID string) (models.UserMusicPreferences, bool) {
-	reqCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	var posts []Post
+	queryCtx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
-
-	endpoint := fmt.Sprintf("%s/api/v1/users/%s/preferences", r.musicServiceURL, userID)
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return models.UserMusicPreferences{}, false
+	if err := r.db.WithContext(queryCtx).Raw(query, args...).Scan(&posts).Error; err != nil {
+		return nil, fmt.Errorf("query feed post details: %w", err)
 	}
-
-	resp, err := r.httpClient.Do(req)
-	if err != nil {
-		return models.UserMusicPreferences{}, false
+	if posts == nil {
+		posts = []Post{}
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return models.UserMusicPreferences{}, false
-	}
-
-	var prefs models.UserMusicPreferences
-	if err := json.NewDecoder(resp.Body).Decode(&prefs); err != nil {
-		return models.UserMusicPreferences{}, false
-	}
-	return prefs, true
+	return posts, nil
 }
 
-// GetAuthorInteractionScores mide cuánto interactúa el usuario con cada autor candidato (likes + 2*comentarios recientes).
-func (r *PostgresFeedRepository) GetAuthorInteractionScores(ctx context.Context, userID string, authorIDs []string) (map[string]float64, error) {
-	scores := make(map[string]float64, len(authorIDs))
-	if len(authorIDs) == 0 {
-		return scores, nil
+func (r *PostgresFeedRepository) ExcludeBlockedAuthors(ctx context.Context, userID string, authorIDs []string) ([]string, error) {
+	uniqueIDs := uniqueStrings(authorIDs)
+	if len(uniqueIDs) == 0 {
+		return []string{}, nil
+	}
+	if len(uniqueIDs)*2+2 > postgresMaxParameters {
+		return nil, errors.New("block fallback query exceeds PostgreSQL parameter limit")
 	}
 
-	cutoff := time.Now().UTC().Add(-socialAffinityWindow)
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(uniqueIDs)), ",")
+	query := fmt.Sprintf(`
+		SELECT id_usuario_bloqueado AS author_id
+		FROM bloqueo
+		WHERE id_usuario_bloqueador = ? AND id_usuario_bloqueado IN (%s)
+		UNION
+		SELECT id_usuario_bloqueador AS author_id
+		FROM bloqueo
+		WHERE id_usuario_bloqueado = ? AND id_usuario_bloqueador IN (%s)
+	`, placeholders, placeholders)
+	args := make([]any, 0, len(uniqueIDs)*2+2)
+	args = append(args, userID)
+	args = append(args, stringArgsToAny(uniqueIDs)...)
+	args = append(args, userID)
+	args = append(args, stringArgsToAny(uniqueIDs)...)
 
-	type authorCountRow struct {
-		AuthorID string  `gorm:"column:author_id"`
-		Weight   float64 `gorm:"column:weight"`
+	queryCtx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	var blockedIDs []string
+	if err := r.db.WithContext(queryCtx).Raw(query, args...).Scan(&blockedIDs).Error; err != nil {
+		return nil, fmt.Errorf("query blocked feed authors: %w", err)
 	}
-
-	var likeRows []authorCountRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT p.id_usuario AS author_id, COUNT(*)::float8 AS weight
-		FROM INTERACCION i
-		JOIN PUBLICACION p ON p.id_publicacion = i.id_publicacion
-		WHERE i.id_usuario = ?
-		  AND LOWER(i.tipo) = 'like'
-		  AND i.fecha_creacion >= ?
-		  AND p.id_usuario IN ?
-		  AND p.id_usuario <> ?
-		GROUP BY p.id_usuario
-	`, userID, cutoff, authorIDs, userID).Scan(&likeRows).Error
-	if err != nil {
-		return nil, fmt.Errorf("consultar afinidad social de likes: %w", err)
+	blockedSet := make(map[string]struct{}, len(blockedIDs))
+	for _, id := range blockedIDs {
+		blockedSet[id] = struct{}{}
 	}
-	for _, row := range likeRows {
-		scores[row.AuthorID] += row.Weight
-	}
-
-	if r.db.Migrator().HasTable("comentario") {
-		var commentRows []authorCountRow
-		err = r.db.WithContext(ctx).Raw(`
-			SELECT p.id_usuario AS author_id, (COUNT(*) * 2.0)::float8 AS weight
-			FROM COMENTARIO c
-			JOIN PUBLICACION p ON p.id_publicacion = c.id_publicacion
-			WHERE c.id_usuario = ?
-			  AND c.fecha_creacion >= ?
-			  AND p.id_usuario IN ?
-			  AND p.id_usuario <> ?
-			GROUP BY p.id_usuario
-		`, userID, cutoff, authorIDs, userID).Scan(&commentRows).Error
-		if err != nil {
-			return nil, fmt.Errorf("consultar afinidad social de comentarios: %w", err)
-		}
-		for _, row := range commentRows {
-			scores[row.AuthorID] += row.Weight
+	allowed := make([]string, 0, len(uniqueIDs))
+	for _, id := range uniqueIDs {
+		if _, blocked := blockedSet[id]; !blocked {
+			allowed = append(allowed, id)
 		}
 	}
+	return allowed, nil
+}
 
-	return scores, nil
+func stringArgsToAny(values []string) []any {
+	args := make([]any, len(values))
+	for index, value := range values {
+		args[index] = value
+	}
+	return args
+}
+
+func uniqueStrings(values []string) []string {
+	unique := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		if _, exists := seen[value]; exists {
+			continue
+		}
+		seen[value] = struct{}{}
+		unique = append(unique, value)
+	}
+	return unique
 }

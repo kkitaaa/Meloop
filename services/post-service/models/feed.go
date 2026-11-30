@@ -1,4 +1,4 @@
-package models
+﻿package models
 
 import "time"
 
@@ -11,7 +11,7 @@ const (
 type FeedPost struct {
 	ID             string    `json:"id"`
 	Content        string    `json:"content"`
-	MediaURL       string    `json:"media_url"` // Enlace a MinIO
+	MediaURL       string    `json:"media_url"`
 	MusicID        *string   `json:"music_id,omitempty"`
 	SongTitle      string    `json:"song_title,omitempty"`
 	SongArtist     string    `json:"song_artist,omitempty"`
@@ -27,9 +27,14 @@ type FeedPost struct {
 	Score          float64   `json:"score,omitempty"`
 }
 
-// UserMusicPreferences representa las preferencias musicales de un usuario (music-service / Supabase).
+// UserMusicPreferences representa las preferencias musicales de un usuario.
 type UserMusicPreferences struct {
 	Genres  []string `json:"genres"`
 	Artists []string `json:"artists"`
 	Songs   []string `json:"songs"`
+}
+
+type FeedSnapshot struct {
+	ID      string   `json:"id"`
+	PostIDs []string `json:"post_ids"`
 }
