@@ -60,8 +60,8 @@ Para permitir que otros microservicios consuman esta lógica sin necesidad de im
 ### Endpoint
 - **Método:** `POST`
 - **Ruta interna:** `/internal/blocks/exclude` (diseñado para comunicación servicio a servicio, sin necesidad de sesión JWT de usuario final)
-- **Ruta alternativa protegida:** `/friends/blocks/exclude` (utiliza el header `X-User-ID` si `user_id` no se incluye en el cuerpo)
-- **Headers:** `Content-Type: application/json`
+- **Acceso:** exclusivamente entre servicios; no se expone una variante de exclusión para usuarios finales.
+- **Headers:** `Content-Type: application/json` y `Authorization: Bearer <SOCIAL_SERVICE_INTERNAL_TOKEN>`.
 
 ### Solicitud (Request Payload)
 ```json

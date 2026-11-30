@@ -1,5 +1,9 @@
 # Documentación de Meloop
 
+- [Guía operativa del ML Service](../ml-service/README.md)
+- [Contrato OpenAPI del ML Service](./ml-service-openapi.json)
+- [Arquitectura del ML Service](./ml-service-architecture.md)
+
 - [Contrato REST OpenAPI del Gateway](./api/openapi.yaml)
 - [Guía del API Gateway y su inventario de prefijos](../services/api-gateway/README.md)
 - [Roles, permisos y procedimiento de verificación](./microservices.md#16-roles-y-autorización)

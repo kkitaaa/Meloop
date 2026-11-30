@@ -111,6 +111,18 @@ func TestFeedIdentityVerifierUsesAuthenticatedSession(t *testing.T) {
 	}
 }
 
+func TestFeedIdentityVerifierTreatsUncontractedForbiddenAsServiceError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		http.Error(writer, `{"code":"ACCOUNT_SUSPENDED"}`, http.StatusForbidden)
+	}))
+	defer server.Close()
+
+	verifier := NewHTTPFeedIdentityVerifier(server.URL, time.Second)
+	if _, err := verifier.AuthenticatedUserID(context.Background(), "Bearer suspended-session"); err == nil {
+		t.Fatal("expected an error for an unsupported forbidden response")
+	}
+}
+
 func TestValidateFeedUserIDRejectsUnsafeIdentifiers(t *testing.T) {
 	for _, userID := range []string{"", " leading-space", "has\nnewline", string(make([]byte, 65))} {
 		if ValidateFeedUserID(userID) {

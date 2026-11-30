@@ -16,6 +16,10 @@ type mockFriendshipRepoForSuggestions struct {
 	mutualErr  error
 }
 
+func (m *mockFriendshipRepoForSuggestions) ListBlocked(context.Context, string, int, *models.BlockCursor) (models.BlockPage, error) {
+	return models.BlockPage{}, nil
+}
+
 func (m *mockFriendshipRepoForSuggestions) CreatePending(ctx context.Context, senderID, receiverID string) (*models.FriendRequest, error) {
 	return nil, nil
 }

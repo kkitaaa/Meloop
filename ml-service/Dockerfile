@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir --upgrade pip \
     && useradd --system --uid 10001 --create-home app
 
 COPY --chown=app:app app ./app
+COPY --chown=app:app config ./config
 COPY --chown=app:app data_processing ./data_processing
 
 EXPOSE 8001

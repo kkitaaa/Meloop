@@ -6,7 +6,13 @@ import (
 )
 
 func SetupInteractionRoutes(router *gin.Engine, ctrl *controllers.InteractionController, authMiddleware gin.HandlerFunc) {
-	postsGroup := router.Group("/api/v1/posts", authMiddleware)
+	protected := router.Group("")
+	protected.Use(authMiddleware)
+	setupInteractionRoutes(protected, ctrl)
+}
+
+func setupInteractionRoutes(protected *gin.RouterGroup, ctrl *controllers.InteractionController) {
+	postsGroup := protected.Group("/api/v1/posts")
 	{
 		postsGroup.POST("/:id/save", ctrl.SavePost)     // Guardar (RF-23)[cite: 8]
 		postsGroup.DELETE("/:id/save", ctrl.UnsavePost) // Quitar de guardados (RF-23)[cite: 8]
@@ -14,7 +20,7 @@ func SetupInteractionRoutes(router *gin.Engine, ctrl *controllers.InteractionCon
 	}
 
 	// Grupo de rutas para el perfil del usuario
-	usersGroup := router.Group("/api/v1/users", authMiddleware)
+	usersGroup := protected.Group("/api/v1/users")
 	{
 		usersGroup.GET("/me/saved", ctrl.GetSavedPosts) // Consultar lista de guardados (RF-23)[cite: 8]
 	}

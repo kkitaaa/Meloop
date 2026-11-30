@@ -81,9 +81,14 @@ func setupFixture(t *testing.T) *fixture {
 	runID := fmt.Sprintf("%d", time.Now().UnixNano())
 	testFixture := &fixture{pool: pool, runID: runID}
 	t.Cleanup(func() {
+		_, outboxCleanupErr := pool.Exec(context.Background(), `
+			DELETE FROM event_outbox
+			WHERE payload->>'sender_id' = ANY($1) OR payload->>'receiver_id' = ANY($1)`,
+			append(testFixture.userIDs[:], testFixture.extraUsers...))
 		_, cleanupErr := pool.Exec(context.Background(),
 			`DELETE FROM usuario WHERE id_usuario = ANY($1)`, append(testFixture.userIDs[:], testFixture.extraUsers...))
 		pool.Close()
+		require.NoError(t, outboxCleanupErr)
 		require.NoError(t, cleanupErr)
 	})
 
