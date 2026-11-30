@@ -101,7 +101,7 @@ func TestCommentServiceBuildsCommandsAndDelegatesQueries(t *testing.T) {
 		t.Fatalf("ListCommentAuthorIDs = %v, %v", authors, err)
 	}
 	repo.err = errors.New("repository failed")
-	if _, err := service.CreateComment("post", models.CreateCommentRequest{}); !errors.Is(err, repo.err) {
+	if _, err := service.CreateComment("post", models.CreateCommentRequest{Content: "valid content"}); !errors.Is(err, repo.err) {
 		t.Fatalf("CreateComment error = %v", err)
 	}
 }
