@@ -33,15 +33,16 @@ batch to satisfy the requested limit.
 The authenticated API Gateway exposes:
 
 - `POST /v1/recommendations/feedback` with
-  `{"recommendation_type":"music","item_id":"spotify-track-id"}` or
-  `{"recommendation_type":"user","item_id":"user-id"}`.
+  `{"item_type":"artist|song|user","item_id":"...","feedback":"not_interested"}`.
 - `DELETE /v1/recommendations/feedback/{id}` to undo a rejection owned by
   the authenticated user.
 
-Feedback supports artist, song, and user IDs. The identity is taken from the Gateway-validated `X-User-ID` header; clients
-must not send a user ID in the request body. Feedback is stored in
-`recommendation_feedback` and remains active for 90 days by default. Set `RECOMMENDATION_FEEDBACK_TTL_DAYS` to configure the retention period. Set
-`RECOMMENDATION_FEEDBACK_TTL_DAYS` to configure another positive number of
-days. Active feedback is included in the recommendation cache fingerprint and
-filtered from ML, popularity, and backup responses. Creating or deleting
-feedback invalidates the user's in-memory and Redis recommendation caches.
+The feedback value is currently `not_interested`; supported item types are
+artists, songs, and users. The identity is taken from the Gateway-validated
+`X-User-ID` header; clients must not send a user ID in the request body.
+Feedback is stored in `recommendation_feedback` and remains active for 90 days
+by default. Set `RECOMMENDATION_FEEDBACK_TTL_DAYS` to configure another
+positive retention period. Active feedback is included in the recommendation
+cache fingerprint, sent to ML as `excluded_ids`, and filtered again from
+popularity, cached, and backup responses. Creating or deleting feedback
+invalidates the user's in-memory and Redis recommendation caches.
