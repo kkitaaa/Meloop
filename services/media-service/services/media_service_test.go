@@ -17,24 +17,6 @@ type mockStorageRepository struct {
 	deleteObjectFunc         func(ctx context.Context, objectKey string) error
 }
 
-type mockMediaAccessAuthorizer struct {
-	profileAllowed bool
-	postAllowed    bool
-	err            error
-	profileCalls   int
-	postCalls      int
-}
-
-func (m *mockMediaAccessAuthorizer) CanAccessProfileMedia(_ context.Context, _, _, _, _, _ string) (bool, error) {
-	m.profileCalls++
-	return m.profileAllowed, m.err
-}
-
-func (m *mockMediaAccessAuthorizer) CanAccessPostMedia(_ context.Context, _, _, _ string) (bool, error) {
-	m.postCalls++
-	return m.postAllowed, m.err
-}
-
 func (m *mockStorageRepository) GeneratePresignedUploadURL(ctx context.Context, objectKey, contentType string, expires time.Duration) (string, error) {
 	if m.presignedUploadURLFunc != nil {
 		return m.presignedUploadURLFunc(ctx, objectKey, contentType, expires)
@@ -46,7 +28,7 @@ func (m *mockStorageRepository) GeneratePresignedDownloadURL(ctx context.Context
 	if m.presignedDownloadURLFunc != nil {
 		return m.presignedDownloadURLFunc(ctx, objectKey, expires)
 	}
-	return "http://localhost:9000/meloop-media/" + objectKey + "?signature=download-test", nil
+	return "http://localhost:9000/meloop-media/" + objectKey + "?signature=test", nil
 }
 
 func (m *mockStorageRepository) ObjectExists(ctx context.Context, objectKey string) (bool, int64, string, error) {
@@ -379,6 +361,69 @@ func TestCreatePresignedDownload(t *testing.T) {
 		}
 		if authorizer.postCalls != 1 || authorizer.profileCalls != 0 {
 			t.Fatalf("se consultó el autorizador incorrecto: %+v", authorizer)
+func TestResolveProfileImageURLs(t *testing.T) {
+	t.Run("Solo firma fotos de perfil existentes y válidas", func(t *testing.T) {
+		validKey := "profiles/usr-1/abc.png"
+		missingKey := "profiles/usr-1/missing.jpg"
+		signed := 0
+		repo := &mockStorageRepository{
+			objectExistsFunc: func(ctx context.Context, objectKey string) (bool, int64, string, error) {
+				if objectKey == missingKey {
+					return false, 0, "", nil
+				}
+				return true, 1024, "image/png", nil
+			},
+			presignedDownloadURLFunc: func(ctx context.Context, objectKey string, expires time.Duration) (string, error) {
+				signed++
+				if expires <= 0 {
+					t.Fatalf("la URL firmada debe tener expiración positiva")
+				}
+				return "https://media.test/" + objectKey + "?signature=test", nil
+			},
+		}
+		srv := NewMediaService(repo)
+
+		urls, err := srv.ResolveProfileImageURLs(context.Background(), []string{
+			validKey,
+			validKey,
+			missingKey,
+			"banners/usr-1/banner.png",
+			"posts/post-1/media.png",
+			"profiles/usr-1/../secreto.png",
+			"",
+		})
+		if err != nil {
+			t.Fatalf("error inesperado: %v", err)
+		}
+		if len(urls) != 1 || !strings.Contains(urls[validKey], "signature=test") {
+			t.Fatalf("se esperaba solo la URL de %q, se obtuvo: %#v", validKey, urls)
+		}
+		if signed != 1 {
+			t.Fatalf("se esperaba una sola firma, se hicieron %d", signed)
+		}
+	})
+
+	t.Run("Rechaza lotes mayores al máximo", func(t *testing.T) {
+		keys := make([]string, models.MaxProfileImageURLBatch+1)
+		for i := range keys {
+			keys[i] = "profiles/usr-1/media.png"
+		}
+		_, err := NewMediaService(&mockStorageRepository{}).ResolveProfileImageURLs(context.Background(), keys)
+		var valErr *ValidationError
+		if !errors.As(err, &valErr) || valErr.Issue != "too_many" {
+			t.Fatalf("se esperaba ValidationError too_many, se obtuvo: %v", err)
+		}
+	})
+
+	t.Run("Fallo de almacenamiento propaga error", func(t *testing.T) {
+		repo := &mockStorageRepository{
+			objectExistsFunc: func(ctx context.Context, objectKey string) (bool, int64, string, error) {
+				return false, 0, "", errors.New("storage down")
+			},
+		}
+		_, err := NewMediaService(repo).ResolveProfileImageURLs(context.Background(), []string{"profiles/usr-1/abc.png"})
+		if !errors.Is(err, ErrStorageUnreachable) {
+			t.Fatalf("se esperaba ErrStorageUnreachable, se obtuvo: %v", err)
 		}
 	})
 }

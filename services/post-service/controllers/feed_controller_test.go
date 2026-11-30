@@ -107,7 +107,7 @@ func TestFeedControllerMapsSnapshotFailures(t *testing.T) {
 		}
 	}
 	assertStatus(services.NewFeedService(feedControllerRepo{}, feedControllerSnapshots{snapshot: models.FeedSnapshot{ID: "different"}}, feedControllerBlocked{}, feedControllerRecommendations{}), "?cursor="+cursor, http.StatusGone)
-	assertStatus(services.NewFeedService(feedControllerRepo{}, feedControllerSnapshots{setErr: errors.New("redis unavailable")}, feedControllerBlocked{}, feedControllerRecommendations{}), "", http.StatusServiceUnavailable)
+	assertStatus(services.NewFeedService(feedControllerRepo{}, feedControllerSnapshots{setErr: errors.New("redis unavailable")}, feedControllerBlocked{}, feedControllerRecommendations{}), "", http.StatusOK)
 	assertStatus(services.NewFeedService(feedControllerRepo{err: errors.New("database unavailable")}, feedControllerSnapshots{}, feedControllerBlocked{}, feedControllerRecommendations{}), "", http.StatusInternalServerError)
 	assertStatus(services.NewFeedService(feedControllerRepo{}, feedControllerSnapshots{getErr: redis.Nil}, feedControllerBlocked{}, feedControllerRecommendations{}), "?cursor="+cursor, http.StatusGone)
 }

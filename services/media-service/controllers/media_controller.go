@@ -173,32 +173,16 @@ func (ctrl *MediaController) VerifyMedia(c *gin.Context) {
 	httpresponse.SuccessGin(c, http.StatusOK, resp)
 }
 
-// GeneratePresignedDownload genera una URL temporal para leer un objeto multimedia privado.
-func (ctrl *MediaController) GeneratePresignedDownload(c *gin.Context) {
-	userID := c.GetString(ContextUserIDKey)
-	if strings.TrimSpace(userID) == "" {
-		httpresponse.UnauthorizedGin(c, "No se encontró sesión de usuario autenticada")
+// ResolveProfileImageURLs devuelve URLs de descarga firmadas para fotos de perfil existentes.
+func (ctrl *MediaController) ResolveProfileImageURLs(c *gin.Context) {
+	var req models.ProfileImageURLsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpresponse.BadRequestGin(c, "Formato JSON de petición inválido")
 		return
 	}
 
-	objectKey := c.Query("key")
-	if objectKey == "" {
-		objectKey = c.Query("object_key")
-	}
-	resp, err := ctrl.mediaService.CreatePresignedDownload(c.Request.Context(), userID, objectKey, c.GetString(ContextAuthorizationKey))
+	urls, err := ctrl.mediaService.ResolveProfileImageURLs(c.Request.Context(), req.ObjectKeys)
 	if err != nil {
-		if errors.Is(err, services.ErrUnauthorized) {
-			httpresponse.UnauthorizedGin(c, "No se encontró sesión de usuario autenticada")
-			return
-		}
-		if errors.Is(err, services.ErrAccessDenied) {
-			httpresponse.ErrorGin(c, http.StatusForbidden, httpresponse.ErrForbidden, "No tienes permiso para descargar este archivo")
-			return
-		}
-		if errors.Is(err, services.ErrAuthorizationUnavailable) {
-			httpresponse.ErrorGin(c, http.StatusBadGateway, httpresponse.ErrInternal, "No se pudieron verificar los permisos del archivo")
-			return
-		}
 		var valErr *services.ValidationError
 		if errors.As(err, &valErr) {
 			httpresponse.ErrorWithDetailsGin(
@@ -210,10 +194,6 @@ func (ctrl *MediaController) GeneratePresignedDownload(c *gin.Context) {
 			)
 			return
 		}
-		if errors.Is(err, services.ErrObjectNotFound) {
-			httpresponse.NotFoundGin(c, "El archivo multimedia no existe en el almacenamiento")
-			return
-		}
 		if errors.Is(err, services.ErrStorageUnreachable) {
 			httpresponse.ErrorGin(c, http.StatusBadGateway, httpresponse.ErrInternal, "No se pudo conectar con el almacenamiento MinIO/S3")
 			return
@@ -222,5 +202,5 @@ func (ctrl *MediaController) GeneratePresignedDownload(c *gin.Context) {
 		return
 	}
 
-	httpresponse.SuccessGin(c, http.StatusOK, resp)
+	httpresponse.SuccessGin(c, http.StatusOK, resp, models.ProfileImageURLsResponse{URLs: urls})
 }

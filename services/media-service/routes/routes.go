@@ -38,3 +38,10 @@ func SetupRoutes(router *gin.Engine, mediaCtrl *controllers.MediaController) {
 		v1MediaGroup.GET("/download-url", mediaCtrl.RequireAuthenticatedSession, mediaCtrl.GeneratePresignedDownload)
 	}
 }
+
+// SetupInternalRoutes configura la resolución de imágenes de perfil entre servicios.
+func SetupInternalRoutes(router *gin.Engine, mediaCtrl *controllers.MediaController, token string) {
+	internal := router.Group("/internal/media")
+	internal.Use(controllers.InternalServiceRequired(token))
+	internal.POST("/profile-urls", mediaCtrl.ResolveProfileImageURLs)
+}

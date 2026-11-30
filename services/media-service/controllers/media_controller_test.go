@@ -16,17 +16,8 @@ import (
 
 type mockMediaService struct {
 	createPresignedUploadFunc   func(ctx context.Context, userID string, req *models.PresignedUploadRequest) (*models.PresignedUploadResponse, error)
-	createPresignedDownloadFunc func(ctx context.Context, userID, objectKey, authorization string) (*models.PresignedDownloadResponse, error)
 	verifyMediaFunc             func(ctx context.Context, objectKey string) (*models.VerifyMediaResponse, error)
-}
-
-type mockSessionVerifier struct{}
-
-func (mockSessionVerifier) AuthenticatedUserID(_ context.Context, authorization string) (string, error) {
-	if authorization != "Bearer valid-session" {
-		return "", ErrInvalidSession
-	}
-	return "usr-authenticated", nil
+	resolveProfileImageURLsFunc func(ctx context.Context, objectKeys []string) (map[string]string, error)
 }
 
 func (m *mockMediaService) CreatePresignedUpload(ctx context.Context, userID string, req *models.PresignedUploadRequest) (*models.PresignedUploadResponse, error) {
@@ -53,15 +44,11 @@ func (m *mockMediaService) VerifyMedia(ctx context.Context, objectKey string) (*
 	}, nil
 }
 
-func (m *mockMediaService) CreatePresignedDownload(ctx context.Context, userID, objectKey, authorization string) (*models.PresignedDownloadResponse, error) {
-	if m.createPresignedDownloadFunc != nil {
-		return m.createPresignedDownloadFunc(ctx, userID, objectKey, authorization)
+func (m *mockMediaService) ResolveProfileImageURLs(ctx context.Context, objectKeys []string) (map[string]string, error) {
+	if m.resolveProfileImageURLsFunc != nil {
+		return m.resolveProfileImageURLsFunc(ctx, objectKeys)
 	}
-	return &models.PresignedDownloadResponse{
-		DownloadURL: "http://localhost:9000/meloop-media/" + objectKey + "?signature=test",
-		ObjectKey:   objectKey,
-		ExpiresIn:   900,
-	}, nil
+	return map[string]string{}, nil
 }
 
 func setupTestRouter(srv services.MediaService) *gin.Engine {
@@ -308,4 +295,59 @@ func TestMediaController_GeneratePresignedDownload_RejectsInvalidKey(t *testing.
 
 func fmtError() error {
 	return services.ErrStorageUnreachable
+}
+
+func TestMediaController_ResolveProfileImageURLs_InternalAuth(t *testing.T) {
+	key := "profiles/u1/foto.png"
+	called := false
+	srv := &mockMediaService{
+		resolveProfileImageURLsFunc: func(ctx context.Context, objectKeys []string) (map[string]string, error) {
+			called = true
+			if len(objectKeys) != 1 || objectKeys[0] != key {
+				t.Fatalf("claves recibidas inesperadas: %#v", objectKeys)
+			}
+			return map[string]string{key: "https://media.test/firmada?signature=test"}, nil
+		},
+	}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	ctrl := NewMediaController(srv)
+	router.POST("/internal/media/profile-urls", InternalServiceRequired("service-token"), ctrl.ResolveProfileImageURLs)
+
+	t.Run("Token válido devuelve URLs firmadas", func(t *testing.T) {
+		called = false
+		body, _ := json.Marshal(models.ProfileImageURLsRequest{ObjectKeys: []string{key}})
+		req, _ := http.NewRequest(http.MethodPost, "/internal/media/profile-urls", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer service-token")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK || !called {
+			t.Fatalf("se esperaba 200 y llamada al servicio, se obtuvo %d y called=%v", w.Code, called)
+		}
+		var resp struct {
+			Data models.ProfileImageURLsResponse `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("respuesta inválida: %v", err)
+		}
+		if resp.Data.URLs[key] != "https://media.test/firmada?signature=test" {
+			t.Fatalf("URL inesperada: %#v", resp.Data.URLs)
+		}
+	})
+
+	t.Run("Token inválido no resuelve imágenes", func(t *testing.T) {
+		called = false
+		body, _ := json.Marshal(models.ProfileImageURLsRequest{ObjectKeys: []string{key}})
+		req, _ := http.NewRequest(http.MethodPost, "/internal/media/profile-urls", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer wrong-token")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusUnauthorized || called {
+			t.Fatalf("se esperaba 401 sin llamar al servicio, se obtuvo %d y called=%v", w.Code, called)
+		}
+	})
 }

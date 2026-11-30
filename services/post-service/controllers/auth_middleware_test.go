@@ -93,10 +93,10 @@ func TestAuthRequiredReportsAuthServiceFailure(t *testing.T) {
 	}
 }
 
-func TestAuthRequiredPropagatesSuspendedAccount(t *testing.T) {
+func TestAuthRequiredReportsUnclassifiedAuthErrorAsUnavailable(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.GET("/protected", AuthRequired(sessionVerifierStub{err: services.ErrSuspendedFeedAccount}), func(c *gin.Context) {
+	router.GET("/protected", AuthRequired(sessionVerifierStub{err: errors.New("unsupported auth response")}), func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
 	request := httptest.NewRequest(http.MethodGet, "/protected", nil)
@@ -104,7 +104,7 @@ func TestAuthRequiredPropagatesSuspendedAccount(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusForbidden, recorder.Body.String())
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusServiceUnavailable, recorder.Body.String())
 	}
 }

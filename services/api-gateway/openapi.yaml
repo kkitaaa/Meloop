@@ -25,9 +25,9 @@ tags:
   - name: Social
     description: Amistades, solicitudes, bloqueos y sugerencias.
   - name: Publicaciones
-    description: "Pendiente: el Gateway aún no enruta publicaciones, comentarios ni likes."
+    description: Publicaciones y búsqueda de contenido visible para la sesión.
   - name: Música
-    description: "Pendiente: no hay rutas de catálogo o reproducción musical en el Gateway."
+    description: Búsqueda y consulta del catálogo musical y publicaciones relacionadas.
   - name: Chat
     description: "Pendiente: no hay rutas REST de chat en el Gateway; el WebSocket se documentará aparte."
   - name: Notificaciones
@@ -42,6 +42,182 @@ security:
   - bearerAuth: []
 
 paths:
+  /api/v1/posts/search:
+    get:
+      tags: [Publicaciones]
+      operationId: searchPosts
+      summary: Buscar publicaciones visibles
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: category
+          in: query
+          description: all, music, media o text
+          schema: { type: string, enum: [all, music, media, text] }
+        - name: music_id
+          in: query
+          schema: { type: string }
+        - name: author_id
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 10 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Publicaciones filtradas por privacidad y bloqueos
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, additionalProperties: true }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/music/search:
+    get:
+      tags: [Música]
+      operationId: searchMusicCatalog
+      summary: Buscar canciones del catálogo local
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: artist
+          in: query
+          schema: { type: string }
+        - name: spotify_id
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 10 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Página de canciones ordenada por publicaciones visibles
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, limit, offset, total]
+                properties:
+                  items:
+                    type: array
+                    items: { type: object, additionalProperties: true }
+                  limit: { type: integer }
+                  offset: { type: integer }
+                  total: { type: integer }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/music/search:
+    get:
+      tags: [Música]
+      operationId: searchSpotifyMusic
+      summary: Buscar canciones, artistas o álbumes en Spotify
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: type
+          in: query
+          required: true
+          schema: { type: string, enum: [track, artist, album, genre] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Resultados normalizados de Spotify
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results, limit, offset, total]
+                properties:
+                  results:
+                    type: array
+                    items: { type: object, additionalProperties: true }
+                  limit: { type: integer }
+                  offset: { type: integer }
+                  total: { type: integer }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/music/{id}:
+    get:
+      tags: [Música]
+      operationId: getMusicDetail
+      summary: Consultar canción y publicaciones asociadas visibles
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: posts_limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 10 }
+      responses:
+        '200':
+          description: Canción y publicaciones visibles asociadas
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/music:
+    post:
+      tags: [Música]
+      operationId: registerMusic
+      summary: Registrar o actualizar una canción del catálogo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, artist_name]
+              properties:
+                id: { type: string }
+                spotify_id: { type: string, pattern: '^[a-zA-Z0-9]{22}$' }
+                title: { type: string }
+                artist_name: { type: string }
+      responses:
+        '201':
+          description: Canción registrada
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /health:
     get:
       tags: [Administración]
@@ -122,6 +298,8 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/LoginLimiterUnavailable'
   /auth/password-recovery:
     post:
       tags: [Auth]
@@ -1750,33 +1928,56 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
-  /friends/blocks/exclude:
-    post:
+  /v1/social/me/blocked:
+    get:
       tags: [Social]
-      operationId: excludeBlockedCandidates
-      summary: Excluir candidatos bloqueados
+      operationId: listOwnBlockedUsers
+      summary: Listar bloqueos propios por fecha descendente
       security:
         - bearerAuth: []
       x-required-roles: user
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ExcludeBlockedRequest'
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, default: 20}, description: Máximo efectivo de 50}
+        - {name: cursor, in: query, schema: {type: string}}
       responses:
         '200':
-          description: Candidatos filtrados
+          description: Página propia; next_cursor vacío indica el fin
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                properties:
+                  success: {type: boolean}
+                  next_cursor: {type: string}
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, username, avatar_url, blocked_at]
+                      properties:
+                        id: {type: string}
+                        username: {type: string}
+                        avatar_url: {type: string, nullable: true, description: URL firmada de descarga de la foto de perfil; null si no existe o no puede resolverse. Nunca expone la clave interna.}
+                        blocked_at: {type: string, format: date-time}
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/social/blocks/{userID}:
+    delete:
+      tags: [Social]
+      operationId: deleteOwnBlock
+      summary: Eliminar un bloqueo propio
+      security: [{bearerAuth: []}]
+      x-required-roles: user
+      parameters:
+        - {name: userID, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Bloqueo propio eliminado}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {description: No existe un bloqueo propio}
   /friends/suggestions:
     get:
       tags: [Social]
@@ -2817,7 +3018,15 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     TooManyRequests:
-      description: Límite de solicitudes excedido
+      description: Límite de intentos fallidos excedido; la cuenta o la IP está bloqueada 15 minutos
+      headers:
+        Retry-After:
+          description: Segundos restantes hasta que finalice el bloqueo (se usa el mayor entre cuenta e IP)
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          example: 900
       content:
         application/json:
           schema:
@@ -2827,7 +3036,19 @@ components:
             data: null
             error:
               code: TOO_MANY_REQUESTS
-              message: Demasiados intentos fallidos de inicio de sesión. Cuenta bloqueada temporalmente.
+              message: Demasiados intentos fallidos de inicio de sesión. Cuenta o dirección IP bloqueadas temporalmente.
+    LoginLimiterUnavailable:
+      description: Redis no está disponible; el login no se procesa y no se aplica fallback en memoria
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            data: null
+            error:
+              code: SERVICE_UNAVAILABLE
+              message: Servicio de autenticación no disponible temporalmente
     InternalError:
       description: Error interno del servidor
       content:

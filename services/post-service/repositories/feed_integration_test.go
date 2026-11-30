@@ -27,6 +27,9 @@ func TestPostgresFeedQueriesMatchSupabaseMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open test PostgreSQL connection: %v", err)
 	}
+	if err := db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.CommentLike{}, &models.Post{}, &models.OutboxEvent{}); err != nil {
+		t.Fatalf("prepare post-service runtime schema: %v", err)
+	}
 	sqlDB, err := db.DB()
 	if err != nil {
 		t.Fatalf("get test PostgreSQL connection: %v", err)
@@ -62,6 +65,9 @@ func TestPostgresFeedReturnsOnlyVisibleActiveUnblockedPosts(t *testing.T) {
 	db, err := gorm.Open(postgres.Open(databaseURL), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open test PostgreSQL connection: %v", err)
+	}
+	if err := db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.CommentLike{}, &models.Post{}, &models.OutboxEvent{}); err != nil {
+		t.Fatalf("prepare post-service runtime schema: %v", err)
 	}
 	sqlDB, err := db.DB()
 	if err != nil {

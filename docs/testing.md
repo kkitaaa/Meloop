@@ -48,6 +48,8 @@ flutter analyze
 
 GitHub Actions ejecuta las pruebas de cada plataforma en workflows separados. Los módulos Go se validan en un job general. Además, un job dedicado levanta PostgreSQL, aplica las migraciones de Supabase y ejecuta las pruebas de integración del post-service con `REQUIRE_TEST_DATABASE_URL=1`, de modo que CI falla si no llega a probar la persistencia real.
 
+Además, el job `social-postgres` ejecuta las pruebas de integración de Social Service contra PostgreSQL 17: aplica `supabase/migrations/*.sql` en orden y falla si se omiten `TestOwnBlockLifecyclePostgres`, `TestOwnBlockCursorPostgres` o `TestSocialCountCacheAsideInvalidationFallbackAndConcurrency`.
+
 ## Reglas para nuevas pruebas
 
 - Probar comportamiento observable y códigos HTTP.

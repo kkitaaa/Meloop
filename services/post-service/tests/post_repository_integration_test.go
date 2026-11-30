@@ -1,4 +1,4 @@
-package postservicetests
+package tests
 
 import (
 	"context"
@@ -56,7 +56,9 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 
 	repository := repositories.NewPostRepository(db)
 	mediaURL := "https://cdn.example.test/post.png"
-	post, err := repository.CreatePost(ctx, authorID, "persisted post", &mediaURL)
+	post, err := repository.CreatePost(ctx, repositories.CreatePostParams{
+		AuthorID: authorID, Content: "persisted post", UrlMultimedia: &mediaURL,
+	})
 	require.NoError(t, err)
 	require.NotEmpty(t, post.ID)
 	_, err = uuid.Parse(post.ID)

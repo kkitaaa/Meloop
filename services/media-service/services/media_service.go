@@ -41,12 +41,14 @@ type MediaService interface {
 	CreatePresignedUpload(ctx context.Context, userID string, req *models.PresignedUploadRequest) (*models.PresignedUploadResponse, error)
 	CreatePresignedDownload(ctx context.Context, userID, objectKey, authorization string) (*models.PresignedDownloadResponse, error)
 	VerifyMedia(ctx context.Context, objectKey string) (*models.VerifyMediaResponse, error)
+	ResolveProfileImageURLs(ctx context.Context, objectKeys []string) (map[string]string, error)
 }
 
 type MediaAccessAuthorizer interface {
 	CanAccessProfileMedia(ctx context.Context, userID, ownerID, resourceType, objectKey, authorization string) (bool, error)
 	CanAccessPostMedia(ctx context.Context, userID, objectKey, authorization string) (bool, error)
 }
+const profileImageURLTTL = 5 * time.Minute
 
 type mediaService struct {
 	storageRepo      repositories.StorageRepository
@@ -196,88 +198,62 @@ func (s *mediaService) VerifyMedia(ctx context.Context, objectKey string) (*mode
 	}, nil
 }
 
-// CreatePresignedDownload genera una URL GET temporal para un objeto multimedia existente.
-func (s *mediaService) CreatePresignedDownload(ctx context.Context, userID, objectKey, authorization string) (*models.PresignedDownloadResponse, error) {
-	if strings.TrimSpace(userID) == "" {
-		return nil, ErrUnauthorized
-	}
-	if strings.TrimSpace(authorization) == "" {
-		return nil, ErrUnauthorized
-	}
-
-	key := strings.TrimSpace(objectKey)
-	if key == "" {
+// ResolveProfileImageURLs firma únicamente claves existentes de fotos de perfil. Las claves
+// inválidas, ausentes o de otro tipo de objeto se omiten del resultado.
+func (s *mediaService) ResolveProfileImageURLs(ctx context.Context, objectKeys []string) (map[string]string, error) {
+	if len(objectKeys) > models.MaxProfileImageURLBatch {
 		return nil, &ValidationError{
-			Field:   "object_key",
-			Issue:   "required",
-			Message: "La clave del objeto es obligatoria para generar la URL de descarga",
-		}
-	}
-	if len(key) > 255 || strings.Contains(key, "\\") || path.Clean(key) != key {
-		return nil, &ValidationError{
-			Field:   "object_key",
-			Issue:   "invalid_path",
-			Message: "La clave no pertenece a una ruta multimedia permitida",
+			Field:   "object_keys",
+			Issue:   "too_many",
+			Message: "El lote no puede superar 50 claves de imagen de perfil",
 		}
 	}
 
-	parts := strings.Split(key, "/")
-	if len(parts) != 3 || parts[1] == "" || parts[2] == "" {
-		return nil, invalidObjectKey()
-	}
-
-	if s.accessAuthorizer == nil {
-		return nil, ErrAuthorizationUnavailable
-	}
-	var allowed bool
-	var err error
-	switch parts[0] {
-	case "profiles", "banners":
-		resourceType := parts[0]
-		if parts[0] == "profiles" {
-			resourceType = "profile_photo"
+	urls := make(map[string]string)
+	seen := make(map[string]struct{}, len(objectKeys))
+	for _, rawKey := range objectKeys {
+		key := strings.TrimSpace(rawKey)
+		if key == "" {
+			continue
 		}
-		allowed, err = s.accessAuthorizer.CanAccessProfileMedia(ctx, userID, parts[1], resourceType, key, authorization)
-	case "posts":
-		allowed, err = s.accessAuthorizer.CanAccessPostMedia(ctx, userID, key, authorization)
-	default:
-		return nil, invalidObjectKey()
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrAuthorizationUnavailable, err)
-	}
-	if !allowed {
-		return nil, ErrAccessDenied
-	}
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		if !isProfileImageKey(key) {
+			continue
+		}
 
-	exists, _, _, err := s.storageRepo.ObjectExists(ctx, key)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrStorageUnreachable, err)
-	}
+		exists, _, contentType, err := s.storageRepo.ObjectExists(ctx, key)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrStorageUnreachable, err)
+		}
+		if !exists || !isValidImageContentType(contentType) {
+			continue
+		}
 
-	if !exists {
-		return nil, ErrObjectNotFound
+		url, err := s.storageRepo.GeneratePresignedDownloadURL(ctx, key, profileImageURLTTL)
+		if err != nil {
+			return nil, fmt.Errorf("error al generar URL de descarga: %w", err)
+		}
+		urls[key] = url
 	}
-
-	const expiresIn = 900
-	downloadURL, err := s.storageRepo.GeneratePresignedDownloadURL(ctx, key, time.Duration(expiresIn)*time.Second)
-	if err != nil {
-		return nil, fmt.Errorf("error al generar URL de descarga: %w", err)
-	}
-
-	return &models.PresignedDownloadResponse{
-		DownloadURL: downloadURL,
-		ObjectKey:   key,
-		ExpiresIn:   expiresIn,
-	}, nil
+	return urls, nil
 }
 
-func invalidObjectKey() *ValidationError {
-	return &ValidationError{
-		Field:   "object_key",
-		Issue:   "invalid_path",
-		Message: "La clave no pertenece a una ruta multimedia permitida",
+func isProfileImageKey(key string) bool {
+	if strings.Contains(key, "..") || strings.Contains(key, "\\") {
+		return false
 	}
+	parts := strings.Split(key, "/")
+	if len(parts) != 3 || parts[0] != "profiles" || strings.TrimSpace(parts[1]) == "" || strings.TrimSpace(parts[2]) == "" {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(parts[2]))
+	if ext != ".jpg" && ext != ".jpeg" && ext != ".png" {
+		return false
+	}
+	return strings.TrimSuffix(parts[2], filepath.Ext(parts[2])) != ""
 }
 
 func isValidImageContentType(ct string) bool {

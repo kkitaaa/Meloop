@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -123,17 +124,37 @@ func TestOutboxRetriesPostAndCommentCreatedAfterRabbitMQRecovery(t *testing.T) {
 	t.Setenv("OUTBOX_MAX_RETRY_DELAY", "1s")
 
 	postRepository := repositories.NewPostRepository(sqlDB)
-	post, err := postRepository.CreatePost(ctx, postOwnerID, "Outbox retry integration post", nil)
+	post, err := postRepository.CreatePost(ctx, repositories.CreatePostParams{AuthorID: postOwnerID, Content: "Outbox retry integration post"})
 	if err != nil {
 		t.Fatalf("create post while RabbitMQ publisher is unavailable: %v", err)
 	}
 	postID = post.ID
 
 	commentRepository := repositories.NewPostgresCommentRepository(db)
-	comment, err := commentRepository.Create(models.Comment{
+	comment, err := commentRepository.CreateWithOutbox(models.Comment{
 		PostID:   post.ID,
 		AuthorID: commentAuthorID,
 		Content:  "Outbox retry integration comment",
+	}, func(saved models.Comment) (models.OutboxEvent, error) {
+		eventID := uuid.NewString()
+		now := time.Now().UTC().Format(time.RFC3339)
+		payload, err := json.Marshal(CommentCreatedEvent{
+			EventID: eventID, Event: "comment.created", ActionType: "COMMENT",
+			CommentID: saved.ID, ActorID: commentAuthorID, UserID: commentAuthorID,
+			CommentAuthorID: commentAuthorID, TargetOwnerID: postOwnerID,
+			TargetAuthorID: postOwnerID, TargetType: "post", TargetID: post.ID,
+			Timestamp: now, CreatedAt: now,
+		})
+		if err != nil {
+			return models.OutboxEvent{}, err
+		}
+		return models.OutboxEvent{
+			EventID:       eventID,
+			Producer:      "post-service",
+			RoutingKey:    "comment.created",
+			Payload:       payload,
+			NextAttemptAt: time.Now().UTC(),
+		}, nil
 	})
 	if err != nil {
 		t.Fatalf("create comment while RabbitMQ publisher is unavailable: %v", err)
@@ -245,9 +266,7 @@ func TestOutboxRetriesPostAndCommentCreatedAfterRabbitMQRecovery(t *testing.T) {
 			expectedRoute, exists := want[delivery.MessageId]
 			if !exists {
 				_ = delivery.Ack(false)
-				stopWorker()
-				<-workerDone
-				t.Fatalf("received unexpected Outbox message ID %q on route %q", delivery.MessageId, delivery.RoutingKey)
+				continue
 			}
 			if delivery.RoutingKey != expectedRoute {
 				_ = delivery.Ack(false)

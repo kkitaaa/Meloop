@@ -26,6 +26,7 @@ func NewInteractionController(service ...*services.PostService) *InteractionCont
 	return controller
 }
 
+// SavePost permite al usuario guardar una publicación (RF-23)
 func (ctrl *InteractionController) SavePost(c *gin.Context) {
 	userID := c.GetString("userID")
 	if !ctrl.ready(c, userID) {
@@ -49,6 +50,7 @@ func (ctrl *InteractionController) SavePost(c *gin.Context) {
 	httpresponse.SuccessGin(c, http.StatusOK, gin.H{"message": "Publicación guardada exitosamente", "post_id": postID})
 }
 
+// UnsavePost quita una publicación de la lista de guardados (RF-23)
 func (ctrl *InteractionController) UnsavePost(c *gin.Context) {
 	userID := c.GetString("userID")
 	if !ctrl.ready(c, userID) {
@@ -69,6 +71,7 @@ func (ctrl *InteractionController) UnsavePost(c *gin.Context) {
 	httpresponse.SuccessGin(c, http.StatusOK, gin.H{"message": "Publicación eliminada de guardados", "post_id": c.Param("id")})
 }
 
+// GetSavedPosts devuelve la lista de publicaciones guardadas del usuario (RF-23)
 func (ctrl *InteractionController) GetSavedPosts(c *gin.Context) {
 	userID := c.GetString("userID")
 	if !ctrl.ready(c, userID) {
@@ -121,6 +124,7 @@ func (ctrl *InteractionController) SharePost(c *gin.Context) {
 	var req struct {
 		FriendID    string `json:"friend_id"`
 		RecipientID string `json:"recipient_id"`
+		Platform    string `json:"platform,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "recipient_id es obligatorio"})
@@ -155,6 +159,8 @@ func (ctrl *InteractionController) SharePost(c *gin.Context) {
 		"post_id":    c.Param("id"),
 		"friend_id":  req.FriendID,
 		"message_id": messageID,
+		"user_id":    userID,
+		"shared_via": req.Platform,
 	})
 }
 

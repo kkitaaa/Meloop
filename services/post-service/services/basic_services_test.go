@@ -55,10 +55,26 @@ func (r *commentRepoStub) Create(comment models.Comment) (models.Comment, error)
 	r.created = comment
 	return r.result, r.err
 }
+func (r *commentRepoStub) CreateWithOutbox(comment models.Comment, buildOutbox repositories.OutboxBuilder) (models.Comment, error) {
+	created, err := r.Create(comment)
+	if err != nil {
+		return models.Comment{}, err
+	}
+	if buildOutbox != nil {
+		if _, err := buildOutbox(created); err != nil {
+			return models.Comment{}, err
+		}
+	}
+	return created, nil
+}
 func (r *commentRepoStub) GetThreadedComments(string, time.Time, int, []string) ([]models.Comment, error) {
 	return r.list, r.err
 }
-func (r *commentRepoStub) GetCommentAuthorID(string) (string, error) { return "author", r.err }
+func (r *commentRepoStub) GetPostAuthorID(string) (string, error) { return "post-author", r.err }
+func (r *commentRepoStub) GetCommentAuthorID(string, string) (string, error) {
+	return "author", r.err
+}
+func (r *commentRepoStub) Delete(string, string, string) error { return r.err }
 func (r *commentRepoStub) ListCommentAuthorIDs(string) ([]string, error) {
 	return []string{"author"}, r.err
 }
@@ -78,14 +94,14 @@ func TestCommentServiceBuildsCommandsAndDelegatesQueries(t *testing.T) {
 	if err != nil || len(items) != 1 || items[0].ID != "listed" {
 		t.Fatalf("GetThreadedComments = %#v, %v", items, err)
 	}
-	if author, err := service.GetCommentAuthorID("comment"); err != nil || author != "author" {
+	if author, err := service.GetCommentAuthorID("post", "comment"); err != nil || author != "author" {
 		t.Fatalf("GetCommentAuthorID = %q, %v", author, err)
 	}
 	if authors, err := service.ListCommentAuthorIDs("post"); err != nil || len(authors) != 1 {
 		t.Fatalf("ListCommentAuthorIDs = %v, %v", authors, err)
 	}
 	repo.err = errors.New("repository failed")
-	if _, err := service.CreateComment("post", models.CreateCommentRequest{}); !errors.Is(err, repo.err) {
+	if _, err := service.CreateComment("post", models.CreateCommentRequest{Content: "valid content"}); !errors.Is(err, repo.err) {
 		t.Fatalf("CreateComment error = %v", err)
 	}
 }

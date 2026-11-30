@@ -106,3 +106,16 @@ type VerifyMediaResponse struct {
 	ContentType string `json:"content_type,omitempty"`
 	SizeBytes   int64  `json:"size_bytes,omitempty"`
 }
+
+// MaxProfileImageURLBatch limita la resolución por lote al máximo de elementos por página del listado de bloqueos.
+const MaxProfileImageURLBatch = 50
+
+// ProfileImageURLsRequest solicita URLs de descarga para claves de fotos de perfil.
+type ProfileImageURLsRequest struct {
+	ObjectKeys []string `json:"object_keys"`
+}
+
+// ProfileImageURLsResponse devuelve solo las claves válidas y existentes que pudieron firmarse.
+type ProfileImageURLsResponse struct {
+	URLs map[string]string `json:"urls"`
+}

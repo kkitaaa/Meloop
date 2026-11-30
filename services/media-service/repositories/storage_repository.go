@@ -79,14 +79,21 @@ func NewMinIOStorageRepositoryWithClient(client *minio.Client, bucketName, _ str
 	}
 }
 
+func (r *minioStorageRepository) presigningClient() (*minio.Client, error) {
+	if r.signingClient != nil {
+		return r.signingClient, nil
+	}
+	if r.client != nil {
+		return r.client, nil
+	}
+	return nil, errors.New("cliente de almacenamiento no inicializado")
+}
+
 // GeneratePresignedUploadURL genera una URL prefirmada PUT para subida directa
 func (r *minioStorageRepository) GeneratePresignedUploadURL(ctx context.Context, objectKey string, contentType string, expires time.Duration) (string, error) {
-	clientToUse := r.client
-	if r.signingClient != nil {
-		clientToUse = r.signingClient
-	}
-	if clientToUse == nil {
-		return "", errors.New("cliente de almacenamiento no inicializado")
+	clientToUse, err := r.presigningClient()
+	if err != nil {
+		return "", err
 	}
 
 	headers := http.Header{}
@@ -99,20 +106,18 @@ func (r *minioStorageRepository) GeneratePresignedUploadURL(ctx context.Context,
 	return u.String(), nil
 }
 
-// GeneratePresignedDownloadURL genera una URL prefirmada GET para lectura temporal.
+// GeneratePresignedDownloadURL genera una URL prefirmada GET para descarga controlada
 func (r *minioStorageRepository) GeneratePresignedDownloadURL(ctx context.Context, objectKey string, expires time.Duration) (string, error) {
-	clientToUse := r.signingClient
-	if clientToUse == nil {
-		clientToUse = r.client
-	}
-	if clientToUse == nil {
-		return "", errors.New("cliente de almacenamiento no inicializado")
+	clientToUse, err := r.presigningClient()
+	if err != nil {
+		return "", err
 	}
 
 	u, err := clientToUse.PresignedGetObject(ctx, r.bucketName, objectKey, expires, nil)
 	if err != nil {
 		return "", fmt.Errorf("error al generar URL prefirmada de descarga: %w", err)
 	}
+
 	return u.String(), nil
 }
 

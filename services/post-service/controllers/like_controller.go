@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/post-service/repositories"
@@ -35,7 +36,7 @@ func (c *LikeController) AddLike(ctx *gin.Context) {
 	if postID == "" {
 		postID = ctx.Param("id")
 	}
-	userID := ctx.GetString("userID")
+	userID := strings.TrimSpace(ctx.GetString("userID"))
 	if userID == "" {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
 		return
@@ -93,7 +94,7 @@ func (c *LikeController) RemoveLike(ctx *gin.Context) {
 	if postID == "" {
 		postID = ctx.Param("id")
 	}
-	userID := ctx.GetString("userID")
+	userID := strings.TrimSpace(ctx.GetString("userID"))
 	if userID == "" {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
 		return
