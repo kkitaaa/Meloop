@@ -202,7 +202,7 @@ func (s *PostAndFeedSuite) SetupSuite() {
 	postController := controllers.NewPostController(s.postService)
 
 	feedRepo := repositories.NewPostgresFeedRepository(db)
-	feedService := services.NewFeedService(feedRepo, nil, nil, nil)
+	feedService := services.NewFeedService(feedRepo, nil, suiteAllowAllBlockedUsers{}, nil)
 	feedController := controllers.NewFeedController(feedService, 480*time.Millisecond)
 
 	interactionController := controllers.NewInteractionController()
