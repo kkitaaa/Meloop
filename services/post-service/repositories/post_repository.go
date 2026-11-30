@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/meloop/post-service/models"
+	"github.com/meloop/services/common/outbox"
 )
 
 var (
@@ -254,6 +255,12 @@ func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID string, autho
 
 // DeletePost elimina atómicamente una publicación y retorna su url_multimedia para limpieza en MinIO (RF-18)
 func (r *SQLPostRepository) DeletePost(ctx context.Context, postID string, authorID string) (string, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("iniciar eliminación de publicación: %w", err)
+	}
+	defer tx.Rollback()
+
 	query := `
 		DELETE FROM publicacion 
 		WHERE id_publicacion = $1 AND id_usuario = $2
@@ -261,15 +268,99 @@ func (r *SQLPostRepository) DeletePost(ctx context.Context, postID string, autho
 	`
 
 	var mediaURL string
-	err := r.db.QueryRowContext(ctx, query, postID, authorID).Scan(&mediaURL)
+	err = tx.QueryRowContext(ctx, query, postID, authorID).Scan(&mediaURL)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			_ = tx.Rollback()
 			return "", r.classifyOwnershipFailure(ctx, postID)
 		}
 		return "", fmt.Errorf("error al eliminar la publicación: %w", err)
 	}
+	if mediaURL != "" {
+		payload, marshalErr := json.Marshal(struct {
+			PostID   string `json:"post_id"`
+			OwnerID  string `json:"owner_id"`
+			MediaURL string `json:"media_url"`
+		}{PostID: postID, OwnerID: authorID, MediaURL: mediaURL})
+		if marshalErr != nil {
+			return "", fmt.Errorf("serializar tarea de limpieza multimedia: %w", marshalErr)
+		}
+		if _, err = tx.ExecContext(ctx, `
+			INSERT INTO event_outbox (id_evento, productor, routing_key, payload, proximo_intento)
+			VALUES ($1, 'post-media-cleanup', 'post.media.cleanup', $2::jsonb, NOW())`, uuid.NewString(), payload); err != nil {
+			return "", fmt.Errorf("encolar limpieza multimedia: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("confirmar eliminación de publicación: %w", err)
+	}
 
 	return mediaURL, nil
+}
+
+func (r *SQLPostRepository) ListPendingMediaCleanup(ctx context.Context, limit int) ([]models.OutboxEvent, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT id_evento, routing_key, payload, fecha_creacion, intentos, proximo_intento, COALESCE(ultimo_error, '')
+		FROM event_outbox
+		WHERE productor = 'post-media-cleanup' AND fecha_publicacion IS NULL AND proximo_intento <= NOW()
+		ORDER BY fecha_creacion ASC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	events := make([]models.OutboxEvent, 0)
+	for rows.Next() {
+		var event models.OutboxEvent
+		if err := rows.Scan(&event.EventID, &event.RoutingKey, &event.Payload, &event.CreatedAt, &event.Attempts, &event.NextAttemptAt, &event.LastError); err != nil {
+			return nil, err
+		}
+		events = append(events, event)
+	}
+	return events, rows.Err()
+}
+
+func (r *SQLPostRepository) MarkMediaCleanupComplete(ctx context.Context, eventID string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE event_outbox SET fecha_publicacion = NOW(), ultimo_error = ''
+		WHERE productor = 'post-media-cleanup' AND id_evento = $1 AND fecha_publicacion IS NULL`, eventID)
+	return err
+}
+
+func (r *SQLPostRepository) MarkMediaCleanupRejected(ctx context.Context, eventID string, message string) error {
+	if len(message) > 1000 {
+		message = message[:1000]
+	}
+	_, err := r.db.ExecContext(ctx, `UPDATE event_outbox SET fecha_publicacion = NOW(), ultimo_error = $1
+		WHERE productor = 'post-media-cleanup' AND id_evento = $2 AND fecha_publicacion IS NULL`, message, eventID)
+	return err
+}
+
+func (r *SQLPostRepository) RecordMediaCleanupFailure(ctx context.Context, eventID string, message string) error {
+	if len(message) > 1000 {
+		message = message[:1000]
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var attempts int
+	err = tx.QueryRowContext(ctx, `SELECT intentos FROM event_outbox
+		WHERE productor = 'post-media-cleanup' AND id_evento = $1 AND fecha_publicacion IS NULL FOR UPDATE`, eventID).Scan(&attempts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE event_outbox SET intentos = $1, proximo_intento = $2, ultimo_error = $3
+		WHERE productor = 'post-media-cleanup' AND id_evento = $4`, attempts+1, time.Now().UTC().Add(outbox.RetryDelay(attempts)), message, eventID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (r *SQLPostRepository) classifyPostMutation(ctx context.Context, postID string) error {

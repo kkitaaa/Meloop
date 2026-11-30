@@ -219,15 +219,9 @@ func (s *PostService) EditPost(ctx context.Context, postID string, authorID stri
 
 // DeletePost elimina la publicación y limpia su archivo en MinIO solo si pertenece al autor (RF-18)
 func (s *PostService) DeletePost(ctx context.Context, postID string, authorID string) error {
-	mediaURL, err := s.repo.DeletePost(ctx, postID, authorID)
+	_, err := s.repo.DeletePost(ctx, postID, authorID)
 	if err != nil {
 		return err
-	}
-
-	if mediaURL != "" && s.storage != nil {
-		if delErr := s.storage.Delete(ctx, authorID, mediaURL); delErr != nil {
-			log.Printf("[DeletePost] Post %s borrado en BD, fallo limpieza MinIO (%s): %v", postID, mediaURL, delErr)
-		}
 	}
 	return nil
 }

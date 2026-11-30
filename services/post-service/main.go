@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	infraMinio "github.com/meloop/infrastructure/minio"
 	"github.com/meloop/post-service/controllers"
 	"github.com/meloop/post-service/messaging"
+	"github.com/meloop/post-service/middlewares"
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/routes"
@@ -41,12 +44,40 @@ func loadDotEnvIfPresent(paths ...string) {
 			}
 			key := strings.TrimSpace(parts[0])
 			val := strings.Trim(strings.TrimSpace(parts[1]), `"'`)
-			if key == "AUTH_SERVICE_URL" && os.Getenv(key) == "" {
+			if (strings.HasPrefix(key, "REDIS_") || key == "AUTH_SERVICE_URL" || key == "SOCIAL_SERVICE_URL" || key == "SOCIAL_SERVICE_INTERNAL_TOKEN") && os.Getenv(key) == "" {
 				_ = os.Setenv(key, val)
 			}
 		}
 		_ = f.Close()
 	}
+}
+
+func newRedisClientFromEnv() (*redis.Client, string, error) {
+	if rawURL := strings.TrimSpace(os.Getenv("REDIS_URL")); rawURL != "" {
+		opts, err := redis.ParseURL(rawURL)
+		if err != nil {
+			return nil, rawURL, fmt.Errorf("REDIS_URL inválida: %w", err)
+		}
+		return redis.NewClient(opts), opts.Addr, nil
+	}
+
+	redisAddr := strings.TrimSpace(os.Getenv("REDIS_ADDR"))
+	if redisAddr == "" {
+		redisAddr = "localhost:6379"
+	}
+	redisDB := 0
+	if rawDB := strings.TrimSpace(os.Getenv("REDIS_DB")); rawDB != "" {
+		parsedDB, err := strconv.Atoi(rawDB)
+		if err != nil || parsedDB < 0 {
+			return nil, redisAddr, fmt.Errorf("REDIS_DB inválido (%q): debe ser un entero >= 0", rawDB)
+		}
+		redisDB = parsedDB
+	}
+	return redis.NewClient(&redis.Options{
+		Addr:     redisAddr,
+		Password: os.Getenv("REDIS_PASSWORD"),
+		DB:       redisDB,
+	}), redisAddr, nil
 }
 
 func main() {
@@ -105,8 +136,10 @@ func main() {
 	}
 
 	postRepo := repositories.NewPostRepository(sqlDB)
+	go services.RunMediaCleanup(outboxContext, postRepo, minioClient)
 	postService := services.NewPostService(postRepo, minioClient)
 	postController := controllers.NewPostController(postService)
+	interactionController := controllers.NewInteractionController()
 
 	// 8. Inyectar dependencias del nuevo FEED PRINCIPAL
 	redisURL := os.Getenv("REDIS_URL")
@@ -147,17 +180,44 @@ func main() {
 	feedService := services.NewFeedService(
 		repositories.NewPostgresFeedRepository(db, postgresTimeout),
 		repositories.NewRedisFeedSnapshotStore(redisClient, redisTimeout),
-		services.NewSocialFeedClient(socialServiceURL, socialTimeout),
+		services.NewSocialFeedClientWithToken(socialServiceURL, os.Getenv("SOCIAL_SERVICE_INTERNAL_TOKEN"), socialTimeout),
 		services.NewHTTPFeedRecommendationProvider(recommendationServiceURL, recommendationTimeout),
 	)
 	feedController := controllers.NewFeedController(feedService, feedTimeout("FEED_REQUEST_TIMEOUT", 480*time.Millisecond))
 
-	// 9. Configurar Rutas
+	// 9. Configurar Redis para el limitador anti-spam.
+	rdb, redisAddr, err := newRedisClientFromEnv()
+	if err != nil {
+		if strings.EqualFold(os.Getenv("REDIS_REQUIRED"), "true") {
+			log.Fatalf("Error crítico en configuración de Redis: %v", err)
+		}
+		log.Printf("Advertencia: configuración de Redis inválida (%v); usando fallback anti-spam en memoria", err)
+		rdb = nil
+	}
+	if rdb != nil {
+		pingCtx, cancelPing := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := rdb.Ping(pingCtx).Err(); err != nil {
+			_ = rdb.Close()
+			rdb = nil
+			if strings.EqualFold(os.Getenv("REDIS_REQUIRED"), "true") {
+				cancelPing()
+				log.Fatalf("Error crítico: Redis (%s) no disponible: %v", redisAddr, err)
+			}
+			log.Printf("Advertencia: Redis (%s) no disponible; usando fallback anti-spam en memoria: %v", redisAddr, err)
+		} else {
+			defer rdb.Close()
+		}
+		cancelPing()
+	}
+
+	// 10. Configurar rutas y middlewares.
+	authValidator := middlewares.NewAuthServiceTokenValidator(authServiceURL)
 	router := gin.Default()
 	authMiddleware := controllers.AuthRequired(services.NewHTTPFeedIdentityVerifier(authServiceURL, authTimeout))
+	router.Use(middlewares.OptionalAuthMiddleware(authValidator))
+	router.Use(middlewares.AntiSpamMiddleware(rdb))
 
-	// Rutas de módulos protegidas con validación de sesión Bearer
-	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, controllers.NewInteractionController(), minioClient)
+	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, interactionController, minioClient)
 
 	routes.SetupCommentLikeRoutes(router, commentLikeController, authMiddleware)
 

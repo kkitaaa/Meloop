@@ -46,6 +46,7 @@ func SetupRoutes(
 		api.POST("/:id/comments", commentController.CreateComment)
 		api.GET("/:id/comments", commentController.GetComments)
 		api.POST("/:id/comments/:commentId/replies", commentController.CreateReply)
+		api.DELETE("/:id/comments/:commentId", commentController.DeleteComment)
 	}
 
 	protected.GET("/v1/feed", feedController.GetMainFeed)

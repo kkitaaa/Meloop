@@ -138,7 +138,7 @@ func TestCreateAndDeletePost_ExternalURLDoesNotDeleteMinioObject(t *testing.T) {
 	}
 
 	if len(storage.deletedKeys) != 0 {
-		t.Fatalf("no debió eliminarse ningún objeto de MinIO para un enlace externo, eliminado: %v", storage.deletedKeys)
+		t.Fatalf("la limpieza del enlace externo no debe borrar objetos de MinIO: %v", storage.deletedKeys)
 	}
 }
 
@@ -161,8 +161,8 @@ func TestCreateAndDeletePost_DeletesOnlyOwnerScopedMinioKey(t *testing.T) {
 		t.Fatalf("error inesperado eliminando post: %v", err)
 	}
 
-	if len(storage.deletedKeys) != 1 || storage.deletedKeys[0] != "users/author-1/550e8400-e29b-41d4-a716-446655440000.jpg" {
-		t.Fatalf("clave eliminada inesperada: %v", storage.deletedKeys)
+	if len(storage.deletedKeys) != 0 {
+		t.Fatalf("la limpieza del objeto debe ejecutarse de forma asíncrona desde el outbox: %v", storage.deletedKeys)
 	}
 }
 
