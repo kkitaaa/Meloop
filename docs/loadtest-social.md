@@ -1,52 +1,62 @@
 # Prueba de Carga — Social Service (Operaciones Sociales)
 
-> **Nota de alcance:** Esta prueba de carga evalúa específicamente las operaciones sociales (`GET /friends` y `GET /friends/suggestions`, incluyendo la validación del cálculo de `amigos_en_comun`). No representa la totalidad de las operaciones del sistema Meloop ni la totalidad del requerimiento no funcional RNF-01.
+> **Nota de alcance:** Esta prueba evalúa únicamente las operaciones sociales `GET /friends` y `GET /friends/suggestions`, incluida la validación de `amigos_en_comun`. **No cubre la totalidad de operaciones del sistema ni permite declarar RNF-01 completamente cumplido.**
+>
+> **Evidencia vigente:** los resultados de esta página corresponden a la ejecución posterior al merge de `main` en `Alan/Prueba-carga-basica-social` (30/11/2026). Los resultados anteriores al merge se conservan solo como referencia histórica y **no** se usan como evidencia de la versión actual.
 
 ---
 
 ## 1. Configuración del Entorno de Prueba
 
-Para garantizar aislamiento estricto y proteger el entorno principal de desarrollo y bases de datos externas, la prueba se ejecutó sobre un stack dedicado definido en `services/social-service/loadtest/docker-compose.yml`, con el nombre de proyecto `meloop-social-loadtest`.
+El stack es exclusivo de carga (`services/social-service/loadtest/docker-compose.yml`, proyecto `meloop-social-loadtest`). No se modificó el Compose principal y no se eliminaron contenedores ni volúmenes.
 
-### Componentes y Servicios
-
-| Servicio | Imagen / Contexto | Puertos Internos / Host | Configuración Clave |
+| Servicio | Imagen / Contexto | Puertos | Configuración clave posterior al merge |
 |---|---|---|---|
-| **PostgreSQL** | `postgres:17-alpine` | `5432` / `127.0.0.1:15432` | DB: `meloop_social_loadtest`, volumen aislado `loadtest-postgres-data`, inicializado con migraciones de `supabase/migrations`. |
-| **Redis** | `redis:7.2-alpine` | `6379` (red interna) | Almacén de sesiones para Auth Service. |
-| **Auth Service** | Dockerfile de `auth-service` | `8083` / `127.0.0.1:18083` | Conexión directa a `postgres` y `redis` de la red de prueba. Modo `release`. |
-| **Social Service** | Dockerfile de `social-service` | `8086` (red interna) | Modo `release`, conectado a PostgreSQL dedicado y Auth Service para validación de sesiones. |
-| **API Gateway** | Dockerfile de `api-gateway` | `8080` / `127.0.0.1:18080` | Modo `release`, ruteo autenticado (`SessionAuth`) hacia Social Service y validación con Auth Service. |
+| **PostgreSQL** | `postgres:17-alpine` | `5432` / `127.0.0.1:15432` | DB exclusiva `meloop_social_loadtest`; volumen `meloop-social-loadtest_loadtest-postgres-data` preservado; migraciones de `supabase/migrations` también se aplican en reejecuciones. |
+| **Redis** | `redis:7.2-alpine` | red interna | Sesiones de Auth Service y caché de Social Service (`REDIS_URL=redis://redis:6379/0`). |
+| **Auth Service** | Dockerfile propio | `8083` / `127.0.0.1:18083` | `REDIS_URL`, `INTERNAL_GATEWAY_TOKEN` efímero, modo `release`. |
+| **Social Service** | Dockerfile propio | `8086` (red interna) | `DATABASE_URL`, `AUTH_SERVICE_URL`, `REDIS_URL`, modo `release`. Sin RabbitMQ: el escenario es solo de lectura y no se generan eventos de outbox. |
+| **API Gateway** | Dockerfile propio | `8080` / `127.0.0.1:18080` | `INTERNAL_GATEWAY_TOKEN` efímero, validación real de sesión vía `/auth/validate`. |
 
-### Red y Aislamiento
+**Red:** `meloop-social-loadtest_loadtest` (bridge), con alias explícitos `postgres`, `redis`, `auth-service`, `social-service` y `api-gateway`.
 
-- **Red:** `meloop-social-loadtest_loadtest` (driver `bridge`).
-- **Resolución DNS interna:** Cada contenedor cuenta con un alias de red explícito (`aliases: [postgres]`, `aliases: [redis]`, `aliases: [auth-service]`, `aliases: [social-service]`, `aliases: [api-gateway]`), asegurando conectividad entre microservicios sin colisionar con otros contenedores del host.
+### Ajustes de compatibilidad aplicados tras el merge
+
+1. **Token interno del Gateway:** `run.ps1` genera 32 bytes criptográficamente aleatorios por ejecución (Base64), los exporta solo al proceso y los limpia al final. No se versiona ni se imprime. Se inyecta en `auth-service` y `api-gateway`.
+2. **Paginación de amigos:** el contrato actual de `GET /friends` usa `limit` (default 20, máximo 50). La prueba y el preflight usan ahora `GET /friends?limit=50` y siguen exigiendo exactamente 30 amigos.
+3. **Redis en Social Service:** se configuró `REDIS_URL`; `SOCIAL_SERVICE_INTERNAL_TOKEN` **no** es obligatorio para las rutas evaluadas (solo protege rutas internas no usadas en esta prueba), por lo que no se agregó.
+4. **Migraciones en volúmenes existentes:** los scripts `initdb` solo corren al crear el volumen. `run.ps1` aplica ahora todas las migraciones de `supabase/migrations` de forma idempotente antes de sembrar, sin borrar el volumen.
+5. **Fixture de amistades:** `seed.go` escribe `fecha_amistad` determinista en cada amistad y verifica que no queden nulos; el `ListFriends` actual ordena y escanea esa columna.
+6. **Build Docker:** `go mod tidy` con `GOWORK=off` completó los hashes ausentes en `services/social-service/go.sum` (sin cambios de versión), necesarios para compilar dentro del contenedor.
 
 ---
 
 ## 2. Preparación y Siembra de Datos
 
-La preparación se implementó en `services/social-service/loadtest/seed.go`, garantizando idempotencia estricta y verificación de integridad previa a la carga:
+Verificación posterior al merge sobre la base aislada:
 
-1. **Usuarios sembrados:** 500 usuarios (`lt_social_000` a `lt_social_499`), registrados mediante la API de Auth Service (`POST /auth/register`). En reejecuciones, las cuentas existentes actualizan su hash bcrypt en la base de datos de prueba para aceptar la contraseña de la sesión actual de forma inmediata e idempotente.
-2. **Amistades aceptadas:** 7.500 relaciones bidireccionales únicas (`estado = 'ACEPTADA'`), estructuradas en topología regular circular donde cada uno de los 500 usuarios posee exactamente **30 amigos directos** (15 vecinos en cada dirección del anillo).
-3. **Preferencias musicales:** 5.000 registros insertados en `preferencia_musical` (10 preferencias por usuario: 2 géneros, 3 artistas, 5 canciones) para habilitar el motor de compatibilidad y ranking de sugerencias.
-4. **Usuarios virtuales (VUs):** 200 usuarios con sesiones activas autenticadas generadas mediante `POST /auth/login`, con tokens de sesión inyectados en k6 para enviar la cabecera `Authorization: Bearer <token>`.
-5. **Candidatos y amigos en común:** 
-   - Para cada usuario evaluado existen 469 candidatos elegibles no amigos ($500 - 30 - 1 = 469$).
-   - El candidato situado a distancia 16 en el anillo posee exactamente **15 amigos en común** con el usuario, valor validado determinísticamente tanto en preflight como durante el 100% de las iteraciones de la prueba.
+```text
+current_database    | usuarios | amistades | preferencias | fechas_nulas
+meloop_social_loadtest | 500    |   7500    |    5000      |      0
+```
+
+- 500 usuarios `lt_social_000`…`lt_social_499` (registro real vía `POST /auth/register`; reejecución idempotente con actualización de hash en 409).
+- 7.500 amistades aceptadas en anillo regular: 30 amigos directos por usuario (15 a cada lado), todas con `fecha_amistad` poblada.
+- 5.000 preferencias musicales (10 por usuario: 2 géneros, 3 artistas, 5 canciones).
+- 200 sesiones reales generadas con `POST /auth/login`; tokens inyectados en k6 en `Authorization: Bearer <token>`.
+- 469 candidatos elegibles por usuario y 15 amigos en común para el candidato testigo a distancia 16 del anillo.
+
+`go test ./loadtest` y `gofmt -l loadtest/seed.go` pasaron sin errores antes de la ejecución.
 
 ---
 
-## 3. Procedimiento Reproducible
-
-La ejecución se automatiza a través de PowerShell y k6:
+## 3. Procedimiento Reproducible (PowerShell)
 
 ```powershell
 $env:LOADTEST_USER_PASSWORD = ([guid]::NewGuid().ToString('N') + 'Z9!')
 try {
-    & powershell -NoProfile -ExecutionPolicy Bypass -File .\services\social-service\loadtest\run.ps1
+    & powershell -NoProfile -ExecutionPolicy Bypass -File .\services\social-service\loadtest\run.ps1 2>&1 |
+        Tee-Object -FilePath (Join-Path $env:TEMP 'meloop-social-loadtest-run.log')
     $result = $LASTEXITCODE
 } finally {
     Remove-Item Env:\LOADTEST_USER_PASSWORD -ErrorAction SilentlyContinue
@@ -55,93 +65,116 @@ if ($null -eq $result) { exit 1 }
 exit $result
 ```
 
-### Fases de Ejecución en `run.ps1`
+`run.ps1` realiza, en orden: generación del secreto, `docker compose up --detach --build --wait`, aplicación idempotente de migraciones, healthcheck de `http://127.0.0.1:18080/health`, siembra, preflight funcional y `k6 run` con 200 VUs / 2 min. Los artefactos quedan en `$env:TEMP\meloop-social-loadtest`:
 
-1. **Levantamiento del entorno:** `docker compose --project-name meloop-social-loadtest --file services/social-service/loadtest/docker-compose.yml up --detach --build --wait`.
-2. **Sondeo de salud:** Espera hasta que `http://127.0.0.1:18080/health` responda HTTP 200.
-3. **Siembra de datos:** Ejecución de `go run .\loadtest\seed.go` apuntando exclusivamente a `127.0.0.1:15432` y `127.0.0.1:18083`.
-4. **Preflight funcional:** Validación funcional antes de someter a carga:
-   - `GET /friends`: Verifica éxito HTTP 200 y exactamente 30 amistades coincidentes con el fixture.
-   - `GET /friends/suggestions`: Verifica éxito HTTP 200, 469 candidatos únicos y el valor esperado de `amigos_en_comun` (15) para el candidato testigo.
-5. **Ejecución de carga con k6:** 200 VUs concurrentes durante 2 minutos ejecutando alternadamente `GET /friends` y `GET /friends/suggestions` a través de `http://127.0.0.1:18080`.
+- `summary-20261130-122824.json`
+- `metrics-20261130-122824.json`
+- `sessions-*.json` se eliminan al finalizar (contienen tokens).
+
+Comandos de inspección sin efecto destructivo:
+
+```powershell
+$env:INTERNAL_GATEWAY_TOKEN = 'inspeccion-solo-0123456789abcdefghij'
+docker compose --project-name meloop-social-loadtest `
+  --file services/social-service/loadtest/docker-compose.yml ps -a
+docker compose --project-name meloop-social-loadtest `
+  --file services/social-service/loadtest/docker-compose.yml logs --tail 80
+Remove-Item Env:\INTERNAL_GATEWAY_TOKEN -ErrorAction SilentlyContinue
+```
 
 ---
 
-## 4. Resultados Reales de la Prueba
+## 4. Resultados Reales (post-merge)
 
-### Parámetros de Carga
+**Salida de k6:** `200 VUs` constantes, `2m0s` (+ graceful stop), `exit code 99` por umbrales de latencia cruzados (no por fallos HTTP).
 
-| Métrica de Ejecución | Valor Real |
+### Parámetros de carga
+
+| Métrica | Valor real |
 |---|---|
-| **Usuarios Virtuales (VUs)** | 200 concurrentes constantes |
-| **Duración de la prueba** | 2 minutos (2m 02.5s con drenado) |
-| **Iteraciones completadas** | 2.831 |
-| **Total de peticiones HTTP** | 5.662 (2.831 a `/friends` y 2.831 a `/friends/suggestions`) |
-| **Throughput promedio** | 46,21 req/s (23,10 iteraciones/s) |
-| **Datos transferidos** | 326 MB recibidos, 974 kB enviados |
+| VUs concurrentes | 200 constantes (máximo 200) |
+| Duración | 2m 00s (graceful stop incluido) |
+| Iteraciones completadas | 4.224 (34,35 iter/s) |
+| Peticiones HTTP | 8.448 (4.224 por endpoint) |
+| Throughput | 68,70 req/s |
+| Datos transferidos | 485 MB recibidos, 1,5 MB enviados |
 
-### Métricas de Rendimiento y Latencia
+### Latencia y errores
 
-| Endpoint / Métrica | Promedio (avg) | Mediana (p50) | p90 | p95 | Mínimo | Máximo | Umbral Objetivo | Estado |
+| Métrica | avg | p50 | p90 | **p95** | min | max | Objetivo | Estado |
 |---|---|---|---|---|---|---|---|---|
-| **Global (`http_req_duration`)** | **4.273,88 ms** | 2.245,78 ms | 8.758,69 ms | **9.387,86 ms (9.38s)** | 210,99 ms | 11.307,62 ms | `p(95) < 500ms` | ❌ Incumplido |
-| **`GET /friends`** | 948,75 ms | 848,95 ms | 1.473,89 ms | **1.697,69 ms (1.70s)** | 210,99 ms | 2.588,50 ms | `p(95) < 500ms` | ❌ Incumplido |
-| **`GET /friends/suggestions`** | 7.598,00 ms | 7.381,44 ms | 9.388,00 ms | **10.032,68 ms (10.03s)** | 1.603,53 ms | 11.307,62 ms | `p(95) < 500ms` | ❌ Incumplido |
-| **Tasa de errores (`http_req_failed`)** | **0,00%** | — | — | — | — | — | `< 1%` | ✅ **Cumplido** |
+| **Global (`http_req_duration`)** | 2.871,25 ms | 2.197,67 ms | 5.173,27 ms | **5.749,37 ms** | 148,59 ms | 6.340,48 ms | `p(95) < 500 ms` | ❌ No cumple |
+| **`GET /friends`** | 1.046,11 ms | 1.036,08 ms | 1.508,15 ms | **1.657,97 ms** | 148,59 ms | 2.462,23 ms | `p(95) < 500 ms` | ❌ No cumple |
+| **`GET /friends/suggestions`** | 4.696,39 ms | 4.671,63 ms | 5.749,38 ms | **5.904,80 ms** | 1.757,44 ms | 6.340,48 ms | `p(95) < 500 ms` | ❌ No cumple |
+| **`http_req_failed`** | — | — | — | **0,00 %** (0/8.448) | — | — | `< 1 %` | ✅ Cumple |
 
-### Verificaciones Funcionales (Checks k6)
+La latencia es casi totalmente tiempo de espera del servidor: `http_req_waiting` p95 = 5.744,08 ms frente a `http_req_receiving` p95 = 26,13 ms y `http_req_blocked` p95 = 0 ms. No se observó pérdida de conexiones ni timeouts.
 
-| Validación | Total Evaluaciones | Aprobadas | Falladas | Tasa de Éxito |
-|---|---|---|---|---|
-| `friends returns HTTP 200` | 2.831 | 2.831 | 0 | 100,00% |
-| `friends returns a successful JSON envelope` | 2.831 | 2.831 | 0 | 100,00% |
-| `friends match the seeded identities and accepted state` | 2.831 | 2.831 | 0 | 100,00% |
-| `suggestions returns HTTP 200` | 2.831 | 2.831 | 0 | 100,00% |
-| `suggestions returns a successful JSON envelope` | 2.831 | 2.831 | 0 | 100,00% |
-| `suggestions contain unique eligible candidates and valid mutual counts` | 2.831 | 2.831 | 0 | 100,00% |
-| **Total Checks** | **16.986** | **16.986** | **0** | **100,00%** |
-| **Errores funcionales (`functional_error_rate`)** | 5.662 | 0 fallos | 0 | **0,00%** |
+### Verificaciones funcionales
 
----
+| Validación | Evaluaciones | Aprobadas | Falladas |
+|---|---:|---:|---:|
+| `friends returns HTTP 200` | 4.224 | 4.224 | 0 |
+| `friends returns a successful JSON envelope` | 4.224 | 4.224 | 0 |
+| `friends match the seeded identities and accepted state` | 4.224 | 4.224 | 0 |
+| `suggestions returns HTTP 200` | 4.224 | 4.224 | 0 |
+| `suggestions returns a successful JSON envelope` | 4.224 | 4.224 | 0 |
+| `suggestions contain unique eligible candidates and valid mutual counts` | 4.224 | 4.224 | 0 |
+| **Total** | **25.344** | **25.344 (100 %)** | **0** |
 
-## 5. Problemas Encontrados y Soluciones Aplicadas
-
-### Problema 1: Fallo de resolución de nombres DNS entre contenedores (Causa del Exit Code 1 original)
-- **Diagnóstico:** Al cambiar la red Compose de `internal` a `bridge`, los contenedores no recreados mantuvieron la conexión sin los alias de servicio (`postgres`, `redis`, `auth-service`, `social-service`). Como consecuencia, `social-service` no pudo resolver `postgres:5432` y finalizó con `database_connection_failed`; `auth-service` quedó con el pool de base de datos en `nil` retornando HTTP 500 al sembrador.
-- **Solución:** Se definieron alias de red explícitos en `services/social-service/loadtest/docker-compose.yml` (`loadtest.aliases: [service_name]`), permitiendo que Compose aplique la resolución DNS inequívoca en la red bridge.
-
-### Problema 2: Envoltorio de array en PowerShell 5.1 al deserializar sesiones
-- **Diagnóstico:** En Windows PowerShell 5.1, la construcción `@(Get-Content -Raw | ConvertFrom-Json)` sobre un arreglo JSON retorna un arreglo de un único elemento que contiene el `Object[]` real. La aserción `$sessions.Count -ne 200` evaluaba `$sessions.Count == 1` y lanzaba una excepción tras completar exitosamente la siembra.
-- **Solución:** Se ajustó la asignación en `run.ps1` a `$sessions = Get-Content ... | ConvertFrom-Json` normalizando la colección a `System.Array` sin doble anidación.
-
-### Problema 3: Idempotencia de usuarios con contraseñas dinámicas entre ejecuciones
-- **Diagnóstico:** Si la base de datos ya contenía los 500 usuarios creados en una ejecución previa con otra contraseña aleatoria, los intentos posteriores recibían HTTP 409 Conflict en el registro pero fallaban con HTTP 401 Unauthorized al autenticar los 200 VUs.
-- **Solución:** En `seed.go`, ante una respuesta HTTP 409 Conflict, se ejecuta una consulta parametrizada que actualiza `contrasena_hash` con el hash bcrypt precomputado de la ejecución actual, permitiendo que la siembra sea 100% reutilizable e idempotente sin necesidad de eliminar volúmenes ni recrear tablas.
+`functional_error_rate` = 0,00 %; `functional_validation_failures` = 0. El preflight verificó 30 amigos, 469 candidatos y `amigos_en_comun = 15` antes de iniciar la carga.
 
 ---
 
-## 6. Análisis del Rendimiento y Conclusión de Cumplimiento
+## 5. Cumplimiento y Problemas Confirmados
 
-### Cumplimiento de Umbrales
+### Cumplimiento funcional — ✅ CUMPLE en las operaciones evaluadas
 
-| Criterio | Objetivo | Resultado Obtenido | Veredicto |
-|---|---|---|---|
-| **Tasa de fallos HTTP** | `< 1,00%` | **0,00%** (0 fallos en 5.662 peticiones) | **CUMPLE** |
-| **Latencia p95** | `< 500 ms` | **9.387,86 ms** (9.38 segundos) | **NO CUMPLE** |
+- Autenticación real (Gateway → Auth Service → Redis), 200 sesiones válidas.
+- Identidad de amistades, estado `ACEPTADA`, 30 amigos por usuario y `amigos_en_comun` correcto en el 100 % de las iteraciones.
+- 0 errores HTTP y 0 fallos funcionales.
 
-### Evidencia del Cuello de Botella en Latencia
+### Cumplimiento de rendimiento — ❌ NO CUMPLE
 
-1. **Rendimiento de `GET /friends` (p95 = 1.697 ms):**
-   - Aunque la consulta SQL a `amistad` es directa, la alta concurrencia de 200 VUs compartiendo el pool de conexiones de PostgreSQL y la validación por petición a Auth Service a través del Gateway eleva la latencia por encima de los 500 ms requeridos.
-2. **Rendimiento de `GET /friends/suggestions` (p95 = 10.032 ms):**
-   - El endpoint de sugerencias ejecuta múltiples operaciones complejas por petición:
-     - Escaneo completo de candidatos elegibles excluyendo amigos, bloqueos y moderaciones (`GetEligibleCandidates`).
-     - Cálculo de amigos en común en tiempo real mediante CTE sobre la tabla `amistad` (`GetMutualFriendsCount`) para 469 candidatos por petición.
-     - Extracción en lote de perfiles musicales para 470 identidades desde `preferencia_musical` (`GetBatchMusicalProfiles`).
-     - Cálculo en memoria del puntaje de compatibilidad y ranking completo de los 469 candidatos.
-   - Sometido a 200 VUs simultáneas sin capa de caché ni paginación en el cálculo de sugerencias, la base de datos y el microservicio sufren saturación de CPU y contención de hilos, generando tiempos de respuesta en el orden de 7 a 11 segundos.
+- p95 global 5.749,37 ms, p95 de `/friends` 1.657,97 ms y p95 de `/friends/suggestions` 5.904,80 ms, todos por encima de 500 ms.
+- k6 devolvió exit code 99 por umbrales cruzados.
 
-### Veredicto Final
+### Errores HTTP — ✅ CUMPLE
 
-- **Estado de la suite de prueba:** **COMPLETADO**. El entorno aislado, la preparación de datos, la validación de integridad y la ejecución de carga de 2 minutos se completaron con un 100% de éxito funcional (cero errores HTTP y cero discrepancias de negocio).
-- **Cumplimiento de objetivos RNF-01 (operaciones sociales):** **INCUMPLIMIENTO PARCIAL**. La disponibilidad y consistencia funcional son impecables (0% errores), pero la latencia p95 bajo 200 VUs concurrentes supera ampliamente el límite de 500 ms, especialmente en el motor de sugerencias de amistad.
+- `http_req_failed` = 0,00 % (0/8.448). No hay 5xx ni 4xx durante la carga ni en los healthchecks.
+
+### Problemas confirmados con evidencia
+
+1. **La latencia no se debe a transferencia ni a clientes bloqueados.** `http_req_waiting` p95 = 5.744 ms vs. `http_req_receiving` p95 = 26 ms; `http_req_blocked` p95 = 0 ms.
+2. **El throughput se estanca mientras la latencia crece con la concurrencia.** Mediciones diagnósticas con el mismo fixture:
+
+   | Concurrencia | Peticiones | Throughput | p95 global | p95 `/friends` | p95 `/friends/suggestions` | Errores |
+   |---:|---:|---:|---:|---:|---:|---:|
+   | 4 VUs / 20 s | 1.072 | 53,29 req/s | 187,39 ms | 29,50 ms | 214,67 ms | 0 |
+   | 20 VUs / 30 s | 2.150 | 70,96 req/s | 641,29 ms | 156,77 ms | 713,90 ms | 0 |
+   | 200 VUs / 2 min | 8.448 | 68,70 req/s | 5.749,37 ms | 1.657,97 ms | 5.904,80 ms | 0 |
+
+   De 20 a 200 VUs el throughput cae ligeramente (70,96 → 68,70 req/s) mientras el p95 se multiplica ~9x: patrón de cola/saturación, no de mayor trabajo útil.
+3. **Saturación de recursos durante la carga.** Muestreo `docker stats` y `pg_stat_activity` (12:34:12–12:34:42): PostgreSQL 370–513 % CPU, Social Service 118–195 %, Gateway 22–37 %, Auth Service 16–28 %, Redis 2–7 %. Conexiones a la DB dedicada: 17–18 totales, 8–10 activas; el pool de pgx mantiene ~16 conexiones (default del contenedor).
+4. **Las consultas aisladas son rápidas; el costo aparece bajo concurrencia.** `EXPLAIN (ANALYZE, BUFFERS)` sobre la BD sembrada: candidatos elegibles 2,86 ms, amigos en común 6,11 ms, preferencias musicales 30,91 ms. Esto descarta que una sola consulta explique por sí sola 5,9 s.
+5. **`/friends/suggestions` domina la latencia.** Su p95 es ~3,6x el de `/friends` y sus peticiones representan la mitad del tráfico. Cada petición calcula 469 candidatos, amigos en común, perfiles musicales y ranking completo en memoria.
+6. **El volumen dedicado era anterior al merge.** Sin la aplicación explícita de migraciones, faltaban `fecha_amistad`, `visibilidad_amigos`, columnas RN-05 y `event_outbox`, lo que produjo HTTP 500 en `/friends` y errores `outbox_read_failed`. Tras aplicar migraciones y poblar `fecha_amistad`, no se registraron errores en los logs de la corrida final y el estado de la BD es el indicado en la sección 2.
+
+### Hipótesis pendientes (no afirmadas como causas demostradas)
+
+- Tamaño del pool de conexiones de pgx (~16) como limitante de concurrencia frente a 200 VUs.
+- Coste acumulado de ejecutar el ranking completo de 469 sugerencias por petición sin caché ni paginación del cálculo.
+- Contención de CPU entre PostgreSQL y Social Service en el mismo host de Docker.
+- Influencia de la validación de sesión por petición (Gateway → Auth Service → Redis) en la latencia de `/friends`.
+
+Estas hipótesis requerirían experimentos controlados adicionales (variar pool, medir desglose interno por etapa, aislar CPU) antes de realizar cualquier optimización. **No se realizaron optimizaciones especulativas.**
+
+---
+
+## 6. Veredicto Final
+
+- **Suite de prueba:** COMPLETADA sobre la versión posterior al merge; evidencia guardada en `summary-20261130-122824.json` y `metrics-20261130-122824.json`.
+- **Funcionalidad social:** CUMPLE (0 errores HTTP, 25.344/25.344 checks, fixture verificado).
+- **Disponibilidad:** CUMPLE la meta de fallos HTTP < 1 % (0,00 %).
+- **Rendimiento:** NO CUMPLE (p95 global 5,75 s; p95 de sugerencias 5,90 s; límite 500 ms).
+- **RNF-01:** **NO se declara completely cumplido.** Solo se evaluaron `GET /friends` y `GET /friends/suggestions`; además, el objetivo de latencia no se alcanza bajo la carga exigida.

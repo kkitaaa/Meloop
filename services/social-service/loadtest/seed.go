@@ -419,9 +419,16 @@ func seedData(
 ) error {
 	edgeIDs := make([]string, len(edges))
 	edgeRows := make([][]any, len(edges))
+	acceptedAt := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 	for i, edge := range edges {
 		edgeIDs[i] = edge.id
-		edgeRows[i] = []any{edge.id, edge.userID1, edge.userID2, "ACEPTADA"}
+		edgeRows[i] = []any{
+			edge.id,
+			edge.userID1,
+			edge.userID2,
+			"ACEPTADA",
+			acceptedAt.Add(time.Duration(i) * time.Minute),
+		}
 	}
 	preferenceIDs := make([]string, len(preferences))
 	preferenceRows := make([][]any, len(preferences))
@@ -447,7 +454,7 @@ func seedData(
 
 	edgeCount, err := tx.CopyFrom(ctx,
 		pgx.Identifier{"public", "amistad"},
-		[]string{"id_amistad", "id_usuario_1", "id_usuario_2", "estado"},
+		[]string{"id_amistad", "id_usuario_1", "id_usuario_2", "estado", "fecha_amistad"},
 		pgx.CopyFromRows(edgeRows),
 	)
 	if err != nil {
@@ -466,7 +473,7 @@ func seedData(
 	}
 
 	var userRowCount, acceptedCount, preferenceRowCount, selfFriendships, duplicatePairs int
-	var degreeCount, invalidDegrees int
+	var degreeCount, invalidDegrees, missingAcceptanceDates int
 	if err := tx.QueryRow(ctx, `
 		SELECT COUNT(*) FROM usuario WHERE id_usuario = ANY($1)`, userIDs,
 	).Scan(&userRowCount); err != nil {
@@ -502,6 +509,12 @@ func seedData(
 		return fmt.Errorf("verify duplicate friendship pairs: %w", err)
 	}
 	if err := tx.QueryRow(ctx, `
+		SELECT COUNT(*) FROM amistad
+		WHERE id_amistad = ANY($1) AND fecha_amistad IS NULL`, edgeIDs,
+	).Scan(&missingAcceptanceDates); err != nil {
+		return fmt.Errorf("verify friendship acceptance dates: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `
 		WITH fixture_friendships AS (
 			SELECT id_usuario_1 AS user_id, id_usuario_2 AS friend_id
 			FROM amistad WHERE id_amistad = ANY($1)
@@ -520,9 +533,10 @@ func seedData(
 	}
 	if userRowCount != userCount || acceptedCount != len(edges) ||
 		preferenceRowCount != len(preferences) || selfFriendships != 0 ||
-		duplicatePairs != 0 || degreeCount != userCount || invalidDegrees != 0 {
-		return fmt.Errorf("fixture integrity check failed (users=%d, accepted=%d, preferences=%d, self=%d, duplicate pairs=%d, represented users=%d, invalid degrees=%d)",
-			userRowCount, acceptedCount, preferenceRowCount, selfFriendships, duplicatePairs, degreeCount, invalidDegrees)
+		duplicatePairs != 0 || degreeCount != userCount || invalidDegrees != 0 ||
+		missingAcceptanceDates != 0 {
+		return fmt.Errorf("fixture integrity check failed (users=%d, accepted=%d, preferences=%d, self=%d, duplicate pairs=%d, represented users=%d, invalid degrees=%d, missing acceptance dates=%d)",
+			userRowCount, acceptedCount, preferenceRowCount, selfFriendships, duplicatePairs, degreeCount, invalidDegrees, missingAcceptanceDates)
 	}
 	if len(userIDs) != userCount || len(edges) != userCount*neighborsPerSide ||
 		len(preferences) != userCount*10 {

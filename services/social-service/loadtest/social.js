@@ -96,7 +96,7 @@ export default function () {
     tags: { endpoint: 'friends' },
   };
 
-  const friendsResponse = http.get(`${BASE_URL}/friends`, headers);
+  const friendsResponse = http.get(`${BASE_URL}/friends?limit=50`, headers);
   friendsDuration.add(friendsResponse.timings.duration);
   const friendsPayload = payloadOf(friendsResponse);
   const friendsValid = check(friendsResponse, {

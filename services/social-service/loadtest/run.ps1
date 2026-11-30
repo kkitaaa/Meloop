@@ -15,7 +15,8 @@ $environmentNames = @(
     'LOADTEST_USER_PASSWORD',
     'LOADTEST_DATABASE_URL',
     'LOADTEST_AUTH_URL',
-    'LOADTEST_TOKEN_FILE'
+    'LOADTEST_TOKEN_FILE',
+    'INTERNAL_GATEWAY_TOKEN'
 )
 $previousEnvironment = @{}
 foreach ($name in $environmentNames) {
@@ -38,9 +39,34 @@ try {
 
     New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
 
+    # Secreto compartido efimero: nunca se escribe en el repositorio ni se imprime.
+    $gatewayTokenBytes = New-Object byte[] 32
+    $randomGenerator = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $randomGenerator.GetBytes($gatewayTokenBytes)
+    } finally {
+        $randomGenerator.Dispose()
+    }
+    $gatewayToken = [Convert]::ToBase64String($gatewayTokenBytes)
+    [Environment]::SetEnvironmentVariable('INTERNAL_GATEWAY_TOKEN', $gatewayToken, 'Process')
+    $gatewayToken = $null
+    $gatewayTokenBytes = $null
+
     & docker compose --project-name $projectName --file $composeFile up --detach --build --wait
     if ($LASTEXITCODE -ne 0) {
         throw 'The dedicated load-test Compose environment failed to start.'
+    }
+
+    # Los initdb scripts solo se ejecutan al crear el volumen. Aplicar las
+    # migraciones también en reejecuciones sobre un volumen ya existente.
+    $migrationsDirectory = Join-Path $repositoryRoot 'supabase\migrations'
+    foreach ($migration in Get-ChildItem -LiteralPath $migrationsDirectory -Filter '*.sql' | Sort-Object Name) {
+        & docker compose --project-name $projectName --file $composeFile exec -T postgres `
+            psql -U postgres -d meloop_social_loadtest -q -v ON_ERROR_STOP=1 `
+            -f "/docker-entrypoint-initdb.d/$($migration.Name)"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to apply migration $($migration.Name) to the dedicated load-test database."
+        }
     }
 
     $gatewayReady = $false
@@ -98,7 +124,7 @@ try {
     $authorization = @{ Authorization = "Bearer $($sample.token)" }
 
     try {
-        $friends = Invoke-RestMethod -Uri "$gatewayUrl/friends" -Headers $authorization -TimeoutSec 15
+        $friends = Invoke-RestMethod -Uri "$gatewayUrl/friends?limit=50" -Headers $authorization -TimeoutSec 15
         $suggestions = Invoke-RestMethod -Uri "$gatewayUrl/friends/suggestions" -Headers $authorization -TimeoutSec 30
     } catch {
         throw 'Functional preflight through the Gateway failed; no load test was started.'
@@ -137,6 +163,8 @@ try {
     }
 } finally {
     $plainPassword = $null
+    $gatewayToken = $null
+    $gatewayTokenBytes = $null
     if ($secretPointer -ne [IntPtr]::Zero) {
         [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($secretPointer)
     }
