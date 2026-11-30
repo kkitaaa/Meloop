@@ -116,6 +116,7 @@ class RecommendationService:
                     reason=CompatibilityReason.from_features(item.matching_features),
                 )
                 for item in ranked
+                if str(item.item_id) not in set(request.excluded_ids)
             ],
             model="music_content_similarity",
             model_version=self.model.version,
@@ -154,7 +155,7 @@ class RecommendationService:
 
         return RecommendationResponse(
             user_id=request.user_id,
-            recommendations=recommendations,
+            recommendations=[item for item in recommendations if str(item.item_id) not in set(request.excluded_ids)],
             model=self.model_name,
             model_version=self.model.version,
             interaction_count=interaction_count,
@@ -201,7 +202,7 @@ class RecommendationService:
         ranked.sort(key=lambda item: (-item.score, item.item_id))
         return RecommendationResponse(
             user_id=request.user_id,
-            recommendations=ranked[: request.limit],
+            recommendations=[item for item in ranked if str(item.item_id) not in set(request.excluded_ids)][: request.limit],
             model=self.model_name,
             model_version=self.model.version,
             interaction_count=len(request.interactions),
