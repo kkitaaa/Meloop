@@ -13,6 +13,8 @@ import (
 )
 
 var (
+	ErrPostNotFound               = errors.New("publicación no encontrada")
+	ErrPostNotOwned               = errors.New("no tienes permisos de autor sobre esta publicación")
 	ErrPostNotFoundOrUnauthorized = errors.New("publicación no encontrada o no tienes permisos de autor")
 	ErrAlreadyLiked               = errors.New("el usuario ya dio me gusta a esta publicación")
 )
@@ -85,7 +87,7 @@ func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID string, autho
 	}
 
 	if rowsAffected == 0 {
-		return ErrPostNotFoundOrUnauthorized
+		return r.classifyPostMutation(ctx, postID)
 	}
 
 	return nil
@@ -109,10 +111,21 @@ func (r *SQLPostRepository) DeletePost(ctx context.Context, postID string, autho
 	}
 
 	if rowsAffected == 0 {
-		return ErrPostNotFoundOrUnauthorized
+		return r.classifyPostMutation(ctx, postID)
 	}
 
 	return nil
+}
+
+func (r *SQLPostRepository) classifyPostMutation(ctx context.Context, postID string) error {
+	var exists bool
+	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM publicacion WHERE id_publicacion = $1)`, postID).Scan(&exists); err != nil {
+		return fmt.Errorf("error al verificar la publicación: %w", err)
+	}
+	if !exists {
+		return ErrPostNotFound
+	}
+	return ErrPostNotOwned
 }
 
 // GetPostByID obtiene un post por su ID

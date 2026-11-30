@@ -25,6 +25,8 @@ spec:
           envFrom:
             - configMapRef:
                 name: meloop-config
+            - secretRef:
+                name: meloop-secrets
           readinessProbe:
             httpGet:
               path: /health

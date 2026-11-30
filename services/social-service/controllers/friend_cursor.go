@@ -15,21 +15,11 @@ import (
 var errInvalidFriendCursor = errors.New("invalid friend cursor")
 
 func decodeFriendCursor(encoded string) (*models.FriendCursor, error) {
-	payload, err := base64.StdEncoding.Strict().DecodeString(encoded)
-	if err != nil || base64.StdEncoding.EncodeToString(payload) != encoded {
-		return nil, errInvalidFriendCursor
-	}
-
 	var cursorData struct {
 		FechaAmistad string `json:"fecha_amistad"`
 		IDAmistad    string `json:"id_amistad"`
 	}
-	decoder := json.NewDecoder(bytes.NewReader(payload))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&cursorData); err != nil {
-		return nil, errInvalidFriendCursor
-	}
-	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+	if err := decodeCursor(encoded, &cursorData); err != nil {
 		return nil, errInvalidFriendCursor
 	}
 	acceptedAt, err := time.Parse(time.RFC3339Nano, cursorData.FechaAmistad)
@@ -42,7 +32,23 @@ func decodeFriendCursor(encoded string) (*models.FriendCursor, error) {
 	}, nil
 }
 
-func encodeFriendCursor(cursor models.FriendCursor) (string, error) {
+func decodeCursor(encoded string, dst any) error {
+	payload, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || base64.StdEncoding.EncodeToString(payload) != encoded {
+		return errInvalidFriendCursor
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil {
+		return errInvalidFriendCursor
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return errInvalidFriendCursor
+	}
+	return nil
+}
+
+func encodeCursor(cursor any) (string, error) {
 	payload, err := json.Marshal(cursor)
 	if err != nil {
 		return "", err
