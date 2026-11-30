@@ -7,6 +7,8 @@ on:
       - 'services/api-gateway/**'
       - 'services/recommendation-service/**'
       - 'services/notification-service/**'
+      - 'services/music-service/**'
+      - 'services/post-service/**'
       - 'services/test-service/**'
       - 'services/common/**'
       - 'ml-service/**'
@@ -18,6 +20,8 @@ on:
       - 'services/api-gateway/**'
       - 'services/recommendation-service/**'
       - 'services/notification-service/**'
+      - 'services/music-service/**'
+      - 'services/post-service/**'
       - 'services/test-service/**'
       - 'services/common/**'
       - 'ml-service/**'
@@ -45,6 +49,12 @@ jobs:
           - name: notification-service
             context: .
             file: services/notification-service/Dockerfile
+          - name: music-service
+            context: .
+            file: services/music-service/Dockerfile
+          - name: post-service
+            context: .
+            file: services/post-service/Dockerfile
           - name: test-service
             context: .
             file: services/test-service/Dockerfile

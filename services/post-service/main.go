@@ -143,10 +143,49 @@ func main() {
 	postController := controllers.NewPostController(postService)
 	interactionController := controllers.NewInteractionController()
 
-	// Inyectar dependencias del feed principal.
-	feedRepo := repositories.NewPostgresFeedRepository(db)
-	feedService := services.NewFeedService(feedRepo)
-	feedController := controllers.NewFeedController(feedService)
+	// Inyectar dependencias del feed, con Redis para snapshots paginados.
+	redisURL := os.Getenv("REDIS_URL")
+	if redisURL == "" {
+		if password := os.Getenv("REDIS_PASSWORD"); password != "" {
+			redisURL = "redis://:" + password + "@localhost:6379"
+		} else {
+			redisURL = "redis://localhost:6379"
+		}
+	}
+	redisOptions, err := redis.ParseURL(redisURL)
+	if err != nil {
+		log.Fatalf("Error al configurar Redis para el feed: %v", err)
+	}
+	redisTimeout := feedTimeout("FEED_REDIS_TIMEOUT", 50*time.Millisecond)
+	redisOptions.DialTimeout = redisTimeout
+	redisOptions.ReadTimeout = redisTimeout
+	redisOptions.WriteTimeout = redisTimeout
+	feedRedis := redis.NewClient(redisOptions)
+	defer feedRedis.Close()
+
+	socialServiceURL := os.Getenv("SOCIAL_SERVICE_URL")
+	if socialServiceURL == "" {
+		socialServiceURL = "http://localhost:8086"
+	}
+	recommendationServiceURL := os.Getenv("RECOMMENDATION_SERVICE_URL")
+	if recommendationServiceURL == "" {
+		recommendationServiceURL = "http://localhost:8087"
+	}
+	authServiceURL := os.Getenv("AUTH_SERVICE_URL")
+	if authServiceURL == "" {
+		authServiceURL = "http://localhost:8083"
+	}
+	postgresTimeout := feedTimeout("FEED_POSTGRES_TIMEOUT", 220*time.Millisecond)
+	socialTimeout := feedTimeout("FEED_SOCIAL_TIMEOUT", 100*time.Millisecond)
+	recommendationTimeout := feedTimeout("FEED_RECOMMENDATION_TIMEOUT", 50*time.Millisecond)
+	authTimeout := feedTimeout("AUTH_SERVICE_TIMEOUT", 5*time.Second)
+	feedService := services.NewFeedService(
+		repositories.NewPostgresFeedRepository(db, postgresTimeout),
+		repositories.NewRedisFeedSnapshotStore(feedRedis, redisTimeout),
+		services.NewSocialFeedClient(socialServiceURL, socialTimeout),
+		services.NewHTTPFeedRecommendationProvider(recommendationServiceURL, recommendationTimeout),
+	)
+	feedController := controllers.NewFeedController(feedService, feedTimeout("FEED_REQUEST_TIMEOUT", 480*time.Millisecond))
 
 	// 9. Inicializar y verificar Redis para el limitador anti-spam (con degradación operativa en memoria)
 	rdb, redisAddr, err := newRedisClientFromEnv()
@@ -174,6 +213,7 @@ func main() {
 
 	// Configurar rutas y middlewares.
 	router := gin.Default()
+	authMiddleware := controllers.AuthRequired(services.NewHTTPFeedIdentityVerifier(os.Getenv("AUTH_SERVICE_URL"), authTimeout))
 
 	// Resolver la identidad del token Bearer antes del control de cuota anti-spam
 	router.Use(middlewares.OptionalAuthMiddleware(authValidator))
@@ -182,22 +222,25 @@ func main() {
 	router.Use(middlewares.AntiSpamMiddleware(rdb))
 
 	// Rutas de módulos
-	routes.SetupRoutes(router, likeController, commentController, postController, minioClient, authValidator)
-	routes.SetupInteractionRoutes(router, interactionController, authValidator)
+	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, interactionController, minioClient)
 	commentLikeAuth := middlewares.RequireAuthMiddleware(authValidator)
 	router.POST("/comments/:id/likes", commentLikeAuth, commentLikeController.AddLike)
 	router.DELETE("/comments/:id/likes", commentLikeAuth, commentLikeController.RemoveLike)
-
-	// Ruta del Feed Principal (identidad opcional ya resuelta por el middleware global)
-	router.GET("/v1/feed", feedController.GetMainFeed)
-
-	// Rutas de Likes v1 (requieren sesión autenticada)
-	requireAuth := middlewares.RequireAuthMiddleware(authValidator)
-	router.POST("/v1/posts/:id/like", requireAuth, likeController.AddLike)
-	router.DELETE("/v1/posts/:id/like", requireAuth, likeController.RemoveLike)
 
 	logger.Info("http_server_started", "port", "8084")
 	if err := router.Run(":8084"); err != nil {
 		log.Fatalf("Error al iniciar el servidor web: %v", err)
 	}
+}
+
+func feedTimeout(key string, fallback time.Duration) time.Duration {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	timeout, err := time.ParseDuration(value)
+	if err != nil || timeout <= 0 {
+		log.Fatalf("Valor inválido para %s: %q", key, value)
+	}
+	return timeout
 }

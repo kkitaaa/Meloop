@@ -34,7 +34,6 @@ func (controller *CommentController) CreateComment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
-
 	// Ignorar cualquier author_id enviado por el cliente y asignar el usuario autenticado
 	request.AuthorID = userID
 
