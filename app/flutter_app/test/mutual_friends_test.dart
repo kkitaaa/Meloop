@@ -170,6 +170,43 @@ void main() {
     expect(find.text('Diego'), findsOneWidget);
     apiClient.close();
   });
+
+  testWidgets(
+    'parses deployed main mutual friends payload (friends/count/next_cursor)',
+    (tester) async {
+      final apiClient = ApiClient(
+        httpClient: MockClient(
+          (_) async => _response(200, {
+            'success': true,
+            'data': {
+              'count': 2,
+              'hidden': false,
+              'friends': [
+                {'id': 'friend-1', 'username': 'Elena', 'avatar_url': ''},
+                {'id': 'friend-2', 'username': 'Mateo', 'avatar_url': ''},
+              ],
+              'next_cursor': '',
+            },
+            'error': null,
+          }),
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MutualFriendsScreen(
+            targetUserId: 'target-user',
+            apiClient: apiClient,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Elena'), findsOneWidget);
+      expect(find.text('Mateo'), findsOneWidget);
+      apiClient.close();
+    },
+  );
 }
 
 http.Response _response(int statusCode, Map<String, Object?> body) {

@@ -69,10 +69,19 @@ void main() {
       // Security check: client NEVER sends X-User-ID header
       expect(backend.sawClientXUserIdHeader, isFalse);
 
-      // Left sheet shows real friend Vicente; right sheet shows real search results
+      // Left sheet shows real friend Vicente; right sheet prompts for >= 2 chars
       expect(find.text('Red de amigos'), findsOneWidget);
       expect(find.text('Buscar personas'), findsOneWidget);
       expect(find.text('Vicente'), findsWidgets);
+      expect(find.text('Busca personas por nombre'), findsOneWidget);
+
+      // Type "ca" in the people search bar -> discovers Camila via /v1/users/search
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Buscar usuarios por nombre...'),
+        'ca',
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
       expect(find.text('Camila'), findsOneWidget);
 
       // Cancel delete dialog keeps friend
@@ -90,7 +99,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(backend.areFriends('user-a', 'user-v'), isFalse);
 
-      // Switch to Solicitudes, accept Bruno's request
+      // Switch to Solicitudes, verify Bruno's username was hydrated via /v1/users/:id/profile, and accept
       await tester.tap(find.text('Solicitudes (1)'));
       await tester.pumpAndSettle();
       expect(find.text('Bruno'), findsWidgets);
@@ -163,6 +172,12 @@ void main() {
       expect(find.text('Buscar'), findsOneWidget);
 
       await tester.tap(find.text('Buscar'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Buscar usuarios por nombre...'),
+        'br',
+      );
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(find.text('Bruno'), findsOneWidget);
     },
@@ -398,7 +413,7 @@ class _FakeSocialBackend {
     final path = options.path;
     final method = options.method.toUpperCase();
 
-    if (failSocialOnce && path.startsWith('/v1/social/friends')) {
+    if (failSocialOnce && path.startsWith('/friends')) {
       failSocialOnce = false;
       return _json(503, {
         'success': false,
@@ -409,27 +424,44 @@ class _FakeSocialBackend {
       });
     }
 
-    if (method == 'GET' && path == '/v1/search/users') {
-      final q = (options.queryParameters['q'] ?? '').toString().toLowerCase();
-      final items = <Map<String, dynamic>>[];
+    if (method == 'GET' && path == '/v1/users/search') {
+      final q = (options.queryParameters['q'] ?? '')
+          .toString()
+          .trim()
+          .toLowerCase();
+      if (q.length < 2) {
+        return _json(400, {
+          'success': false,
+          'error': {
+            'code': 'VALIDATION_ERROR',
+            'message': 'La búsqueda debe tener al menos 2 caracteres',
+          },
+        });
+      }
+      final users = <Map<String, dynamic>>[];
       for (final entry in _users.entries) {
         if (entry.key == viewerId) continue;
         if (isBlocked(viewerId, entry.key)) continue;
-        if (q.isNotEmpty && !entry.value.username.toLowerCase().contains(q)) {
+        if (!entry.value.username.toLowerCase().contains(q)) {
           continue;
         }
-        final rel = _relation(viewerId, entry.key);
-        items.add({
+        users.add({
           'id_usuario': entry.key,
           'username': entry.value.username,
-          'nivel': entry.value.level,
-          'friend_status': rel.status,
-          if (rel.id != null) 'id_amistad': rel.id,
+          'foto_perfil': '',
+          'biografia': entry.value.bio,
         });
       }
       return _json(200, {
         'success': true,
-        'data': {'items': items},
+        'data': {
+          'query': q,
+          'users': users,
+          'limit': 20,
+          'offset': 0,
+          'has_more': false,
+          'next_offset': null,
+        },
       });
     }
 
@@ -465,6 +497,7 @@ class _FakeSocialBackend {
       final rel = _relation(viewerId, targetId);
       final isFriend = rel.status == 'friends';
       final isPrivate = target.isPrivate && !isFriend;
+      // Mirrors deployed origin/main response (omits estado_amistad & id_amistad)
       return _json(200, {
         'success': true,
         'data': {
@@ -475,9 +508,6 @@ class _FakeSocialBackend {
           'experiencia': 80,
           'es_amigo': isFriend,
           'perfil_privado': isPrivate,
-          'estado_amistad': rel.status,
-          if (rel.id != null) 'id_amistad': rel.id,
-          'puede_enviar_solicitud': rel.status == 'none',
           if (!isPrivate)
             'estadisticas': {
               'amigos': _friendsOf(targetId).length,
@@ -487,11 +517,17 @@ class _FakeSocialBackend {
       });
     }
 
-    if (method == 'GET' && path == '/v1/social/friends') {
-      return _json(200, {'success': true, 'data': _friendsOf(viewerId)});
+    if (method == 'GET' && path == '/friends') {
+      return _json(200, {
+        'success': true,
+        'data': _friendsOf(viewerId),
+        'error': null,
+        'next_cursor': '',
+      });
     }
 
-    if (method == 'GET' && path == '/v1/social/friends/requests/received') {
+    if (method == 'GET' && path == '/friends/requests/received') {
+      // Mirrors deployed origin/main response (no username field -> Flutter hydrates it)
       final list = _friendships
           .where((f) => f.status == 'PENDIENTE' && f.receiverId == viewerId)
           .map(
@@ -500,14 +536,14 @@ class _FakeSocialBackend {
               'id_usuario_1': f.senderId,
               'id_usuario_2': f.receiverId,
               'estado': f.status,
-              'username': _users[f.senderId]?.username ?? f.senderId,
             },
           )
           .toList();
       return _json(200, {'success': true, 'data': list});
     }
 
-    if (method == 'GET' && path == '/v1/social/friends/requests/sent') {
+    if (method == 'GET' && path == '/friends/requests/sent') {
+      // Mirrors deployed origin/main response (no username field -> Flutter hydrates it)
       final list = _friendships
           .where((f) => f.status == 'PENDIENTE' && f.senderId == viewerId)
           .map(
@@ -516,14 +552,13 @@ class _FakeSocialBackend {
               'id_usuario_1': f.senderId,
               'id_usuario_2': f.receiverId,
               'estado': f.status,
-              'username': _users[f.receiverId]?.username ?? f.receiverId,
             },
           )
           .toList();
       return _json(200, {'success': true, 'data': list});
     }
 
-    if (method == 'POST' && path == '/v1/social/friends/requests') {
+    if (method == 'POST' && path == '/friends/requests') {
       final body = options.data as Map<String, dynamic>;
       final targetId = body['id_usuario'] as String;
       if (isBlocked(viewerId, targetId)) {
@@ -561,13 +596,13 @@ class _FakeSocialBackend {
     }
 
     if (method == 'POST' &&
-        path.startsWith('/v1/social/friends/requests/') &&
+        path.startsWith('/friends/requests/') &&
         (path.endsWith('/accept') ||
             path.endsWith('/reject') ||
             path.endsWith('/cancel'))) {
       final segments = path.split('/');
-      final reqId = segments[5];
-      final action = segments[6];
+      final reqId = segments[3];
+      final action = segments[4];
       final match = _friendships.where((f) => f.id == reqId).firstOrNull;
       if (match == null) {
         return _json(404, {
@@ -591,7 +626,7 @@ class _FakeSocialBackend {
       });
     }
 
-    if (method == 'DELETE' && path.startsWith('/v1/social/friends/')) {
+    if (method == 'DELETE' && path.startsWith('/friends/')) {
       final target = path.split('/').last;
       final match = _friendships
           .where(
@@ -615,7 +650,7 @@ class _FakeSocialBackend {
       });
     }
 
-    if (method == 'POST' && path == '/v1/social/friends/blocks') {
+    if (method == 'POST' && path == '/friends/blocks') {
       final body = options.data as Map<String, dynamic>;
       final blockedId = body['id_usuario'] as String;
       _blocks.add('$viewerId:$blockedId');

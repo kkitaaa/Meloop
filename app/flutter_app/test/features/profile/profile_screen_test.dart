@@ -52,7 +52,7 @@ void main() {
           'experiencia': 70,
           'estadisticas': {'amigos': 0, 'publicaciones': 0},
         },
-        '/v1/social/friends' => <Object>[],
+        '/friends' => <Object>[],
         _ => throw StateError('Unexpected request: ${options.path}'),
       };
       return ResponseBody.fromString(
@@ -106,7 +106,7 @@ void main() {
           },
         );
       }
-      if (options.path == '/v1/social/friends') {
+      if (options.path == '/friends') {
         return ResponseBody.fromString(
           jsonEncode({'success': true, 'data': <Object>[]}),
           200,
@@ -174,6 +174,16 @@ void main() {
               'estadisticas': {'amigos': 1, 'publicaciones': 1},
             },
           }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+      }
+      if (options.uri.path == '/friends/requests/sent' ||
+          options.uri.path == '/friends/requests/received') {
+        return ResponseBody.fromString(
+          jsonEncode({'success': true, 'data': <Object>[]}),
           200,
           headers: {
             Headers.contentTypeHeader: ['application/json'],

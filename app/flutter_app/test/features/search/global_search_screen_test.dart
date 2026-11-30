@@ -42,7 +42,7 @@ void main() {
       expect(
         adapter.paths,
         containsAll([
-          '/v1/search/users',
+          '/v1/users/search',
           '/v1/search/posts',
           '/v1/music/search',
         ]),
@@ -202,7 +202,7 @@ class _RichSearchAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     final Object data = switch (options.path) {
-      '/v1/search/users' => {
+      '/v1/users/search' => {
         'items': [
           {
             'id_usuario': 'user-1',
@@ -244,7 +244,7 @@ class _RichSearchAdapter implements HttpClientAdapter {
       '/v1/music/preferences' => {
         'preferences': {'songs': [], 'artists': [], 'genres': []},
       },
-      '/v1/social/friends' => <Object>[],
+      '/friends' => <Object>[],
       '/v1/users/user-1/profile' => {
         'id_usuario': 'user-1',
         'username': 'Vicente',
@@ -302,7 +302,7 @@ class _SearchAdapter implements HttpClientAdapter {
       );
     }
 
-    final data = options.path == '/v1/search/users'
+    final data = options.path == '/v1/users/search'
         ? {
             'items': [
               {

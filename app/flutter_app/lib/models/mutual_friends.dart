@@ -10,17 +10,26 @@ class MutualFriend {
   });
 
   factory MutualFriend.fromJson(Object? json) {
-    if (json is! Map<String, dynamic> ||
-        json['id_usuario'] is! String ||
-        json['username'] is! String ||
-        (json['avatar_url'] != null && json['avatar_url'] is! String)) {
+    if (json is! Map<String, dynamic>) {
+      throw const FormatException('Un amigo en común tiene datos inválidos.');
+    }
+    final id = json['id_usuario'] ?? json['id'];
+    final username = json['username'];
+    final avatar = json['avatar_url'];
+    if (id is! String ||
+        id.isEmpty ||
+        username is! String ||
+        (avatar != null && avatar is! String)) {
       throw const FormatException('Un amigo en común tiene datos inválidos.');
     }
 
+    final normalizedAvatar = (avatar as String?)?.trim();
     return MutualFriend(
-      id: json['id_usuario'] as String,
-      username: json['username'] as String,
-      avatarUrl: json['avatar_url'] as String?,
+      id: id,
+      username: username,
+      avatarUrl: (normalizedAvatar != null && normalizedAvatar.isNotEmpty)
+          ? normalizedAvatar
+          : null,
     );
   }
 }
@@ -41,28 +50,45 @@ class MutualFriendsPage {
   });
 
   factory MutualFriendsPage.fromJson(Object? json) {
-    if (json is! Map<String, dynamic> ||
-        json['items'] is! List ||
-        json['totalCount'] is! int ||
-        json['hidden'] is! bool ||
-        json['hasMore'] is! bool ||
-        (json['nextCursor'] != null && json['nextCursor'] is! String)) {
+    if (json is! Map<String, dynamic>) {
       throw const FormatException(
         'La respuesta de amigos en común tiene datos inválidos.',
       );
     }
 
-    final totalCount = json['totalCount'] as int;
-    if (totalCount < 0) {
+    final rawItems = json['items'] ?? json['friends'];
+    final rawTotalCount = json['totalCount'] ?? json['count'];
+    final rawHidden = json['hidden'] ?? false;
+    final rawNextCursor = json['nextCursor'] ?? json['next_cursor'];
+    final rawHasMore = json['hasMore'];
+
+    if (rawItems is! List ||
+        rawTotalCount is! int ||
+        rawHidden is! bool ||
+        (rawNextCursor != null && rawNextCursor is! String) ||
+        (rawHasMore != null && rawHasMore is! bool)) {
+      throw const FormatException(
+        'La respuesta de amigos en común tiene datos inválidos.',
+      );
+    }
+
+    if (rawTotalCount < 0) {
       throw const FormatException('El conteo de amigos no puede ser negativo.');
     }
 
+    final normalizedCursor = (rawNextCursor as String?)?.trim();
+    final effectiveCursor =
+        (normalizedCursor != null && normalizedCursor.isNotEmpty)
+        ? normalizedCursor
+        : null;
+    final hasMore = rawHasMore is bool ? rawHasMore : effectiveCursor != null;
+
     return MutualFriendsPage(
-      items: (json['items'] as List).map(MutualFriend.fromJson).toList(),
-      totalCount: totalCount,
-      hidden: json['hidden'] as bool,
-      nextCursor: json['nextCursor'] as String?,
-      hasMore: json['hasMore'] as bool,
+      items: rawItems.map(MutualFriend.fromJson).toList(),
+      totalCount: rawTotalCount,
+      hidden: rawHidden,
+      nextCursor: effectiveCursor,
+      hasMore: hasMore,
     );
   }
 }

@@ -90,6 +90,17 @@ class SocialFriendRequest {
     return fallback.isNotEmpty ? fallback : 'Usuario';
   }
 
+  SocialFriendRequest copyWith({String? username, String? avatarUrl}) {
+    return SocialFriendRequest(
+      id: id,
+      senderId: senderId,
+      receiverId: receiverId,
+      status: status,
+      username: username ?? this.username,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+    );
+  }
+
   factory SocialFriendRequest.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
       throw const FormatException('Una solicitud de amistad es inválida.');

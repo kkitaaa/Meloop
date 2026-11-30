@@ -476,12 +476,13 @@ class ApiClient implements PostPublisher {
     );
   }
 
-  Future<ApiResponse<SearchUserPage>> getFriends({int limit = 100}) {
+  Future<ApiResponse<SearchUserPage>> getFriends({int limit = 50}) {
+    final safeLimit = limit.clamp(1, 50);
     return _requestEnvelope(
       'GET',
-      '/v1/social/friends',
+      ApiConfig.friendsEndpoint,
       SearchUserPage.fromJson,
-      queryParameters: {'limit': '$limit'},
+      queryParameters: {'limit': '$safeLimit'},
     );
   }
 
@@ -507,19 +508,20 @@ class ApiClient implements PostPublisher {
     );
   }
 
-  Future<ApiResponse<List<SocialFriend>>> getSocialFriends({int limit = 100}) {
+  Future<ApiResponse<List<SocialFriend>>> getSocialFriends({int limit = 50}) {
+    final safeLimit = limit.clamp(1, 50);
     return _requestEnvelope(
       'GET',
-      '/v1/social/friends',
+      ApiConfig.friendsEndpoint,
       SocialFriend.listFromJson,
-      queryParameters: {'limit': '$limit'},
+      queryParameters: {'limit': '$safeLimit'},
     );
   }
 
   Future<ApiResponse<List<SocialFriendRequest>>> getReceivedFriendRequests() {
     return _requestEnvelope(
       'GET',
-      '/v1/social/friends/requests/received',
+      '${ApiConfig.friendsEndpoint}/requests/received',
       SocialFriendRequest.listFromJson,
     );
   }
@@ -527,7 +529,7 @@ class ApiClient implements PostPublisher {
   Future<ApiResponse<List<SocialFriendRequest>>> getSentFriendRequests() {
     return _requestEnvelope(
       'GET',
-      '/v1/social/friends/requests/sent',
+      '${ApiConfig.friendsEndpoint}/requests/sent',
       SocialFriendRequest.listFromJson,
     );
   }
@@ -537,7 +539,7 @@ class ApiClient implements PostPublisher {
   ) {
     return _requestEnvelope(
       'POST',
-      '/v1/social/friends/requests/${Uri.encodeComponent(requestId)}/accept',
+      '${ApiConfig.friendsEndpoint}/requests/${Uri.encodeComponent(requestId)}/accept',
       SocialFriendRequest.fromJson,
     );
   }
@@ -547,7 +549,7 @@ class ApiClient implements PostPublisher {
   ) {
     return _requestEnvelope(
       'POST',
-      '/v1/social/friends/requests/${Uri.encodeComponent(requestId)}/reject',
+      '${ApiConfig.friendsEndpoint}/requests/${Uri.encodeComponent(requestId)}/reject',
       SocialFriendRequest.fromJson,
     );
   }
@@ -557,7 +559,7 @@ class ApiClient implements PostPublisher {
   ) {
     return _requestEnvelope(
       'POST',
-      '/v1/social/friends/requests/${Uri.encodeComponent(requestId)}/cancel',
+      '${ApiConfig.friendsEndpoint}/requests/${Uri.encodeComponent(requestId)}/cancel',
       SocialFriendRequest.fromJson,
     );
   }
@@ -565,7 +567,7 @@ class ApiClient implements PostPublisher {
   Future<void> removeFriend(String friendOrFriendshipId) async {
     await _requestEnvelope<Map<String, dynamic>>(
       'DELETE',
-      '/v1/social/friends/${Uri.encodeComponent(friendOrFriendshipId)}',
+      '${ApiConfig.friendsEndpoint}/${Uri.encodeComponent(friendOrFriendshipId)}',
       _emptyObject,
       allowEmptyData: true,
     );
@@ -574,7 +576,7 @@ class ApiClient implements PostPublisher {
   Future<void> blockUser(String targetUserId) async {
     await _requestEnvelope<Map<String, dynamic>>(
       'POST',
-      '/v1/social/friends/blocks',
+      '${ApiConfig.friendsEndpoint}/blocks',
       _emptyObject,
       data: {'id_usuario': targetUserId},
       allowEmptyData: true,
@@ -926,8 +928,8 @@ class ApiClient implements PostPublisher {
     CancelToken? cancelToken,
   }) {
     return _searchGet(
-      '/v1/search/users',
-      {'q': query, if (limit != null) 'limit': '$limit'},
+      '/v1/users/search',
+      {'q': query.trim(), if (limit != null) 'limit': '${limit.clamp(1, 50)}'},
       SearchUserPage.fromJson,
       cancelToken: cancelToken,
     );
@@ -949,7 +951,9 @@ class ApiClient implements PostPublisher {
   Future<ApiResponse<Map<String, dynamic>>> sendFriendRequest(
     String targetUserId,
   ) {
-    return _requestEnvelope('POST', '/v1/social/friends/requests', (json) {
+    return _requestEnvelope('POST', '${ApiConfig.friendsEndpoint}/requests', (
+      json,
+    ) {
       if (json is! Map<String, dynamic>) {
         throw const FormatException(
           'La respuesta de solicitud de amistad es inválida.',

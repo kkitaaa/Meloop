@@ -248,17 +248,61 @@ class _ProfileScreenState extends State<ProfileScreen>
         return;
       }
 
+      var resolvedProfile = profile;
+      if (!resolvedProfile.isFriend &&
+          resolvedProfile.friendshipStatus == 'none') {
+        try {
+          final requestResults = await Future.wait<Object>([
+            _apiClient.getSentFriendRequests(),
+            _apiClient.getReceivedFriendRequests(),
+          ]);
+          final sentResp = requestResults[0] as dynamic;
+          final receivedResp = requestResults[1] as dynamic;
+          final sentList =
+              (sentResp.data as List<SocialFriendRequest>?) ??
+              const <SocialFriendRequest>[];
+          final receivedList =
+              (receivedResp.data as List<SocialFriendRequest>?) ??
+              const <SocialFriendRequest>[];
+
+          final matchingSent = sentList
+              .where((r) => r.receiverId == targetId)
+              .firstOrNull;
+          if (matchingSent != null) {
+            resolvedProfile = resolvedProfile.copyWith(
+              friendshipStatus: 'pending_sent',
+              friendshipId: matchingSent.id,
+              canSendFriendRequest: false,
+            );
+          } else {
+            final matchingReceived = receivedList
+                .where((r) => r.senderId == targetId)
+                .firstOrNull;
+            if (matchingReceived != null) {
+              resolvedProfile = resolvedProfile.copyWith(
+                friendshipStatus: 'pending_received',
+                friendshipId: matchingReceived.id,
+                canSendFriendRequest: false,
+              );
+            }
+          }
+        } catch (_) {
+          // Si falla el cruce auxiliar de solicitudes, mantenemos el perfil recibido.
+        }
+      }
+      if (!mounted) return;
+
       setState(() {
-        _remoteProfile = profile;
-        _displayUsername = profile.username;
-        _biography = profile.biography;
-        _avatarUrl = profile.avatarUrl;
-        _profileStatus = profile.isPrivate ? 'private' : 'public';
+        _remoteProfile = resolvedProfile;
+        _displayUsername = resolvedProfile.username;
+        _biography = resolvedProfile.biography;
+        _avatarUrl = resolvedProfile.avatarUrl;
+        _profileStatus = resolvedProfile.isPrivate ? 'private' : 'public';
         _isLoadingProfile = false;
         _profileError = null;
       });
 
-      if (!profile.isPrivate) {
+      if (!resolvedProfile.isPrivate) {
         await _fetchInitialPosts();
       } else if (mounted) {
         setState(() => _isInitialLoading = false);

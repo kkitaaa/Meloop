@@ -812,7 +812,7 @@ void main() {
       final dio = Dio();
       dio.httpClientAdapter = _DioMockAdapter((options) {
         expect(options.method, 'POST');
-        expect(options.uri.path, '/v1/social/friends/requests');
+        expect(options.uri.path, '/friends/requests');
         expect(options.data, {'id_usuario': 'friend-1'});
         expect(options.headers.containsKey('X-User-ID'), isFalse);
         return ResponseBody.fromString(

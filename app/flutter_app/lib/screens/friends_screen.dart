@@ -63,6 +63,7 @@ class FriendsScreenState extends State<FriendsScreen> {
   Timer? _searchDebounce;
 
   final Set<String> _busyActions = <String>{};
+  final Map<String, ({String username, String? avatarUrl})> _profileCache = {};
 
   int get _pendingRequestsCount =>
       _receivedRequests.length + _sentRequests.length;
@@ -82,7 +83,9 @@ class FriendsScreenState extends State<FriendsScreen> {
     }
 
     _loadSocialData();
-    _searchPeople(_peopleSearchQuery);
+    if (_peopleSearchQuery.trim().length >= 2) {
+      _searchPeople(_peopleSearchQuery);
+    }
   }
 
   void applySearchQuery(String query) {
@@ -97,7 +100,11 @@ class FriendsScreenState extends State<FriendsScreen> {
   }
 
   Future<void> refreshData() async {
-    await Future.wait([_loadSocialData(), _searchPeople(_peopleSearchQuery)]);
+    await Future.wait([
+      _loadSocialData(),
+      if (_peopleSearchQuery.trim().length >= 2)
+        _searchPeople(_peopleSearchQuery),
+    ]);
   }
 
   @override
@@ -108,6 +115,97 @@ class FriendsScreenState extends State<FriendsScreen> {
     _peopleSearchController.dispose();
     if (_ownsApiClient) _apiClient.close();
     super.dispose();
+  }
+
+  List<SearchUser> _hydrateDiscoveredUsers(List<SearchUser> users) {
+    if (users.isEmpty) return users;
+    return users.map((user) {
+      final status = user.friendStatus.toLowerCase();
+      if (status != 'none' && status.isNotEmpty && user.friendshipId != null) {
+        return user;
+      }
+      final friend = _friends.where((f) => f.userId == user.id).firstOrNull;
+      if (friend != null) {
+        return user.copyWith(
+          friendStatus: 'friends',
+          friendshipId: friend.friendshipId,
+        );
+      }
+      final sent = _sentRequests
+          .where((r) => r.receiverId == user.id)
+          .firstOrNull;
+      if (sent != null) {
+        return user.copyWith(
+          friendStatus: 'pending_sent',
+          friendshipId: sent.id,
+        );
+      }
+      final received = _receivedRequests
+          .where((r) => r.senderId == user.id)
+          .firstOrNull;
+      if (received != null) {
+        return user.copyWith(
+          friendStatus: 'pending_received',
+          friendshipId: received.id,
+        );
+      }
+      return user;
+    }).toList();
+  }
+
+  Future<void> _hydrateRequestUsernames() async {
+    final missingIds = <String>{};
+    for (final r in _receivedRequests) {
+      if (r.username.trim().isEmpty && r.senderId.isNotEmpty) {
+        missingIds.add(r.senderId);
+      }
+    }
+    for (final r in _sentRequests) {
+      if (r.username.trim().isEmpty && r.receiverId.isNotEmpty) {
+        missingIds.add(r.receiverId);
+      }
+    }
+    if (missingIds.isEmpty) return;
+
+    await Future.wait(
+      missingIds.map((userId) async {
+        if (_profileCache.containsKey(userId)) return;
+        try {
+          final resp = await _apiClient.getUserProfile(userId);
+          final profile = resp.data;
+          if (profile != null && profile.username.trim().isNotEmpty) {
+            _profileCache[userId] = (
+              username: profile.username.trim(),
+              avatarUrl: profile.avatarUrl,
+            );
+          }
+        } catch (_) {
+          // Si falla la hidratación de un perfil puntual, conservamos el fallback.
+        }
+      }),
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _receivedRequests = _receivedRequests.map((r) {
+        if (r.username.trim().isNotEmpty) return r;
+        final cached = _profileCache[r.senderId];
+        if (cached == null) return r;
+        return r.copyWith(
+          username: cached.username,
+          avatarUrl: r.avatarUrl ?? cached.avatarUrl,
+        );
+      }).toList();
+      _sentRequests = _sentRequests.map((r) {
+        if (r.username.trim().isNotEmpty) return r;
+        final cached = _profileCache[r.receiverId];
+        if (cached == null) return r;
+        return r.copyWith(
+          username: cached.username,
+          avatarUrl: r.avatarUrl ?? cached.avatarUrl,
+        );
+      }).toList();
+    });
   }
 
   Future<void> _loadSocialData() async {
@@ -138,9 +236,11 @@ class FriendsScreenState extends State<FriendsScreen> {
         _sentRequests =
             (sentResp.data as List<SocialFriendRequest>?) ??
             const <SocialFriendRequest>[];
+        _discoveredUsers = _hydrateDiscoveredUsers(_discoveredUsers);
         _isLoadingSocial = false;
         _socialError = null;
       });
+      unawaited(_hydrateRequestUsernames());
     } on ApiException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -159,13 +259,34 @@ class FriendsScreenState extends State<FriendsScreen> {
   void _onPeopleQueryChanged(String value) {
     setState(() => _peopleSearchQuery = value);
     _searchDebounce?.cancel();
+    if (value.trim().length < 2) {
+      _peopleSearchToken?.cancel('Búsqueda corta');
+      setState(() {
+        _discoveredUsers = const [];
+        _isSearchingPeople = false;
+        _peopleError = null;
+      });
+      return;
+    }
     _searchDebounce = Timer(const Duration(milliseconds: 280), () {
       if (mounted) _searchPeople(value);
     });
   }
 
   Future<void> _searchPeople(String rawQuery) async {
+    final trimmed = rawQuery.trim();
     _peopleSearchToken?.cancel('Nueva búsqueda');
+    if (trimmed.length < 2) {
+      _peopleSearchToken = null;
+      if (!mounted) return;
+      setState(() {
+        _discoveredUsers = const [];
+        _isSearchingPeople = false;
+        _peopleError = null;
+      });
+      return;
+    }
+
     final token = CancelToken();
     _peopleSearchToken = token;
 
@@ -177,7 +298,7 @@ class FriendsScreenState extends State<FriendsScreen> {
 
     try {
       final response = await _apiClient.searchUsers(
-        rawQuery.trim(),
+        trimmed,
         limit: 20,
         cancelToken: token,
       );
@@ -187,7 +308,7 @@ class FriendsScreenState extends State<FriendsScreen> {
           .where((u) => selfId == null || u.id != selfId)
           .toList();
       setState(() {
-        _discoveredUsers = items;
+        _discoveredUsers = _hydrateDiscoveredUsers(items);
         _isSearchingPeople = false;
         _peopleError = null;
       });
@@ -1299,16 +1420,21 @@ class FriendsScreenState extends State<FriendsScreen> {
       );
     }
     if (_discoveredUsers.isEmpty) {
-      final hasQuery = _peopleSearchQuery.trim().isNotEmpty;
+      final trimmed = _peopleSearchQuery.trim();
+      final needsMoreChars = trimmed.length < 2;
       return _buildEmptyPanel(
         key: key,
-        icon: hasQuery ? Icons.search_off_rounded : Icons.person_search_rounded,
-        title: hasQuery
-            ? 'Sin resultados para «${_peopleSearchQuery.trim()}»'
-            : 'No hay personas disponibles',
-        subtitle: hasQuery
-            ? 'Prueba con otro nombre de usuario.'
-            : 'Escribe un nombre de usuario para encontrar perfiles en Meloop.',
+        icon: needsMoreChars
+            ? Icons.person_search_rounded
+            : Icons.search_off_rounded,
+        title: trimmed.isEmpty
+            ? 'Busca personas por nombre'
+            : needsMoreChars
+            ? 'Escribe al menos 2 caracteres'
+            : 'Sin resultados para «$trimmed»',
+        subtitle: needsMoreChars
+            ? 'Escribe al menos 2 caracteres para encontrar cuentas reales en Meloop.'
+            : 'Prueba con otro nombre de usuario.',
       );
     }
 
