@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // FeedWeights define los pesos configurables para el ranking personalizado del feed (RF-26).
@@ -19,12 +20,15 @@ type FeedWeights struct {
 
 // Config centraliza la configuración externa de post-service.
 type Config struct {
-	DatabaseURL          string
-	RedisURL             string
-	RedisPassword        string
-	Port                 string
-	FeedCandidatePoolMax int
-	FeedWeights          FeedWeights
+	InteractionRateLimit     int
+	InteractionRateWindow    time.Duration
+	InteractionBlockDuration time.Duration
+	DatabaseURL              string
+	RedisURL                 string
+	RedisPassword            string
+	Port                     string
+	FeedCandidatePoolMax     int
+	FeedWeights              FeedWeights
 }
 
 // Load carga la configuración desde archivo JSON de pesos y variables de entorno.
@@ -48,14 +52,20 @@ func Load() *Config {
 	}
 
 	candidatePoolMax := getEnvInt("FEED_CANDIDATE_POOL_MAX", 200)
+	rateLimit := getEnvInt("POST_INTERACTION_RATE_LIMIT", 50)
+	rateWindow := getEnvDuration("POST_INTERACTION_RATE_WINDOW", time.Hour)
+	blockDuration := getEnvDuration("POST_INTERACTION_BLOCK_DURATION", 15*time.Minute)
 
 	return &Config{
-		DatabaseURL:          dbURL,
-		RedisURL:             redisURL,
-		RedisPassword:        strings.TrimSpace(os.Getenv("REDIS_PASSWORD")),
-		Port:                 port,
-		FeedCandidatePoolMax: candidatePoolMax,
-		FeedWeights:          loadFeedWeights(),
+		InteractionRateLimit:     rateLimit,
+		InteractionRateWindow:    rateWindow,
+		InteractionBlockDuration: blockDuration,
+		DatabaseURL:              dbURL,
+		RedisURL:                 redisURL,
+		RedisPassword:            strings.TrimSpace(os.Getenv("REDIS_PASSWORD")),
+		Port:                     port,
+		FeedCandidatePoolMax:     candidatePoolMax,
+		FeedWeights:              loadFeedWeights(),
 	}
 }
 
@@ -108,6 +118,18 @@ func getEnvInt(key string, fallback int) int {
 		return fallback
 	}
 	parsed, err := strconv.Atoi(raw)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
+}
+
+func getEnvDuration(key string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	parsed, err := time.ParseDuration(raw)
 	if err != nil || parsed <= 0 {
 		return fallback
 	}
