@@ -46,6 +46,19 @@ func (s *SocialBlockedUsers) BlockedWith(ctx context.Context, userID string, can
 	return blocked, nil
 }
 
+// BlockedWithFresh bypasses the listing cache for authorization decisions that
+// must reflect the latest block state.
+func (s *SocialBlockedUsers) BlockedWithFresh(ctx context.Context, userID string) ([]string, error) {
+	if userID == "" || s == nil || s.social == nil {
+		return nil, errors.New("blocked users provider is not configured")
+	}
+	blocked, err := s.social.GetBlockedCandidateIDs(ctx, userID, nil)
+	if err != nil {
+		return nil, fmt.Errorf("get fresh blocked candidates from social-service: %w", err)
+	}
+	return uniqueBlockedUserIDs(blocked), nil
+}
+
 func uniqueBlockedUserIDs(userIDs []string) []string {
 	unique := make([]string, 0, len(userIDs))
 	seen := make(map[string]struct{}, len(userIDs))

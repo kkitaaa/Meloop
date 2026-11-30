@@ -31,6 +31,10 @@ func Load() *Config {
 		dbURL = "postgres://postgres:postgres@localhost:5432/meloop?sslmode=disable"
 	}
 
+	authServiceURL := serviceURL("AUTH_SERVICE_URL", "http://localhost:8083")
+	userServiceURL := serviceURL("USER_SERVICE_URL", "http://localhost:8082")
+	postServiceURL := serviceURL("POST_SERVICE_URL", "http://localhost:8084")
+
 	minioEndpoint := os.Getenv("MINIO_ENDPOINT")
 	if minioEndpoint == "" {
 		minioEndpoint = "localhost:9000"
@@ -96,4 +100,12 @@ func Load() *Config {
 		Region:                    region,
 		MediaServiceInternalToken: os.Getenv("MEDIA_SERVICE_INTERNAL_TOKEN"),
 	}
+}
+
+func serviceURL(name, fallback string) string {
+	value := strings.TrimRight(strings.TrimSpace(os.Getenv(name)), "/")
+	if value == "" {
+		return fallback
+	}
+	return value
 }

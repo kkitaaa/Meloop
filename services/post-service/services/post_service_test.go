@@ -123,6 +123,11 @@ func (repo *postRepositoryFake) GetSavedPosts(_ context.Context, userID string, 
 	return posts, repo.getSavedErr
 }
 
+func (repo *postRepositoryFake) CanAccessMedia(_ context.Context, requesterID, authorID, objectKey string, excluded []string) (bool, error) {
+	repo.getPostArgs = []any{requesterID, authorID, objectKey, excluded}
+	return repo.mediaAllowed, repo.mediaErr
+}
+
 func (repo *postRepositoryFake) RemoveLike(_ context.Context, postID, userID string) error {
 	repo.removeArgs = []any{postID, userID}
 	return repo.removeErr
@@ -175,10 +180,11 @@ func serviceWithBlockedUsers(repo PostRepository, provider BlockedUsersProvider)
 }
 
 func TestCreatePostPersistsContentAndMediaURL(t *testing.T) {
-	mediaURL := "https://cdn.example/post.png"
+	mediaURL := "posts/author-1/post.png"
 	wantPost := &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", UrlMultimedia: &mediaURL}
 	repo := &postRepositoryFake{post: wantPost}
 	service := NewPostService(repo)
+	service.SetMediaVerifier(mediaVerifierFake{})
 
 	post, err := service.CreatePost(context.Background(), CreatePostInput{
 		AuthorID:  "author-1",
@@ -302,6 +308,23 @@ func TestGetSavedPostsAddsLookaheadAndNormalizesPagination(t *testing.T) {
 	assert.True(t, hasMore)
 	assert.Equal(t, []repositories.Post{{ID: "one"}, {ID: "two"}}, posts)
 	assert.Equal(t, []any{"reader-1", []string{"blocked-author"}, 3, 0}, repo.savedArgs)
+}
+
+func TestCanAccessMediaValidatesPathAndFreshBlocks(t *testing.T) {
+	repo := &postRepositoryFake{mediaAllowed: true}
+	blocked := &freshBlockedUsersFake{cachedIDs: []string{}, freshIDs: []string{"blocked-author"}}
+	service := NewPostService(repo, blocked)
+
+	allowed, err := service.CanAccessMedia(context.Background(), "reader-1", "posts/author-1/image.png")
+	require.NoError(t, err)
+	assert.True(t, allowed)
+	assert.Equal(t, 1, blocked.calls)
+	assert.Equal(t, []any{"reader-1", "author-1", "posts/author-1/image.png", []string{"blocked-author"}}, repo.getPostArgs)
+
+	allowed, err = service.CanAccessMedia(context.Background(), "reader-1", "posts/author-1/../secret.png")
+	require.NoError(t, err)
+	assert.False(t, allowed)
+	assert.Equal(t, 1, blocked.calls, "una clave no canónica no debe consultar permisos")
 }
 
 func TestPostQueriesApplySafePaginationAndBlockedUsers(t *testing.T) {

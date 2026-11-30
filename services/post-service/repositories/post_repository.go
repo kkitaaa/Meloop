@@ -773,6 +773,41 @@ func (r *SQLPostRepository) GetPostAuthorID(ctx context.Context, postID string) 
 	return authorID, nil
 }
 
+func (r *SQLPostRepository) CanAccessMedia(ctx context.Context, requesterID, authorID, objectKey string, excludedAuthorIDs []string) (bool, error) {
+	const query = `
+		SELECT EXISTS (
+			SELECT 1
+			FROM publicacion p
+			JOIN usuario u ON u.id_usuario = p.id_usuario
+			LEFT JOIN configuracion_privacidad privacy ON privacy.id_usuario = p.id_usuario
+			WHERE p.url_multimedia = $1
+				AND p.id_usuario::text = $2
+				AND p.id_usuario::text <> ALL($3::text[])
+				AND COALESCE(u.suspendido, FALSE) = FALSE
+				AND (
+					p.id_usuario::text = $4
+					OR UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'PUBLICO'
+					OR (
+						UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'AMIGOS'
+						AND EXISTS (
+							SELECT 1 FROM amistad a
+							WHERE UPPER(TRIM(a.estado)) = 'ACEPTADA'
+								AND (
+									(a.id_usuario_1::text = $4 AND a.id_usuario_2 = p.id_usuario)
+									OR (a.id_usuario_2::text = $4 AND a.id_usuario_1 = p.id_usuario)
+								)
+						)
+					)
+				)
+		)
+	`
+	var allowed bool
+	if err := r.db.QueryRowContext(ctx, query, objectKey, authorID, postgresTextArray(excludedAuthorIDs), requesterID).Scan(&allowed); err != nil {
+		return false, fmt.Errorf("check post media access: %w", err)
+	}
+	return allowed, nil
+}
+
 func (r *SQLPostRepository) SavePost(ctx context.Context, userID, postID string) error {
 	_, err := r.db.ExecContext(ctx, `
 		INSERT INTO saved_posts (user_id, post_id, saved_at)

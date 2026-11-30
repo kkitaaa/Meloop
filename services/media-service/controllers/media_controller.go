@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -12,28 +13,67 @@ import (
 )
 
 const ContextUserIDKey = "user_id"
+const ContextAuthorizationKey = "authorization"
+
+var ErrInvalidSession = errors.New("invalid session")
+var ErrSessionServiceUnavailable = errors.New("session service unavailable")
+
+type SessionVerifier interface {
+	AuthenticatedUserID(ctx context.Context, authorization string) (string, error)
+}
 
 // MediaController gestiona los endpoints HTTP de multimedia para foto y banner de perfil (REI-03 / CU-03)
 type MediaController struct {
-	mediaService services.MediaService
+	mediaService    services.MediaService
+	sessionVerifier SessionVerifier
 }
 
 // NewMediaController crea una nueva instancia de MediaController
-func NewMediaController(mediaService services.MediaService) *MediaController {
-	return &MediaController{mediaService: mediaService}
+func NewMediaController(mediaService services.MediaService, sessionVerifier SessionVerifier) *MediaController {
+	return &MediaController{mediaService: mediaService, sessionVerifier: sessionVerifier}
+}
+
+func (ctrl *MediaController) RequireAuthenticatedSession(c *gin.Context) {
+	parts := strings.Fields(strings.TrimSpace(c.GetHeader("Authorization")))
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || parts[1] == "" {
+		httpresponse.UnauthorizedGin(c, "Token de sesión no proporcionado")
+		c.Abort()
+		return
+	}
+	if ctrl.sessionVerifier == nil {
+		httpresponse.ErrorGin(c, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "Servicio de autenticación no disponible")
+		c.Abort()
+		return
+	}
+
+	authorization := "Bearer " + parts[1]
+	userID, err := ctrl.sessionVerifier.AuthenticatedUserID(c.Request.Context(), authorization)
+	if errors.Is(err, ErrInvalidSession) {
+		httpresponse.UnauthorizedGin(c, "Sesión inválida o expirada")
+		c.Abort()
+		return
+	}
+	if err != nil {
+		httpresponse.ErrorGin(c, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "Servicio de autenticación no disponible")
+		c.Abort()
+		return
+	}
+
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		httpresponse.UnauthorizedGin(c, "Sesión inválida o expirada")
+		c.Abort()
+		return
+	}
+
+	c.Set(ContextUserIDKey, userID)
+	c.Set(ContextAuthorizationKey, authorization)
+	c.Next()
 }
 
 // GeneratePresignedUpload genera una URL prefirmada para que el usuario autenticado cargue su foto o banner directamente a MinIO/S3 (REI-03)
 func (ctrl *MediaController) GeneratePresignedUpload(c *gin.Context) {
-	// 1. Validar autenticación obligatoria del usuario
-	userID := c.GetString(ContextUserIDKey)
-	if userID == "" {
-		userID = c.GetHeader("X-User-ID")
-		if userID == "" {
-			userID = c.GetHeader("X-User-Id")
-		}
-	}
-	userID = strings.TrimSpace(userID)
+	userID := strings.TrimSpace(c.GetString(ContextUserIDKey))
 	if userID == "" {
 		httpresponse.UnauthorizedGin(c, "No se encontró sesión de usuario autenticada para solicitar URL prefirmada")
 		return
@@ -162,5 +202,5 @@ func (ctrl *MediaController) ResolveProfileImageURLs(c *gin.Context) {
 		return
 	}
 
-	httpresponse.SuccessGin(c, http.StatusOK, models.ProfileImageURLsResponse{URLs: urls})
+	httpresponse.SuccessGin(c, http.StatusOK, resp, models.ProfileImageURLsResponse{URLs: urls})
 }

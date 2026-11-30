@@ -82,14 +82,18 @@ func (repo *controllerPostRepositoryFake) GetSavedPosts(_ context.Context, userI
 	repo.savedArgs = []any{userID, excluded, limit, offset}
 	return nil, nil
 }
+func (*controllerPostRepositoryFake) CanAccessMedia(context.Context, string, string, string, []string) (bool, error) {
+	return true, nil
+}
 func (*controllerPostRepositoryFake) RemoveLike(context.Context, string, string) error { return nil }
 
 func newPostControllerRequest(method, path, body, userID string, repo *controllerPostRepositoryFake) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	service := services.NewPostService(repo)
+	postService := services.NewPostService(repo, testBlockedUsers{})
+	postService.SetMediaVerifier(controllerMediaVerifierFake{})
+	controller := NewPostController(postService)
 	service.SetBlockedUsersProvider(testBlockedUsers{})
-	controller := NewPostController(service)
 	route := path
 	if method == http.MethodPut {
 		route = "/posts/:id"
@@ -111,6 +115,10 @@ func newPostControllerRequest(method, path, body, userID string, repo *controlle
 }
 
 type testBlockedUsers struct{}
+
+type controllerMediaVerifierFake struct{}
+
+func (controllerMediaVerifierFake) VerifyMedia(context.Context, string) error { return nil }
 
 func (testBlockedUsers) BlockedWith(context.Context, string, []string) ([]string, error) {
 	return nil, nil
@@ -149,12 +157,12 @@ func (sender *testPostShareSender) SendPostShare(_ context.Context, senderID, re
 }
 
 func TestCreatePostReturnsPersistedPost(t *testing.T) {
-	mediaURL := "https://cdn.example/post.png"
+	mediaURL := "posts/author-1/post.png"
 	repo := &controllerPostRepositoryFake{
 		post: &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", UrlMultimedia: &mediaURL},
 	}
 
-	response := newPostControllerRequest(http.MethodPost, "/posts", `{"content":"hello","user_id":"attacker","media_urls":["https://cdn.example/post.png"]}`, "author-1", repo)
+	response := newPostControllerRequest(http.MethodPost, "/posts", `{"content":"hello","user_id":"attacker","media_urls":["posts/author-1/post.png"]}`, "author-1", repo)
 
 	assert.Equal(t, http.StatusCreated, response.Code, response.Body.String())
 	assert.Contains(t, response.Body.String(), `"id":"post-1"`)

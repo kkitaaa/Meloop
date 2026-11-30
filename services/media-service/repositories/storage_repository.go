@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -21,10 +25,9 @@ type StorageRepository interface {
 }
 
 type minioStorageRepository struct {
-	client         *minio.Client
-	signingClient  *minio.Client
-	bucketName     string
-	publicEndpoint string
+	client        *minio.Client
+	signingClient *minio.Client
+	bucketName    string
 }
 
 // NewMinIOStorageRepository crea una nueva instancia de StorageRepository conectada a MinIO/S3
@@ -42,38 +45,37 @@ func NewMinIOStorageRepository(endpoint, accessKey, secretKey, bucketName string
 	if publicEndpoint != "" {
 		publicHost := publicEndpoint
 		publicSSL := useSSL
-		if u, err := url.Parse(publicEndpoint); err == nil && u.Host != "" {
-			publicHost = u.Host
-			if u.Scheme == "https" {
-				publicSSL = true
-			} else if u.Scheme == "http" {
-				publicSSL = false
-			}
+		u, err := url.Parse(publicEndpoint)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+			return nil, fmt.Errorf("MINIO_PUBLIC_ENDPOINT debe ser una URL HTTP(S) absoluta")
 		}
-		if sClient, err := minio.New(publicHost, &minio.Options{
+		publicHost = u.Host
+		publicSSL = u.Scheme == "https"
+		sClient, err := minio.New(publicHost, &minio.Options{
 			Creds:  credentials.NewStaticV4(accessKey, secretKey, ""),
 			Secure: publicSSL,
 			Region: region,
-		}); err == nil {
-			signingClient = sClient
+		})
+		if err != nil {
+			return nil, fmt.Errorf("error al inicializar cliente de firma pública MinIO: %w", err)
 		}
+		signingClient = sClient
 	}
 
 	return &minioStorageRepository{
-		client:         minioClient,
-		signingClient:  signingClient,
-		bucketName:     bucketName,
-		publicEndpoint: publicEndpoint,
+		client:        minioClient,
+		signingClient: signingClient,
+		bucketName:    bucketName,
 	}, nil
 }
 
 // NewMinIOStorageRepositoryWithClient permite inyectar un cliente MinIO existente (útil para pruebas)
-func NewMinIOStorageRepositoryWithClient(client *minio.Client, bucketName, publicEndpoint string) StorageRepository {
+func NewMinIOStorageRepositoryWithClient(client *minio.Client, bucketName, _ string) StorageRepository {
 	return &minioStorageRepository{
-		client:         client,
-		signingClient:  client,
-		bucketName:     bucketName,
-		publicEndpoint: publicEndpoint,
+		client:        client,
+		signingClient: client,
+		bucketName:    bucketName,
 	}
 }
 
@@ -94,7 +96,9 @@ func (r *minioStorageRepository) GeneratePresignedUploadURL(ctx context.Context,
 		return "", err
 	}
 
-	u, err := clientToUse.PresignedPutObject(ctx, r.bucketName, objectKey, expires)
+	headers := http.Header{}
+	headers.Set("Content-Type", contentType)
+	u, err := clientToUse.PresignHeader(ctx, http.MethodPut, r.bucketName, objectKey, expires, nil, headers)
 	if err != nil {
 		return "", fmt.Errorf("error al generar URL prefirmada de subida: %w", err)
 	}
@@ -132,7 +136,32 @@ func (r *minioStorageRepository) ObjectExists(ctx context.Context, objectKey str
 		return false, 0, "", fmt.Errorf("error al consultar objeto en MinIO/S3: %w", err)
 	}
 
-	return true, info.Size, info.ContentType, nil
+	// Content-Type in object metadata is supplied by the uploader. Inspect image
+	// bytes instead so a forged metadata header cannot pass verification.
+	object, err := r.client.GetObject(ctx, r.bucketName, objectKey, minio.GetObjectOptions{})
+	if err != nil {
+		return false, 0, "", fmt.Errorf("error al leer objeto de MinIO/S3: %w", err)
+	}
+	defer object.Close()
+	_, format, decodeErr := image.DecodeConfig(object)
+	if decodeErr != nil {
+		return true, info.Size, "", nil
+	}
+	contentType := ""
+	switch format {
+	case "jpeg":
+		contentType = "image/jpeg"
+	case "png":
+		contentType = "image/png"
+	}
+	declaredContentType := strings.ToLower(strings.TrimSpace(info.ContentType))
+	if declaredContentType == "image/jpg" {
+		declaredContentType = "image/jpeg"
+	}
+	if contentType != declaredContentType {
+		return true, info.Size, "", nil
+	}
+	return true, info.Size, contentType, nil
 }
 
 // DeleteObject elimina un objeto del bucket
@@ -142,26 +171,4 @@ func (r *minioStorageRepository) DeleteObject(ctx context.Context, objectKey str
 	}
 
 	return r.client.RemoveObject(ctx, r.bucketName, objectKey, minio.RemoveObjectOptions{})
-}
-
-// adjustPublicURL reemplaza el host interno por el endpoint público accesible para el cliente
-func (r *minioStorageRepository) adjustPublicURL(rawURL string) string {
-	if r.publicEndpoint == "" {
-		return rawURL
-	}
-
-	parsedPublic, err := url.Parse(r.publicEndpoint)
-	if err != nil || parsedPublic.Host == "" {
-		return rawURL
-	}
-
-	parsedGenerated, err := url.Parse(rawURL)
-	if err != nil {
-		return rawURL
-	}
-
-	parsedGenerated.Scheme = parsedPublic.Scheme
-	parsedGenerated.Host = parsedPublic.Host
-
-	return parsedGenerated.String()
 }

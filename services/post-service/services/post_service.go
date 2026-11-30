@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path"
 	"log"
 	"mime/multipart"
 	"net/url"
@@ -71,6 +72,7 @@ type PostRepository interface {
 	UnsavePost(context.Context, string, string) error
 	ListSavedPostAuthorIDs(context.Context, string) ([]string, error)
 	GetSavedPosts(context.Context, string, []string, int, int) ([]repositories.Post, error)
+	CanAccessMedia(context.Context, string, string, string, []string) (bool, error)
 	AddLike(context.Context, string, string) error
 	RemoveLike(context.Context, string, string) error
 }
@@ -81,6 +83,7 @@ type PostService struct {
 	blockedUsers        BlockedUsersProvider
 	friendshipValidator FriendshipValidator
 	postShareSender     PostShareSender
+	mediaVerifier       PostMediaVerifier
 }
 
 func NewPostService(repo PostRepository, minioClients ...*minio.Client) *PostService {
@@ -162,6 +165,21 @@ func (s *PostService) compensateUploadedMedia(ownerID, mediaURL string) {
 		return
 	}
 
+	var url *string
+	if len(mediaURLs) > 0 && mediaURLs[0] != "" {
+		key := strings.TrimSpace(mediaURLs[0])
+		parts := strings.Split(key, "/")
+		if len(parts) != 3 || parts[0] != "posts" || parts[1] != authorID || parts[2] == "" ||
+			strings.Contains(key, "\\") || path.Clean(key) != key {
+			return nil, ErrPostMediaNotOwned
+		}
+		if s.mediaVerifier == nil {
+			return nil, errors.New("media-service no está disponible para verificar el adjunto")
+		}
+		if err := s.mediaVerifier.VerifyMedia(ctx, key); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrPostMediaInvalid, err)
+		}
+		url = &key
 	var lastErr error
 	for attempt := 1; attempt <= compensationMaxAttempts; attempt++ {
 		compCtx, cancel := context.WithTimeout(context.Background(), compensationAttemptTTL)
@@ -281,6 +299,21 @@ func (s *PostService) GetPost(ctx context.Context, postID string, requesterID st
 		return nil, err
 	}
 	return s.repo.GetPostByIDExcluding(ctx, postID, requesterID, blocked)
+}
+
+func (s *PostService) CanAccessMedia(ctx context.Context, requesterID, objectKey string) (bool, error) {
+	requesterID = strings.TrimSpace(requesterID)
+	parts := strings.Split(objectKey, "/")
+	if requesterID == "" || len(parts) != 3 || parts[0] != "posts" || parts[1] == "" ||
+		parts[2] == "" || path.Clean(objectKey) != objectKey {
+		return false, nil
+	}
+
+	blocked, err := s.blockedWithFresh(ctx, requesterID)
+	if err != nil {
+		return false, err
+	}
+	return s.repo.CanAccessMedia(ctx, requesterID, parts[1], objectKey, blocked)
 }
 
 func (s *PostService) GetAuthorPosts(ctx context.Context, authorID string, requesterID string, limit int, offset int) ([]repositories.Post, error) {
@@ -445,6 +478,18 @@ func (s *PostService) blockedWith(ctx context.Context, userID string, candidateI
 		return nil, errors.New("blocked users provider is not configured")
 	}
 	return s.blockedUsers.BlockedWith(ctx, userID, candidateIDs)
+}
+
+func (s *PostService) blockedWithFresh(ctx context.Context, userID string) ([]string, error) {
+	if s.blockedUsers == nil {
+		return nil, errors.New("blocked users provider is not configured")
+	}
+	if provider, ok := s.blockedUsers.(interface {
+		BlockedWithFresh(context.Context, string) ([]string, error)
+	}); ok {
+		return provider.BlockedWithFresh(ctx, userID)
+	}
+	return s.blockedUsers.BlockedWith(ctx, userID, nil)
 }
 
 // RF-20: Quitar Me gusta
