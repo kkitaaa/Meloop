@@ -160,16 +160,18 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 		writeCommentAccessError(c, err)
 		return
 	}
-	commentAuthorID, err := controller.service.GetCommentAuthorID(commentID)
+	targetAuthorID, err := controller.service.GetCommentAuthorID(postID, commentID)
 	if err != nil {
-		if errors.Is(err, repositories.ErrCommentNotFound) {
-			httpresponse.NotFoundGin(c, "Comentario no encontrado")
+		if errors.Is(err, repositories.ErrParentCommentWrongPost) {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		} else if errors.Is(err, repositories.ErrParentCommentNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		} else {
 			httpresponse.InternalErrorGin(c)
 		}
 		return
 	}
-	if err := controller.postAccess.EnsureCanInteractWithUser(c.Request.Context(), authorID, commentAuthorID); err != nil {
+	if err := controller.postAccess.EnsureCanInteractWithUser(c.Request.Context(), authorID, targetAuthorID); err != nil {
 		writeCommentAccessError(c, err)
 		return
 	}
@@ -181,20 +183,6 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 	}
 
 	request.AuthorID = authorID
-
-	targetAuthorID, err := controller.service.GetCommentAuthorID(postID, commentID)
-	if err != nil {
-		if errors.Is(err, repositories.ErrParentCommentWrongPost) {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
-			return
-		}
-		if errors.Is(err, repositories.ErrParentCommentNotFound) {
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "error verificando comentario destino"})
-		return
-	}
 
 	created, err := controller.service.CreateReplyWithOutbox(commentID, postID, request, func(saved models.Comment) (models.OutboxEvent, error) {
 		return buildCommentCreatedOutbox(saved, authorID, targetAuthorID, "comment", commentID)
