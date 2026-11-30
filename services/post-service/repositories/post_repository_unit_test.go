@@ -152,7 +152,7 @@ func TestSQLPostRepositoryMutationSuccessPaths(t *testing.T) {
 	if err := repo.UpdatePost(ctx, "post-1", "author-1", "updated"); err != nil {
 		t.Fatalf("UpdatePost: %v", err)
 	}
-	if err := repo.DeletePost(ctx, "post-1", "author-1"); err != nil {
+	if _, err := repo.DeletePost(ctx, "post-1", "author-1"); err != nil {
 		t.Fatalf("DeletePost: %v", err)
 	}
 	if err := repo.SavePost(ctx, "user", "post-1"); err != nil {
@@ -178,7 +178,7 @@ func TestSQLPostRepositoryMutationErrorsAndNotFound(t *testing.T) {
 	if err := repo.UpdatePost(ctx, "post", "user", "text"); !errors.Is(err, boom) {
 		t.Fatalf("UpdatePost error = %v", err)
 	}
-	if err := repo.DeletePost(ctx, "post", "user"); !errors.Is(err, boom) {
+	if _, err := repo.DeletePost(ctx, "post", "user"); !errors.Is(err, boom) {
 		t.Fatalf("DeletePost error = %v", err)
 	}
 	if err := repo.SavePost(ctx, "user", "post"); !errors.Is(err, boom) {
@@ -197,7 +197,7 @@ func TestSQLPostRepositoryMutationErrorsAndNotFound(t *testing.T) {
 		t.Fatalf("missing UpdatePost error = %v", err)
 	}
 	script.queryRows = [][]driver.Value{{true}}
-	if err := repo.DeletePost(ctx, "post", "user"); !errors.Is(err, ErrPostNotOwned) {
+	if _, err := repo.DeletePost(ctx, "post", "user"); !errors.Is(err, ErrPostNotOwned) {
 		t.Fatalf("unauthorized DeletePost error = %v", err)
 	}
 	script.queryRows = [][]driver.Value{{int64(1)}}
