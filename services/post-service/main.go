@@ -139,7 +139,8 @@ func main() {
 	}
 
 	postRepo := repositories.NewPostRepository(sqlDB)
-	postService := services.NewPostService(postRepo)
+	go services.RunMediaCleanup(outboxContext, postRepo, minioClient)
+	postService := services.NewPostService(postRepo, minioClient)
 	postController := controllers.NewPostController(postService)
 	interactionController := controllers.NewInteractionController()
 
