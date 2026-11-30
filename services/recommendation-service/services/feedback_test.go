@@ -50,6 +50,30 @@ func TestFeedbackFiltersMLAndCachedRecommendations(t *testing.T){
  if feedback.owner!="owner-42" {t.Fatalf("feedback lookup used wrong owner %q",feedback.owner)}
 }
 
+func TestRecommendationRequestSendsExcludedIDsToML(t *testing.T) {
+	var received models.RecommendationRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Errorf("decode ML request: %v", err)
+		}
+		_ = json.NewEncoder(w).Encode(models.RecommendationResponse{UserID: 42, Model: "test"})
+	}))
+	defer server.Close()
+
+	feedback := &feedbackRepositoryStub{active: []models.RecommendationFeedback{
+		{ItemType: "song", ItemID: "track-1", Feedback: "not_interested"},
+		{ItemType: "artist", ItemID: "artist-2", Feedback: "not_interested"},
+	}}
+	service := NewRecommendationService(NewMLClient(server.URL), time.Minute)
+	service.SetFeedbackRepository(feedback, 90*24*time.Hour)
+	if _, _, err := service.GetByTypeForUser(context.Background(), 42, "owner-42", "music", 10); err != nil {
+		t.Fatal(err)
+	}
+	if len(received.ExcludedIDs) != 2 || received.ExcludedIDs[0] != "artist-2" && received.ExcludedIDs[1] != "artist-2" {
+		t.Fatalf("ML did not receive explicit exclusions: %+v", received.ExcludedIDs)
+	}
+}
+
 func TestFeedbackChangeChangesRecommendationFingerprint(t *testing.T){
  calls:=0
  server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
