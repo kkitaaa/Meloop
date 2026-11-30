@@ -16,7 +16,12 @@ func TestSocialClient_ExcludeBlocked(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("Exitoso con exclusión y candidatos conservados", func(t *testing.T) {
+		t.Setenv("SOCIAL_SERVICE_INTERNAL_TOKEN", "test-service-token")
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer test-service-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			if r.URL.Path != "/internal/blocks/exclude" {
 				http.NotFound(w, r)
 				return

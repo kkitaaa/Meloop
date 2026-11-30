@@ -5,13 +5,32 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 )
 
+var ErrInvalidSearchCategory = errors.New("categoría de búsqueda inválida; valores permitidos: all, music, media, text")
+
 // spotifyIDRegex valida que el ID sea alfanumérico y de exactamente 22 caracteres
 var spotifyIDRegex = regexp.MustCompile(`^[a-zA-Z0-9]{22}$`)
+
+// PostRepository abstrae la persistencia de publicaciones
+type PostRepository interface {
+	CreatePost(ctx context.Context, authorID, content string, musicID, urlMultimedia *string) (*repositories.Post, error)
+	UpdatePost(ctx context.Context, postID string, authorID string, newContent string) error
+	DeletePost(ctx context.Context, postID string, authorID string) error
+	GetPostByIDExcluding(ctx context.Context, postID, requesterID string, excludedAuthorIDs []string) (*repositories.Post, error)
+	GetPostsByAuthorExcluding(ctx context.Context, authorID, requesterID string, limit, offset int, excludedAuthorIDs []string) ([]repositories.Post, error)
+	SearchPostsWithFilters(ctx context.Context, filters repositories.PostSearchFilters) ([]repositories.Post, error)
+	GetPostAuthorID(ctx context.Context, postID string) (string, error)
+	SavePost(ctx context.Context, userID, postID string) error
+	UnsavePost(ctx context.Context, userID, postID string) error
+	GetSavedPosts(ctx context.Context, userID string, excludedAuthorIDs []string, limit, offset int) ([]repositories.Post, error)
+	AddLike(ctx context.Context, postID string, userID string) error
+	RemoveLike(ctx context.Context, postID string, userID string) error
+}
 
 // ValidateMusicReferences encapsula la lógica de negocio para validar los metadatos musicales
 func ValidateMusicReferences(refs []models.MusicReference) error {
@@ -30,7 +49,6 @@ func ValidateMusicReferences(refs []models.MusicReference) error {
 			return errors.New("el reference_id no puede estar vacío")
 		}
 
-		// Validación estricta del formato del ID según el proveedor
 		if ref.Provider == "spotify" {
 			if !spotifyIDRegex.MatchString(ref.ReferenceID) {
 				return fmt.Errorf("formato de spotify_id inválido: %s", ref.ReferenceID)
@@ -38,21 +56,6 @@ func ValidateMusicReferences(refs []models.MusicReference) error {
 		}
 	}
 	return nil
-}
-
-type PostRepository interface {
-	CreatePost(context.Context, string, string, *string, *string) (*repositories.Post, error)
-	UpdatePost(context.Context, string, string, string) error
-	DeletePost(context.Context, string, string) error
-	GetPostByIDExcluding(context.Context, string, string, []string) (*repositories.Post, error)
-	GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error)
-	SearchPostsExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error)
-	AddLike(context.Context, string, string) error
-	GetPostAuthorID(context.Context, string) (string, error)
-	SavePost(context.Context, string, string) error
-	UnsavePost(context.Context, string, string) error
-	GetSavedPosts(context.Context, string, []string, int, int) ([]repositories.Post, error)
-	RemoveLike(context.Context, string, string) error
 }
 
 type PostService struct {
@@ -110,7 +113,7 @@ func (s *PostService) GetPost(ctx context.Context, postID string, requesterID st
 
 func (s *PostService) GetAuthorPosts(ctx context.Context, authorID string, requesterID string, limit int, offset int) ([]repositories.Post, error) {
 	if limit <= 0 || limit > 50 {
-		limit = 10 // Máximo por defecto seguro
+		limit = 10
 	}
 	if offset < 0 {
 		offset = 0
@@ -123,17 +126,31 @@ func (s *PostService) GetAuthorPosts(ctx context.Context, authorID string, reque
 }
 
 func (s *PostService) SearchPosts(ctx context.Context, query string, requesterID string, limit int, offset int) ([]repositories.Post, error) {
-	if limit <= 0 || limit > 50 {
-		limit = 10
+	return s.SearchPostsWithFilters(ctx, repositories.PostSearchFilters{
+		Query:       query,
+		RequesterID: requesterID,
+		Limit:       limit,
+		Offset:      offset,
+	})
+}
+
+func (s *PostService) SearchPostsWithFilters(ctx context.Context, filters repositories.PostSearchFilters) ([]repositories.Post, error) {
+	if filters.Limit <= 0 || filters.Limit > 50 {
+		filters.Limit = 10
 	}
-	if offset < 0 {
-		offset = 0
+	if filters.Offset < 0 {
+		filters.Offset = 0
 	}
-	blocked, err := s.blockedWith(ctx, requesterID)
-	if err != nil {
-		return nil, err
+
+	normalizedCategory := strings.ToLower(strings.TrimSpace(filters.Category))
+	switch normalizedCategory {
+	case "", "all", "music", "musica", "media", "multimedia", "image", "video", "text", "texto":
+		filters.Category = normalizedCategory
+	default:
+		return nil, ErrInvalidSearchCategory
 	}
-	return s.repo.SearchPostsExcluding(ctx, query, requesterID, limit, offset, blocked)
+
+	return s.repo.SearchPostsWithFilters(ctx, filters)
 }
 
 // RF-20: Agregar Me gusta

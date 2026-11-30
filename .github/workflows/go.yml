@@ -7,6 +7,53 @@ on:
     branches: [main, develop]
 
 jobs:
+  auth-service-postgres:
+    name: Auth-service PostgreSQL integration tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: auth_service_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d auth_service_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: true
+          cache-dependency-path: |
+            services/**/go.mod
+            services/**/go.sum
+      - name: Apply auth test schema
+        env:
+          PGPASSWORD: postgres
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          psql "postgres://postgres:postgres@localhost:5432/auth_service_test?sslmode=disable" \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20260924220938_esquema_inicial.sql
+          psql "postgres://postgres:postgres@localhost:5432/auth_service_test?sslmode=disable" \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261029150000_admin_roles_and_rewards.sql
+      - name: Run GetRoleByID PostgreSQL integration test
+        working-directory: services/auth-service
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/auth_service_test?sslmode=disable
+          REQUIRE_TEST_DATABASE_URL: "1"
+        run: go test -count=1 -v -run '^TestGetRoleByIDPostgresIntegration$' ./repositories
+
   post-service-postgres:
     name: Post-service PostgreSQL integration tests
     runs-on: ubuntu-latest
@@ -64,6 +111,19 @@ jobs:
   go:
     name: Go tests (all modules)
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # Las pruebas de integración de auth-service exigen Redis real.
+      REDIS_TEST_URL: redis://localhost:6379/15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -102,3 +162,52 @@ jobs:
 
           echo "Checked ${#go_mod_files[@]} Go modules."
           exit "$failed"
+
+  social-postgres:
+    name: Social Service tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: social_service_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d social_service_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/social_service_test?sslmode=disable
+      RABBITMQ_URL: amqp://guest:guest@127.0.0.1:1/
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: true
+          cache-dependency-path: |
+            services/**/go.mod
+            services/**/go.sum
+      - name: Apply migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r migration; do
+            echo "Applying $migration"
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration" >/dev/null
+          done < <(find supabase/migrations -maxdepth 1 -type f -name '*.sql' | sort)
+      - name: Run PostgreSQL integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd services/social-service
+          go test -mod=readonly -count=1 -v ./... | tee "$RUNNER_TEMP/social-tests.log"
+          grep -q -- '--- PASS: TestOwnBlockLifecyclePostgres' "$RUNNER_TEMP/social-tests.log"
+          grep -q -- '--- PASS: TestOwnBlockCursorPostgres' "$RUNNER_TEMP/social-tests.log"
+          grep -q -- '--- PASS: TestSocialCountCacheAsideInvalidationFallbackAndConcurrency' "$RUNNER_TEMP/social-tests.log"

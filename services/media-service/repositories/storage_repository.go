@@ -15,6 +15,7 @@ import (
 // StorageRepository define las operaciones sobre el almacenamiento de objetos MinIO/S3
 type StorageRepository interface {
 	GeneratePresignedUploadURL(ctx context.Context, objectKey string, contentType string, expires time.Duration) (string, error)
+	GeneratePresignedDownloadURL(ctx context.Context, objectKey string, expires time.Duration) (string, error)
 	ObjectExists(ctx context.Context, objectKey string) (bool, int64, string, error)
 	DeleteObject(ctx context.Context, objectKey string) error
 }
@@ -76,19 +77,41 @@ func NewMinIOStorageRepositoryWithClient(client *minio.Client, bucketName, publi
 	}
 }
 
+func (r *minioStorageRepository) presigningClient() (*minio.Client, error) {
+	if r.signingClient != nil {
+		return r.signingClient, nil
+	}
+	if r.client != nil {
+		return r.client, nil
+	}
+	return nil, errors.New("cliente de almacenamiento no inicializado")
+}
+
 // GeneratePresignedUploadURL genera una URL prefirmada PUT para subida directa
 func (r *minioStorageRepository) GeneratePresignedUploadURL(ctx context.Context, objectKey string, contentType string, expires time.Duration) (string, error) {
-	clientToUse := r.client
-	if r.signingClient != nil {
-		clientToUse = r.signingClient
-	}
-	if clientToUse == nil {
-		return "", errors.New("cliente de almacenamiento no inicializado")
+	clientToUse, err := r.presigningClient()
+	if err != nil {
+		return "", err
 	}
 
 	u, err := clientToUse.PresignedPutObject(ctx, r.bucketName, objectKey, expires)
 	if err != nil {
 		return "", fmt.Errorf("error al generar URL prefirmada de subida: %w", err)
+	}
+
+	return u.String(), nil
+}
+
+// GeneratePresignedDownloadURL genera una URL prefirmada GET para descarga controlada
+func (r *minioStorageRepository) GeneratePresignedDownloadURL(ctx context.Context, objectKey string, expires time.Duration) (string, error) {
+	clientToUse, err := r.presigningClient()
+	if err != nil {
+		return "", err
+	}
+
+	u, err := clientToUse.PresignedGetObject(ctx, r.bucketName, objectKey, expires, nil)
+	if err != nil {
+		return "", fmt.Errorf("error al generar URL prefirmada de descarga: %w", err)
 	}
 
 	return u.String(), nil

@@ -30,7 +30,7 @@ func (c *FeedController) GetMainFeed(ctx *gin.Context) {
 	defer cancel()
 
 	userID := strings.TrimSpace(ctx.GetString("userID"))
-	if !services.ValidateFeedUserID(userID) {
+	if userID == "" {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": services.ErrInvalidFeedIdentity.Error()})
 		return
 	}
