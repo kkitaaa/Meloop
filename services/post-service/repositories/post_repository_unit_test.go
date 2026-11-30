@@ -171,6 +171,7 @@ func TestSQLPostRepositoryReadMethods(t *testing.T) {
 		t.Fatalf("GetPostAuthorID = %q, %v", id, err)
 	}
 	script.queryRows = nil
+	script.searchRows = nil
 	if _, err := repo.GetPostByID(ctx, "missing", "viewer"); !errors.Is(err, ErrPostNotFound) {
 		t.Fatalf("missing GetPostByID error = %v", err)
 	}
