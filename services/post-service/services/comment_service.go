@@ -1,11 +1,15 @@
 package services
 
 import (
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 )
+
+var ErrEmptyCommentContent = errors.New("el contenido del comentario no puede estar vacío")
 
 type CommentService struct {
 	repo repositories.CommentRepository
@@ -28,6 +32,9 @@ func (s *CommentService) DeleteComment(postID, commentID, authorID string) error
 }
 
 func (s *CommentService) CreateComment(postID string, req models.CreateCommentRequest) (models.Comment, error) {
+	if strings.TrimSpace(req.Content) == "" {
+		return models.Comment{}, ErrEmptyCommentContent
+	}
 	comment := models.Comment{
 		PostID:   postID,
 		AuthorID: req.AuthorID,
@@ -37,6 +44,9 @@ func (s *CommentService) CreateComment(postID string, req models.CreateCommentRe
 }
 
 func (s *CommentService) CreateCommentWithOutbox(postID string, req models.CreateCommentRequest, buildOutbox repositories.OutboxBuilder) (models.Comment, error) {
+	if strings.TrimSpace(req.Content) == "" {
+		return models.Comment{}, ErrEmptyCommentContent
+	}
 	comment := models.Comment{
 		PostID:   postID,
 		AuthorID: req.AuthorID,
@@ -46,6 +56,9 @@ func (s *CommentService) CreateCommentWithOutbox(postID string, req models.Creat
 }
 
 func (s *CommentService) CreateReply(parentCommentID string, postID string, req models.CreateCommentRequest) (models.Comment, error) {
+	if strings.TrimSpace(req.Content) == "" {
+		return models.Comment{}, ErrEmptyCommentContent
+	}
 	comment := models.Comment{
 		PostID:          postID,
 		AuthorID:        req.AuthorID,
@@ -56,6 +69,9 @@ func (s *CommentService) CreateReply(parentCommentID string, postID string, req 
 }
 
 func (s *CommentService) CreateReplyWithOutbox(parentCommentID string, postID string, req models.CreateCommentRequest, buildOutbox repositories.OutboxBuilder) (models.Comment, error) {
+	if strings.TrimSpace(req.Content) == "" {
+		return models.Comment{}, ErrEmptyCommentContent
+	}
 	comment := models.Comment{
 		PostID:          postID,
 		AuthorID:        req.AuthorID,

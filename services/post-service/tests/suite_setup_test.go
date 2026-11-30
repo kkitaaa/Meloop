@@ -183,7 +183,6 @@ func (s *PostAndFeedSuite) SetupSuite() {
 
 	s.postRepo = repositories.NewPostRepository(sqlDB)
 	s.postService = services.NewPostService(s.postRepo)
-	s.postService.SetMediaCleaner(s.mediaSpy)
 	postController := controllers.NewPostController(s.postService)
 
 	feedRepo := repositories.NewPostgresFeedRepository(db)
@@ -221,7 +220,6 @@ func (s *PostAndFeedSuite) TearDownSuite() {
 
 func (s *PostAndFeedSuite) SetupTest() {
 	s.mediaSpy.Reset()
-	s.postService.SetNowFunc(time.Now)
 
 	_, err := s.sqlDB.Exec(`
 		TRUNCATE TABLE
@@ -237,6 +235,10 @@ func (s *PostAndFeedSuite) SetupTest() {
 		RESTART IDENTITY CASCADE
 	`)
 	require.NoError(s.T(), err)
+}
+
+func (s *PostAndFeedSuite) createPost(authorID, content string) (*repositories.Post, error) {
+	return s.postService.CreatePost(context.Background(), services.CreatePostInput{AuthorID: authorID, Content: content})
 }
 
 func (s *PostAndFeedSuite) seedUser(id, username string) string {

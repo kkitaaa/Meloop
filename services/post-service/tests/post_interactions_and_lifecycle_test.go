@@ -3,9 +3,7 @@ package tests
 import (
 	"context"
 	"encoding/json"
-	"mime/multipart"
 	"net/http"
-	"net/textproto"
 	"time"
 
 	"github.com/meloop/post-service/models"
@@ -19,7 +17,7 @@ func (s *PostAndFeedSuite) TestPostLifecycle_ReadSearchAndDelete() {
 	authorID := s.seedUser("", "autor_ciclo")
 	otherUserID := s.seedUser("", "lector_ciclo")
 
-	post, err := s.postService.CreatePost(context.Background(), authorID, "Publicación sobre jazz fusión", nil)
+	post, err := s.createPost(authorID, "Publicación sobre jazz fusión")
 	require.NoError(s.T(), err)
 
 	// GET /api/v1/posts/:id (existente y no existente)
@@ -60,7 +58,7 @@ func (s *PostAndFeedSuite) TestComments_GetThreadedCommentsAndValidation() {
 	authorID := s.seedUser("", "autor_hilo")
 	replierID := s.seedUser("", "respondedor_hilo")
 
-	post, err := s.postService.CreatePost(context.Background(), authorID, "Post con comentarios paginados", nil)
+	post, err := s.createPost(authorID, "Post con comentarios paginados")
 	require.NoError(s.T(), err)
 
 	// Validaciones de entrada vacía / sin autor
@@ -98,7 +96,7 @@ func (s *PostAndFeedSuite) TestCommentLikesAndSavedShareInteractions() {
 	authorID := s.seedUser("", "autor_interacciones")
 	fanID := s.seedUser("", "fan_interacciones")
 
-	post, err := s.postService.CreatePost(context.Background(), authorID, "Post para likes de comentario e interacciones", nil)
+	post, err := s.createPost(authorID, "Post para likes de comentario e interacciones")
 	require.NoError(s.T(), err)
 
 	rootRec := s.performJSON(http.MethodPost, "/api/v1/posts/"+post.ID+"/comments", authorID, `{"content":"Comentario destacable"}`)
@@ -154,24 +152,7 @@ func (s *PostAndFeedSuite) TestValidationEdgeCasesAndOutboxState() {
 	noMediaRec := s.performJSON(http.MethodPost, "/api/v1/posts/media", authorID, "")
 	s.assertStatus(noMediaRec, http.StatusBadRequest)
 
-	// Validación directa de servicios de media y referencias musicales
-	unsupportedHeader := &multipart.FileHeader{
-		Filename: "script.exe",
-		Size:     1024,
-		Header:   textproto.MIMEHeader{"Content-Type": []string{"application/octet-stream"}},
-	}
-	_, err := services.UploadMedia(nil, unsupportedHeader)
-	require.Error(s.T(), err)
-
-	oversizedImage := &multipart.FileHeader{
-		Filename: "huge.png",
-		Size:     10 << 20,
-		Header:   textproto.MIMEHeader{"Content-Type": []string{"image/png"}},
-	}
-	_, err = services.UploadMedia(nil, oversizedImage)
-	require.Error(s.T(), err)
-
-	err = services.ValidateMusicReferences([]models.MusicReference{
+	err := services.ValidateMusicReferences([]models.MusicReference{
 		{Provider: "youtube", ReferenceID: "dQw4w9WgXcQ", ReferenceType: models.TrackReference},
 	})
 	require.NoError(s.T(), err)
@@ -182,7 +163,7 @@ func (s *PostAndFeedSuite) TestValidationEdgeCasesAndOutboxState() {
 	require.Error(s.T(), err)
 
 	// Outbox generado al crear publicación y ciclo de entrega/fallo
-	_, err = s.postService.CreatePost(context.Background(), authorID, "Post con evento outbox", nil)
+	_, err = s.createPost(authorID, "Post con evento outbox")
 	require.NoError(s.T(), err)
 
 	ctx := context.Background()

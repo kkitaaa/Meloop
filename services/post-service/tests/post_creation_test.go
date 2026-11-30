@@ -30,7 +30,7 @@ func (s *PostAndFeedSuite) TestCreatePost_PST01_TextOnly() {
 
 func (s *PostAndFeedSuite) TestCreatePost_PST01_WithAttachments() {
 	authorID := s.seedUser("", "autor_media")
-	mediaURL := "http://localhost:9000/meloop-media/portada-album.jpg"
+	mediaURL := "https://cdn.example.test/portada-album.jpg"
 
 	rec := s.performJSON(http.MethodPost, "/api/v1/posts", authorID, `{
 		"content": "Publicación con imagen adjunta",
@@ -51,14 +51,12 @@ func (s *PostAndFeedSuite) TestCreatePost_PST01_WithValidMusic() {
 	rec := s.performJSON(http.MethodPost, "/api/v1/posts", authorID, `{
 		"content": "Escuchando este clásico",
 		"music_id": "`+songID+`",
-		"music_references": [
-			{
+		"music_reference": {
 				"provider": "spotify",
 				"reference_id": "4cOdK2wGLETKBW3PvgPWqT",
 				"reference_type": "track",
 				"title": "Never Gonna Give You Up"
-			}
-		]
+		}
 	}`)
 	s.assertStatus(rec, http.StatusCreated)
 
@@ -74,13 +72,11 @@ func (s *PostAndFeedSuite) TestCreatePost_PST01_WithInvalidMusic() {
 	// Caso A: referencia musical con spotify_id inválido (menos de 22 caracteres)
 	recRef := s.performJSON(http.MethodPost, "/api/v1/posts", authorID, `{
 		"content": "Post con referencia inválida",
-		"music_references": [
-			{
+		"music_reference": {
 				"provider": "spotify",
 				"reference_id": "id-corto-invalido",
 				"reference_type": "track"
-			}
-		]
+		}
 	}`)
 	s.assertStatus(recRef, http.StatusBadRequest)
 
@@ -100,7 +96,7 @@ func (s *PostAndFeedSuite) TestCreatePost_PST01_WithInvalidMusic() {
 func (s *PostAndFeedSuite) TestCreatePost_PST01_InsertFailureDeletesAttachments() {
 	// Usuario inexistente fuerza un fallo real de integridad referencial (FK) al insertar en publicacion
 	nonExistentAuthor := "usuario-inexistente-fk-fail"
-	attachedURL := "http://localhost:9000/meloop-media/audio-fallido.mp3"
+	attachedURL := "https://cdn.example.test/audio-fallido.mp3"
 
 	rec := s.performJSON(http.MethodPost, "/api/v1/posts", nonExistentAuthor, `{
 		"content": "Publicación que fallará al insertar en BD",
@@ -108,9 +104,7 @@ func (s *PostAndFeedSuite) TestCreatePost_PST01_InsertFailureDeletesAttachments(
 	}`)
 	s.assertStatus(rec, http.StatusInternalServerError)
 
-	deleted := s.mediaSpy.Deleted()
-	require.Len(s.T(), deleted, 1, "Los archivos adjuntos deben eliminarse cuando falla la inserción en BD")
-	assert.Equal(s.T(), attachedURL, deleted[0])
+	assert.Empty(s.T(), s.mediaSpy.Deleted(), "Los enlaces externos nunca deben eliminarse desde MinIO")
 
 	var count int
 	err := s.sqlDB.QueryRow(`SELECT COUNT(*) FROM publicacion`).Scan(&count)

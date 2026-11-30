@@ -95,10 +95,10 @@ type PostService struct {
 	storage MediaStorage
 }
 
-func NewPostService(repo repositories.PostRepository, minioClient *minio.Client) *PostService {
+func NewPostService(repo repositories.PostRepository, minioClients ...*minio.Client) *PostService {
 	var storage MediaStorage
-	if minioClient != nil {
-		storage = NewMinioMediaStorage(minioClient)
+	if len(minioClients) > 0 && minioClients[0] != nil {
+		storage = NewMinioMediaStorage(minioClients[0])
 	}
 	return &PostService{
 		repo:    repo,
