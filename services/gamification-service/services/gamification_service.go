@@ -23,11 +23,47 @@ type EventPublisher interface {
 // GamificationService define las operaciones del servicio de gamificación
 type GamificationService interface {
 	ProcessExperience(ctx context.Context, userID string, amount int) (*models.ExperienceResult, error)
+	ProcessExperienceIdempotent(ctx context.Context, eventID, rewardType, userID string, amount int) (*models.ExperienceResult, error)
+	ProcessExperienceEvent(ctx context.Context, eventID, userID string, amount int) (*models.ExperienceResult, bool, error)
 	GetUserProgress(ctx context.Context, userID string) (*models.UserProgress, error)
 	ListRewards(ctx context.Context) ([]models.Reward, error)
 	CreateReward(ctx context.Context, reward *models.RewardCreateRequest) (*models.Reward, error)
 	UpdateReward(ctx context.Context, id string, reward *models.RewardUpdateRequest) (*models.Reward, error)
 	DeleteReward(ctx context.Context, id string) error
+}
+
+func (s *gamificationService) ProcessExperienceEvent(
+	ctx context.Context,
+	eventID string,
+	userID string,
+	amount int,
+) (*models.ExperienceResult, bool, error) {
+	eventID = strings.TrimSpace(eventID)
+	userID = strings.TrimSpace(userID)
+
+	if eventID == "" {
+		return nil, false, errors.New("event ID is required")
+	}
+
+	if userID == "" {
+		return nil, false, ErrInvalidUserID
+	}
+
+	if amount <= 0 {
+		return nil, false, ErrInvalidExperienceAmount
+	}
+
+	result, processed, err := s.repo.AddExperienceIdempotent(ctx, eventID, "default", userID, amount)
+	if err != nil {
+		return nil, false, err
+	}
+
+	// El evento ya fue procesado anteriormente.
+	if !processed {
+		return nil, false, nil
+	}
+
+	return result, true, nil
 }
 
 type gamificationService struct {
@@ -43,6 +79,10 @@ func NewGamificationService(repo repositories.GamificationRepository, publisher 
 }
 
 func (s *gamificationService) ProcessExperience(ctx context.Context, userID string, amount int) (*models.ExperienceResult, error) {
+	return s.ProcessExperienceIdempotent(ctx, "", "", userID, amount)
+}
+
+func (s *gamificationService) ProcessExperienceIdempotent(ctx context.Context, eventID, rewardType, userID string, amount int) (*models.ExperienceResult, error) {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
 		return nil, ErrInvalidUserID
@@ -51,14 +91,26 @@ func (s *gamificationService) ProcessExperience(ctx context.Context, userID stri
 		return nil, ErrInvalidExperienceAmount
 	}
 
-	// 1. Ejecutar la operación de experiencia dentro de la transacción de base de datos
-	result, err := s.repo.AddExperience(ctx, userID, amount)
+	var (
+		result           *models.ExperienceResult
+		alreadyProcessed bool
+		err              error
+	)
+
+	if strings.TrimSpace(eventID) != "" {
+		result, alreadyProcessed, err = s.repo.AddExperienceIdempotent(ctx, eventID, rewardType, userID, amount)
+	} else {
+		result, err = s.repo.AddExperience(ctx, userID, amount)
+	}
 	if err != nil {
 		// Ante cualquier error o rollback en la transacción, NO se publica ningún evento
 		return nil, err
 	}
+	if alreadyProcessed {
+		return result, nil
+	}
 
-	// 2. Transacción confirmada exitosamente. Publicar los eventos correspondientes.
+	// Transacción confirmada exitosamente. Publicar los eventos correspondientes.
 	if s.publisher != nil {
 		// Evento level.up: solo si existió una subida de nivel real
 		if result.LeveledUp {

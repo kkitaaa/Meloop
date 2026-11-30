@@ -24,6 +24,21 @@ func (f *fakeGamificationRepository) AddExperience(ctx context.Context, userID s
 	return f.result, nil
 }
 
+func (f *fakeGamificationRepository) AddExperienceForEvent(
+	ctx context.Context,
+	eventID string,
+	userID string,
+	amount int,
+) (*models.ExperienceResult, bool, error) {
+	f.called = true
+
+	if f.err != nil {
+		return nil, false, f.err
+	}
+
+	return f.result, true, nil
+}
+
 func (f *fakeGamificationRepository) GetUserProgress(ctx context.Context, userID string) (*models.UserProgress, error) {
 	f.called = true
 	if f.err != nil {
@@ -346,4 +361,12 @@ func TestPublisherError_IsPropagated(t *testing.T) {
 	if !errors.Is(err, pubErr) {
 		t.Fatalf("expected publisher error %v, got %v", pubErr, err)
 	}
+}
+
+func (f *fakeGamificationRepository) AddExperienceIdempotent(ctx context.Context, eventID, rewardType, userID string, amount int) (*models.ExperienceResult, bool, error) {
+	f.called = true
+	if f.err != nil {
+		return nil, false, f.err
+	}
+	return f.result, false, nil
 }

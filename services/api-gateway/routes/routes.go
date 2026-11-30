@@ -44,11 +44,11 @@ func SetupRoutes(router *gin.Engine) {
 	router.Any("/v1/users/*any", controllers.ProxyToService("USER_SERVICE_URL", "http://localhost:8082", ""))
 	router.Any("/v1/social/*any", controllers.ProxyToService("SOCIAL_SERVICE_URL", "http://localhost:8086", ""))
 	router.Any("/v1/social", controllers.ProxyToService("SOCIAL_SERVICE_URL", "http://localhost:8086", "/v1/social"))
-	router.Any("/v1/media", controllers.ProxyToService("MEDIA_SERVICE_URL", "http://localhost:8085", ""))
-	router.Any("/v1/media/*any", controllers.ProxyToService("MEDIA_SERVICE_URL", "http://localhost:8085", ""))
+	router.Any("/v1/media", controllers.SessionAuth(), controllers.ProxyToService("MEDIA_SERVICE_URL", "http://localhost:8085", ""))
+	router.Any("/v1/media/*any", controllers.SessionAuth(), controllers.ProxyToService("MEDIA_SERVICE_URL", "http://localhost:8085", ""))
 
 	// Enrutar peticiones de Post Service
-	postServiceDefault := "http://post-service.student-mcrisosto.svc.cluster.local:8084"
+	postServiceDefault := "http://localhost:8084"
 	for _, prefix := range []string{
 		"/api/v1/posts",
 		"/v1/posts",
@@ -63,6 +63,23 @@ func SetupRoutes(router *gin.Engine) {
 		router.Any(prefix+"/*any",
 			controllers.SessionAuth(),
 			controllers.ProxyToService("POST_SERVICE_URL", postServiceDefault, ""),
+		)
+	}
+
+	// Enrutar peticiones de Music Service
+	musicServiceDefault := "http://localhost:8091"
+	for _, prefix := range []string{
+		"/api/v1/music",
+		"/v1/music",
+		"/music",
+	} {
+		router.Any(prefix,
+			controllers.SessionAuth(),
+			controllers.ProxyToService("MUSIC_SERVICE_URL", musicServiceDefault, ""),
+		)
+		router.Any(prefix+"/*any",
+			controllers.SessionAuth(),
+			controllers.ProxyToService("MUSIC_SERVICE_URL", musicServiceDefault, ""),
 		)
 	}
 

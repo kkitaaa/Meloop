@@ -5,24 +5,50 @@ from app.schemas.recommendation_schema import (
     CandidateProfile,
     MusicRecommendationRequest,
     RecommendationItem,
+    RecommendationMeta,
     RecommendationRequest,
     RecommendationResponse,
 )
+from app.settings import RecommendationSettings, get_settings
 from data_processing import UserPreferencesPipeline
 
 
 class CompatibilityReason:
     @staticmethod
     def from_features(features: tuple[str, ...]) -> str:
-        if not features:
-            return "No se encontraron preferencias musicales en común"
-        labels = ", ".join(feature.partition(":")[2].title() for feature in features)
-        return f"Coincide con tus preferencias: {labels}"
+        music_features = [
+            feature.partition(":")[2].title()
+            for feature in features
+            if not feature.startswith("interaction:")
+        ]
+        interaction_types = sorted(
+            {
+                feature.split(":", 2)[1]
+                for feature in features
+                if feature.startswith("interaction:") and len(feature.split(":", 2)) == 3
+            }
+        )
+
+        explanations = []
+        if music_features:
+            labels = ", ".join(music_features)
+            explanations.append(f"Coincide con tus preferencias: {labels}")
+        if interaction_types:
+            labels = ", ".join(interaction_types)
+            if music_features:
+                explanations.append(f"También comparten interacciones: {labels}")
+            else:
+                explanations.append(f"Coincide con tus interacciones: {labels}")
+
+        return ". ".join(explanations) or (
+            "No se encontraron preferencias musicales o interacciones en común"
+        )
 
 
 class RecommendationService:
-    def __init__(self) -> None:
-        self.model = RecommendationModel()
+    def __init__(self, settings: RecommendationSettings | None = None) -> None:
+        self.settings = settings or get_settings()
+        self.model = RecommendationModel(weights=self.settings.weights.model_dump())
         self.model_name = self.model.name
         self.preferences_pipeline = UserPreferencesPipeline()
 
@@ -30,16 +56,28 @@ class RecommendationService:
     def is_ready(self) -> bool:
         return self.model is not None and self.preferences_pipeline is not None
 
+    def _metadata(self) -> RecommendationMeta:
+        return RecommendationMeta(
+            weights_used=dict(self.model.weights),
+            model_version=self.model.version,
+        )
+
     def generate_music_recommendations(
         self, request: MusicRecommendationRequest
     ) -> RecommendationResponse:
         user_data = self._profile_data(
-            request.profile.genres, request.profile.artists, request.profile.songs
+            [*request.profile.genres, *request.preferences],
+            request.profile.artists,
+            request.profile.songs,
         )
         user_data["user_id"] = request.user_id
         processed_user = self.preferences_pipeline.transform(user_data)
-        if not processed_user.preference_features:
-            return self._empty_response(request, "El usuario no tiene historial musical suficiente")
+        if not processed_user.preference_features and not request.interactions:
+            return self._empty_response(
+                request,
+                "El usuario no tiene historial musical suficiente",
+                model_name="music_content_similarity",
+            )
 
         processed_catalog = [
             self.preferences_pipeline.transform(
@@ -47,20 +85,20 @@ class RecommendationService:
             )
             for item in request.catalog
         ]
+        user_features = set(processed_user.preference_features)
+        user_features.update(self._interaction_features(request.interactions))
+        catalog_features = [
+            set(processed.preference_features) | self._interaction_features(item.interactions)
+            for processed, item in zip(processed_catalog, request.catalog, strict=True)
+        ]
         feature_names = tuple(
             sorted(
-                set(processed_user.preference_features)
-                | {feature for item in processed_catalog for feature in item.preference_features}
+                user_features | {feature for features in catalog_features for feature in features}
             )
         )
-        user_vector = self._align_vector(
-            processed_user.preference_matrix, processed_user.preference_features, feature_names
-        )
+        user_vector = self._build_vector(user_features, feature_names)
         catalog_vectors = vstack(
-            [
-                self._align_vector(item.preference_matrix, item.preference_features, feature_names)
-                for item in processed_catalog
-            ]
+            [self._build_vector(features, feature_names) for features in catalog_features]
         )
         ranked = self.model.recommend_catalog(
             user_vector,
@@ -82,6 +120,7 @@ class RecommendationService:
             model="music_content_similarity",
             model_version=self.model.version,
             interaction_count=len(request.interactions),
+            meta=self._metadata(),
         )
 
     def generate(self, request: RecommendationRequest) -> RecommendationResponse:
@@ -119,6 +158,7 @@ class RecommendationService:
             model=self.model_name,
             model_version=self.model.version,
             interaction_count=interaction_count,
+            meta=self._metadata(),
         )
 
     def generate_friend_recommendations(
@@ -141,13 +181,13 @@ class RecommendationService:
                 for feature in self._candidate_features(candidate)
             }
         )
-        user_vector = [float(feature in user_features) for feature in feature_names]
+        user_vector = self._build_vector(user_features, feature_names)
         ranked: list[RecommendationItem] = []
         for candidate in candidates:
             candidate_features = self._candidate_features(candidate)
             result = self.model.compare_profiles(
                 user_vector,
-                [float(feature in candidate_features) for feature in feature_names],
+                self._build_vector(candidate_features, feature_names),
                 feature_names,
             )
             ranked.append(
@@ -165,38 +205,51 @@ class RecommendationService:
             model=self.model_name,
             model_version=self.model.version,
             interaction_count=len(request.interactions),
+            meta=self._metadata(),
         )
 
     @staticmethod
     def _profile_features(request: RecommendationRequest) -> set[str]:
-        return RecommendationService._features(
+        features = RecommendationService._features(
             request.profile.genres,
             request.profile.artists,
             request.profile.songs,
-        ) | set(request.preferences)
+        )
+        features.update(
+            f"genre:{value.casefold().strip()}" for value in request.preferences if value.strip()
+        )
+        features.update(RecommendationService._interaction_features(request.interactions))
+        return features
 
     @staticmethod
     def _profile_data(genres: list[str], artists: list[str], songs: list[str]) -> dict:
         return {"genres": genres, "artists": artists, "songs": songs}
 
     @staticmethod
-    def _align_vector(
-        matrix: csr_matrix, names: tuple[str, ...], feature_names: tuple[str, ...]
-    ) -> csr_matrix:
+    def _build_vector(features: set[str], feature_names: list[str] | tuple[str, ...]) -> csr_matrix:
         positions = {name: index for index, name in enumerate(feature_names)}
-        indices = [positions[name] for name in names]
+        indices = [positions[name] for name in features]
         return csr_matrix(
-            (matrix.data, ([0] * len(indices), indices)),
+            ([1.0] * len(indices), ([0] * len(indices), indices)),
             shape=(1, len(feature_names)),
         )
 
     @staticmethod
+    def _interaction_features(interactions: list) -> set[str]:
+        return {
+            f"interaction:{interaction.type}:{interaction.target_id}"
+            for interaction in interactions
+        }
+
+    @staticmethod
     def _candidate_features(candidate: CandidateProfile) -> set[str]:
-        return RecommendationService._features(
+        features = RecommendationService._features(
             candidate.profile.genres,
             candidate.profile.artists,
             candidate.profile.songs,
         )
+        features.update(RecommendationService._interaction_features(candidate.interactions))
+        return features
 
     @staticmethod
     def _features(genres: list[str], artists: list[str], songs: list[str]) -> set[str]:
@@ -207,12 +260,16 @@ class RecommendationService:
         }
 
     def _empty_response(
-        self, request: RecommendationRequest, reason: str
+        self,
+        request: RecommendationRequest | MusicRecommendationRequest,
+        reason: str,
+        model_name: str | None = None,
     ) -> RecommendationResponse:
         return RecommendationResponse(
             user_id=request.user_id,
             recommendations=[],
-            model="profile_compatibility",
+            model=model_name or self.model_name,
             model_version=self.model.version,
             interaction_count=len(request.interactions),
+            meta=self._metadata(),
         )

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/social-service/client"
@@ -55,6 +56,7 @@ type mockFriendshipService struct {
 	listFriendsFunc            func(ctx context.Context, userID string, limit int, query string, cursor *models.FriendCursor) (models.FriendPage, error)
 	removeFriendFunc           func(ctx context.Context, userID, targetID string) error
 	getFriendProfileFunc       func(ctx context.Context, userID, friendID string) (*models.FriendProfile, error)
+	validateFriendshipFunc     func(ctx context.Context, userID, friendID string) error
 	getMutualFriendsFunc       func(ctx context.Context, userID, targetID string, limit int, cursor string) (*models.MutualFriendsResponse, error)
 	blockUserFunc              func(ctx context.Context, blockerID, blockedID string) error
 	unblockUserFunc            func(ctx context.Context, blockerID, blockedID string) error
@@ -63,6 +65,25 @@ type mockFriendshipService struct {
 	getFriendSuggestionsFunc   func(ctx context.Context, userID string) ([]models.FriendSuggestion, error)
 	excludeBlockedFunc         func(ctx context.Context, userID string, candidateIDs []string) ([]string, error)
 	getBlockedCandidateIDsFunc func(ctx context.Context, userID string, candidateIDs []string) ([]string, error)
+	listBlockedFunc            func(ctx context.Context, owner string, limit int, cursor *models.BlockCursor) (models.BlockPage, error)
+}
+
+func (m *mockFriendshipService) ListBlocked(ctx context.Context, owner string, limit int, cursor *models.BlockCursor) (models.BlockPage, error) {
+	if m.listBlockedFunc != nil {
+		return m.listBlockedFunc(ctx, owner, limit, cursor)
+	}
+	return models.BlockPage{}, nil
+}
+
+type fakeAvatarResolver struct {
+	urls map[string]string
+	err  error
+	keys []string
+}
+
+func (r *fakeAvatarResolver) ResolveProfileImageURLs(_ context.Context, objectKeys []string) (map[string]string, error) {
+	r.keys = append([]string(nil), objectKeys...)
+	return r.urls, r.err
 }
 
 func (m *mockFriendshipService) GetFriendSuggestions(ctx context.Context, userID string) ([]models.FriendSuggestion, error) {
@@ -174,6 +195,13 @@ func (m *mockFriendshipService) GetFriendProfile(ctx context.Context, userID, fr
 	}, nil
 }
 
+func (m *mockFriendshipService) ValidateFriendship(ctx context.Context, userID, friendID string) error {
+	if m.validateFriendshipFunc != nil {
+		return m.validateFriendshipFunc(ctx, userID, friendID)
+	}
+	return nil
+}
+
 func (m *mockFriendshipService) BlockUser(ctx context.Context, blockerID, blockedID string) error {
 	if m.blockUserFunc != nil {
 		return m.blockUserFunc(ctx, blockerID, blockedID)
@@ -212,7 +240,7 @@ func TestInternalFriendsCount_RequiresServiceToken(t *testing.T) {
 			return 5, nil
 		},
 	})
-	routes.SetupInternalCountRoutes(router, ctrl, "shared-secret")
+	routes.SetupInternalRoutes(router, ctrl, "shared-secret")
 
 	for _, test := range []struct {
 		name       string
@@ -266,6 +294,81 @@ func setupTestRouter(svc services.FriendshipService) *gin.Engine {
 	ctrl := controllers.NewFriendshipController(svc)
 	routes.SetupRoutes(router, ctrl, testSessionValidator{})
 	return router
+}
+
+func TestListBlockedResolvesAvatarsInBatch(t *testing.T) {
+	keyA := "profiles/user-a/foto.png"
+	keyB := "profiles/user-b/foto.png"
+	resolvedURL := "https://media.test/firmada?signature=test"
+	service := &mockFriendshipService{
+		listBlockedFunc: func(_ context.Context, _ string, _ int, _ *models.BlockCursor) (models.BlockPage, error) {
+			return models.BlockPage{Users: []models.BlockedUser{
+				{ID: "user-a", Username: "a", AvatarURL: &keyA, BlockedAt: time.Now()},
+				{ID: "user-b", Username: "b", AvatarURL: &keyB, BlockedAt: time.Now()},
+			}}, nil
+		},
+	}
+	resolver := &fakeAvatarResolver{urls: map[string]string{keyA: resolvedURL}}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	routes.SetupRoutes(router, controllers.NewFriendshipController(service, resolver), testSessionValidator{})
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/social/me/blocked", nil)
+	setTestSession(request, "owner")
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body.String())
+	}
+	if len(resolver.keys) != 2 || resolver.keys[0] != keyA || resolver.keys[1] != keyB {
+		t.Fatalf("resolver recibió %#v, se esperaban ambas claves en un solo lote", resolver.keys)
+	}
+	var payload struct {
+		Data []models.BlockedUser `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("respuesta inválida: %v", err)
+	}
+	if len(payload.Data) != 2 {
+		t.Fatalf("se esperaban 2 usuarios, se obtuvo %d", len(payload.Data))
+	}
+	if payload.Data[0].AvatarURL == nil || *payload.Data[0].AvatarURL != resolvedURL {
+		t.Fatalf("avatar resuelto inesperado: %#v", payload.Data[0].AvatarURL)
+	}
+	if payload.Data[1].AvatarURL != nil {
+		t.Fatalf("sin URL debía devolverse null, se obtuvo %q", *payload.Data[1].AvatarURL)
+	}
+	if strings.Contains(recorder.Body.String(), keyA) || strings.Contains(recorder.Body.String(), keyB) {
+		t.Fatalf("la clave interna no debe exponerse: %s", recorder.Body.String())
+	}
+}
+
+func TestListBlockedDoesNotLeakKeysWhenResolverFails(t *testing.T) {
+	key := "profiles/user-a/foto.png"
+	service := &mockFriendshipService{
+		listBlockedFunc: func(_ context.Context, _ string, _ int, _ *models.BlockCursor) (models.BlockPage, error) {
+			return models.BlockPage{Users: []models.BlockedUser{
+				{ID: "user-a", Username: "a", AvatarURL: &key, BlockedAt: time.Now()},
+			}}, nil
+		},
+	}
+	resolver := &fakeAvatarResolver{err: errors.New("media-service caído")}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	routes.SetupRoutes(router, controllers.NewFriendshipController(service, resolver), testSessionValidator{})
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/social/me/blocked", nil)
+	setTestSession(request, "owner")
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body.String())
+	}
+	if strings.Contains(recorder.Body.String(), key) || !strings.Contains(recorder.Body.String(), `"avatar_url":null`) {
+		t.Fatalf("ante fallo debía devolverse null sin exponer la clave: %s", recorder.Body.String())
+	}
 }
 
 func TestMutualFriendsControllerUsesContextAndDefaultLimit(t *testing.T) {
@@ -603,6 +706,53 @@ func TestGetFriendProfile_HTTP_Exitoso(t *testing.T) {
 	data := resp["data"].(map[string]interface{})
 	if data["username"] != "friend_user" {
 		t.Errorf("esperado username 'friend_user', obtenido %v", data["username"])
+	}
+}
+
+func TestValidateFriendshipRequiresAcceptedFriendshipWithoutBlocks(t *testing.T) {
+	var receivedUserID, receivedFriendID string
+	service := &mockFriendshipService{
+		validateFriendshipFunc: func(_ context.Context, userID, friendID string) error {
+			receivedUserID, receivedFriendID = userID, friendID
+			return nil
+		},
+	}
+	router := setupTestRouter(service)
+	request := httptest.NewRequest(http.MethodPost, "/friends/validate-friendship", strings.NewReader(`{"friend_id":"friend-1"}`))
+	request.Header.Set("Content-Type", "application/json")
+	setAuthenticatedUser(request, "sender-1")
+	response := httptest.NewRecorder()
+
+	router.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d: %s", response.Code, http.StatusOK, response.Body.String())
+	}
+	if receivedUserID != "sender-1" || receivedFriendID != "friend-1" {
+		t.Fatalf("validated (%q, %q), want (sender-1, friend-1)", receivedUserID, receivedFriendID)
+	}
+	if !strings.Contains(response.Body.String(), `"is_friend":true`) {
+		t.Fatalf("response must confirm friendship: %s", response.Body.String())
+	}
+}
+
+func TestValidateFriendshipRejectsBlockedOrNonFriend(t *testing.T) {
+	for _, friendshipError := range []error{services.ErrBlocked, services.ErrNotFriends} {
+		router := setupTestRouter(&mockFriendshipService{
+			validateFriendshipFunc: func(context.Context, string, string) error {
+				return friendshipError
+			},
+		})
+		request := httptest.NewRequest(http.MethodPost, "/friends/validate-friendship", strings.NewReader(`{"friend_id":"friend-1"}`))
+		request.Header.Set("Content-Type", "application/json")
+		setAuthenticatedUser(request, "sender-1")
+		response := httptest.NewRecorder()
+
+		router.ServeHTTP(response, request)
+
+		if response.Code != http.StatusForbidden {
+			t.Errorf("error %v: status = %d, want %d", friendshipError, response.Code, http.StatusForbidden)
+		}
 	}
 }
 
@@ -1051,9 +1201,11 @@ func TestFriendshipController_ExcludeBlocked(t *testing.T) {
 	router := setupTestRouter(mockSvc)
 
 	// 1. Llamada a endpoint interno /internal/blocks/exclude
+	routes.SetupInternalRoutes(router, controllers.NewFriendshipController(mockSvc), "shared-secret")
 	t.Run("Internal endpoint success", func(t *testing.T) {
 		body := `{"user_id": "usr-ref", "candidate_ids": ["cand-1", "cand-blocked", "cand-2"]}`
 		req, _ := http.NewRequest(http.MethodPost, "/internal/blocks/exclude", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer shared-secret")
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
@@ -1084,8 +1236,7 @@ func TestFriendshipController_ExcludeBlocked(t *testing.T) {
 		}
 	})
 
-	// 2. Llamada a endpoint protegido /friends/blocks/exclude con header de usuario
-	t.Run("Protected endpoint with auth header", func(t *testing.T) {
+	t.Run("Public session cannot query bidirectional exclusions", func(t *testing.T) {
 		body := `{"candidate_ids": ["cand-1", "cand-blocked"]}`
 		req, _ := http.NewRequest(http.MethodPost, "/friends/blocks/exclude", bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -1093,21 +1244,21 @@ func TestFriendshipController_ExcludeBlocked(t *testing.T) {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 
-		if w.Code != http.StatusOK {
-			t.Fatalf("se esperaba 200 OK, se obtuvo %d", w.Code)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("public exclusion endpoint: status = %d", w.Code)
 		}
 	})
 
-	t.Run("Protected endpoint rejects a different body user", func(t *testing.T) {
+	t.Run("Internal endpoint rejects user session", func(t *testing.T) {
 		body := `{"user_id": "spoofed-user", "candidate_ids": ["cand-1"]}`
-		req := httptest.NewRequest(http.MethodPost, "/friends/blocks/exclude", bytes.NewBufferString(body))
+		req := httptest.NewRequest(http.MethodPost, "/internal/blocks/exclude", bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
 		setAuthenticatedUser(req, "usr-ref")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 
-		if w.Code != http.StatusForbidden {
-			t.Fatalf("se esperaba 403 Forbidden, se obtuvo %d", w.Code)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("internal exclusion endpoint: status = %d", w.Code)
 		}
 	})
 
@@ -1115,6 +1266,7 @@ func TestFriendshipController_ExcludeBlocked(t *testing.T) {
 	t.Run("Missing user_id returns 400", func(t *testing.T) {
 		body := `{"candidate_ids": ["cand-1"]}`
 		req, _ := http.NewRequest(http.MethodPost, "/internal/blocks/exclude", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer shared-secret")
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
@@ -1128,6 +1280,7 @@ func TestFriendshipController_ExcludeBlocked(t *testing.T) {
 	t.Run("Empty candidate list returns 200 with empty slices", func(t *testing.T) {
 		body := `{"user_id": "usr-ref", "candidate_ids": []}`
 		req, _ := http.NewRequest(http.MethodPost, "/internal/blocks/exclude", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer shared-secret")
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
@@ -1141,6 +1294,7 @@ func TestFriendshipController_ExcludeBlocked(t *testing.T) {
 	t.Run("Invalid JSON payload returns 400", func(t *testing.T) {
 		body := `invalid-json`
 		req, _ := http.NewRequest(http.MethodPost, "/internal/blocks/exclude", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer shared-secret")
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)

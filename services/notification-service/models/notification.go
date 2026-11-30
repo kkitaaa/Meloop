@@ -6,18 +6,32 @@ import (
 )
 
 type Event struct {
-	Name           string
-	ID             string
-	UserID         string
-	ActorID        string
-	RecipientID    string
-	ReceiverID     string
-	SenderID       string
-	TargetUserID   string
-	AffectedUserID string
-	ModeratorID    string
-	PostID         string
-	CommentID      string
+	Name               string
+	ID                 string
+	EventID            string
+	UserID             string
+	ActorID            string
+	RecipientID        string
+	ReceiverID         string
+	SenderID           string
+	TargetUserID       string
+	AffectedUserID     string
+	ModeratorID        string
+	PostID             string
+	CommentID          string
+	MessageID          string
+	CommentAuthorID    string
+	TargetAuthorID     string
+	TargetType         string
+	TargetID           string
+	LikerID            string
+	ReportID           string
+	Action             string
+	Severity           string
+	Reason             string
+	ContentRef         string
+	EndsAt             string
+	ContainsReporterID bool
 }
 
 type Notification struct {

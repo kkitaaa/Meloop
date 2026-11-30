@@ -33,6 +33,11 @@ spec:
               value: http://meloop-auth-service:8083
             - name: SOCIAL_SERVICE_PORT
               value: "8086"
+            - name: SOCIAL_SERVICE_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: meloop-social-internal
+                  key: token
             - name: RABBITMQ_URL
               valueFrom:
                 secretKeyRef:

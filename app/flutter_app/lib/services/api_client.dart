@@ -37,6 +37,7 @@ class ApiClient implements PostPublisher {
   final bool _ownsDio;
   final AuthSession _session;
   final Environment _environment;
+  final Map<String, Map<int, String>> _feedCursorsByCategory = {};
   Environment get environment => _environment;
 
   ApiClient({
@@ -291,14 +292,32 @@ class ApiClient implements PostPublisher {
     required String category,
     required int page,
     int pageSize = 5,
+    String? cursor,
   }) {
     final isDevelopment = _environment == Environment.development;
-    final queryParameters = <String, String>{
-      'page': '$page',
-      if (isDevelopment) 'category': category,
-      if (isDevelopment) 'pageSize': '$pageSize',
-      if (!isDevelopment) 'limit': '$pageSize',
-    };
+    final queryParameters = <String, String>{};
+    if (isDevelopment) {
+      queryParameters.addAll({
+        'page': '$page',
+        'category': category,
+        'pageSize': '$pageSize',
+      });
+    } else {
+      final cursors = _feedCursorsByCategory.putIfAbsent(category, () => {});
+      if (page <= 1) cursors.clear();
+      final pageCursor = cursor ?? (page > 1 ? cursors[page - 1] : null);
+      if (page > 1 && pageCursor == null) {
+        throw const ApiException(
+          message:
+              'El cursor del feed expir?. Vuelve a cargar las publicaciones.',
+        );
+      }
+      queryParameters['limit'] = '$pageSize';
+      queryParameters['mode'] = 'personalized';
+      if (pageCursor != null && pageCursor.isNotEmpty) {
+        queryParameters['cursor'] = pageCursor;
+      }
+    }
 
     return _send(
       () => _httpClient.get(
@@ -306,7 +325,25 @@ class ApiClient implements PostPublisher {
             .replace(queryParameters: queryParameters),
         headers: _headers,
       ),
-      FeedPage.fromJson,
+      (json) {
+        final result = FeedPage.fromJson(
+          json,
+          requestedPage: page,
+          requestedPageSize: pageSize,
+        );
+        if (!isDevelopment) {
+          final cursors = _feedCursorsByCategory.putIfAbsent(
+            category,
+            () => {},
+          );
+          if (result.nextCursor == null || result.nextCursor!.isEmpty) {
+            cursors.remove(page);
+          } else {
+            cursors[page] = result.nextCursor!;
+          }
+        }
+        return result;
+      },
       allowUnwrappedResponse: !isDevelopment,
     );
   }
