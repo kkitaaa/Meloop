@@ -739,9 +739,9 @@ func (r *SQLPostRepository) ListSearchPostAuthorIDs(ctx context.Context, searchT
 func (r *SQLPostRepository) ListSavedPostAuthorIDs(ctx context.Context, userID string) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT DISTINCT p.id_usuario::text
-		FROM interaccion saved
-		JOIN publicacion p ON p.id_publicacion = saved.id_publicacion
-		WHERE saved.id_usuario = $1 AND LOWER(saved.tipo) = 'save'
+		FROM saved_posts saved
+		JOIN publicacion p ON p.id_publicacion = saved.post_id
+		WHERE saved.user_id = $1
 	`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list saved post authors: %w", err)
