@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/meloop/recommendation-service/repositories"
@@ -191,9 +190,7 @@ func firstIdentifier(payload activityPayload, keys ...string) string {
 }
 
 func (service *RecommendationService) MarkRecommendationsStale(ctx context.Context, userID string) error {
-	if parsedUserID, err := strconv.Atoi(userID); err == nil {
-		service.cache.InvalidateUser(parsedUserID)
-	}
+	service.cache.InvalidateUserID(userID)
 	if cacheStore, ok := service.store.(interface {
 		InvalidateCachedForUser(context.Context, string) error
 	}); ok {
