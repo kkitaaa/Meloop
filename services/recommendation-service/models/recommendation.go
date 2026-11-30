@@ -48,3 +48,11 @@ type RecommendationResponse struct {
 	CalculatedAt     time.Time            `json:"calculated_at,omitempty"`
 	FromBackup       bool                 `json:"from_backup"`
 }
+
+type RecommendationFeedback struct {
+	ID                 string    `json:"id"`
+	RecommendationType string    `json:"recommendation_type"`
+	ItemID             string    `json:"item_id"`
+	CreatedAt          time.Time `json:"created_at"`
+	ExpiresAt          time.Time `json:"expires_at"`
+}
