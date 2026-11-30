@@ -65,7 +65,11 @@ func rabbitURL() string {
 	return fmt.Sprintf("amqp://%s:%s@localhost:5672/", user, password)
 }
 
-func publishWithConfirm(routingKey string, body []byte) error {
+func publishWithConfirm(routingKey string, body []byte, messageIDs ...string) error {
+	messageID := ""
+	if len(messageIDs) > 0 {
+		messageID = messageIDs[0]
+	}
 	conn, err := amqp.Dial(rabbitURL())
 	if err != nil {
 		return fmt.Errorf("error conectando a RabbitMQ: %w", err)
@@ -101,6 +105,7 @@ func publishWithConfirm(routingKey string, body []byte) error {
 		amqp.Publishing{
 			ContentType:  "application/json",
 			DeliveryMode: amqp.Persistent,
+			MessageId:    messageID,
 			Timestamp:    time.Now(),
 			Body:         body,
 		},
@@ -134,7 +139,7 @@ func PublishEventBytes(routingKey string, body []byte) error {
 }
 
 func PublishOutboxEvent(routingKey, eventID string, body []byte) error {
-	return publishWithConfirm(routingKey, body)
+	return publishWithConfirm(routingKey, body, eventID)
 }
 
 // NormalizeCommentCreatedEvent garantiza todos los alias requeridos por gamification-service

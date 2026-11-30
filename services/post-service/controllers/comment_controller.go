@@ -104,6 +104,10 @@ func (controller *CommentController) CreateComment(c *gin.Context) {
 		return buildCommentCreatedOutbox(saved, authorID, targetAuthorID, "post", postID)
 	})
 	if err != nil {
+		if errors.Is(err, services.ErrEmptyCommentContent) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -136,6 +140,10 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 
 	targetAuthorID, err := controller.service.GetCommentAuthorID(postID, commentID)
 	if err != nil {
+		if errors.Is(err, repositories.ErrParentCommentWrongPost) {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+			return
+		}
 		if errors.Is(err, repositories.ErrParentCommentNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
@@ -148,6 +156,14 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 		return buildCommentCreatedOutbox(saved, authorID, targetAuthorID, "comment", commentID)
 	})
 	if err != nil {
+		if errors.Is(err, repositories.ErrParentCommentWrongPost) || errors.Is(err, repositories.ErrMaxCommentDepthExceeded) {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, services.ErrEmptyCommentContent) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

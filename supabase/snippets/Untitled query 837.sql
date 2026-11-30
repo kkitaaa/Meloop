@@ -1,6 +1,6 @@
 -- 1. Crear usuario lector ('1') y usuario amigo ('2') de prueba
 INSERT INTO usuario (id_usuario, username, correo, contrasena_hash)
-VALUES 
+VALUES
     ('1', 'k6_reader_1', 'k6_reader_1@meloop.test', 'hash_test_123'),
     ('2', 'k6_friend_2', 'k6_friend_2@meloop.test', 'hash_test_123')
 ON CONFLICT (id_usuario) DO NOTHING;
@@ -19,9 +19,9 @@ ON CONFLICT (id_preferencia) DO UPDATE SET tipo = 'GENERO', spotify_id = 'rock';
 --    a) Una más antigua con afinidad 'rock' (relevance_score = 15)
 --    b) Una más reciente sin afinidad (relevance_score = 0)
 INSERT INTO publicacion (id_publicacion, id_usuario, texto, url_multimedia, fecha_creacion)
-VALUES 
+VALUES
     ('post-k6-relevante', '2', 'Escuchando buen rock clasico hoy', '', NOW() - INTERVAL '2 hours'),
     ('post-k6-reciente', '2', 'Hola a todos desde Meloop', '', NOW())
-ON CONFLICT (id_publicacion) DO UPDATE 
+ON CONFLICT (id_publicacion) DO UPDATE
 SET texto = EXCLUDED.texto,
     fecha_creacion = EXCLUDED.fecha_creacion;

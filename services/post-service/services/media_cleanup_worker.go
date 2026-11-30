@@ -3,7 +3,9 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/meloop/post-service/models"
@@ -49,16 +51,23 @@ func dispatchMediaCleanup(ctx context.Context, store mediaCleanupStore, minioCli
 		var payload mediaCleanupPayload
 		cleanupErr := json.Unmarshal(event.Payload, &payload)
 		if cleanupErr == nil {
-			if minioClient != nil {
-				if _, cleanupErr = mediaObjectKey(payload.OwnerID, payload.MediaURL, minioClient.EndpointURL().Host); cleanupErr != nil {
-					log.Printf("media cleanup rejected for event %s: %v", event.EventID, cleanupErr)
-					if recordErr := store.MarkMediaCleanupRejected(ctx, event.EventID, cleanupErr.Error()); recordErr != nil {
-						log.Printf("media cleanup rejection record failed for event %s: %v", event.EventID, recordErr)
-					}
-					continue
+			if strings.TrimSpace(payload.MediaURL) == "" {
+				if err := store.MarkMediaCleanupComplete(ctx, event.EventID); err != nil {
+					log.Printf("media cleanup completion record failed for event %s: %v", event.EventID, err)
 				}
+				continue
+			} else if minioClient == nil {
+				cleanupErr = errors.New("MinIO no está disponible para limpiar el archivo")
+			} else if _, ok := ExtractOwnedMinioObjectKey(payload.MediaURL, payload.OwnerID, minioClient.EndpointURL().Host); !ok {
+				cleanupErr = errors.New("la URL no pertenece a un objeto multimedia del autor")
+				log.Printf("media cleanup rejected for event %s: %v", event.EventID, cleanupErr)
+				if recordErr := store.MarkMediaCleanupRejected(ctx, event.EventID, cleanupErr.Error()); recordErr != nil {
+					log.Printf("media cleanup rejection record failed for event %s: %v", event.EventID, recordErr)
+				}
+				continue
+			} else {
+				cleanupErr = DeleteMediaForOwner(ctx, minioClient, payload.OwnerID, payload.MediaURL)
 			}
-			cleanupErr = DeleteMedia(ctx, minioClient, payload.OwnerID, payload.MediaURL)
 		}
 		if cleanupErr != nil {
 			log.Printf("media cleanup failed for event %s (attempt %d): %v", event.EventID, event.Attempts+1, cleanupErr)

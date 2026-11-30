@@ -21,6 +21,23 @@ func NewPostgresLikeRepository(db *gorm.DB) *PostgresLikeRepository {
 
 func (r *PostgresLikeRepository) AddLike(like models.Like) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		var existingCount int64
+		if err := tx.Model(&models.Like{}).
+			Where("id_publicacion = ? AND id_usuario = ? AND LOWER(tipo) = 'like'", like.PostID, like.UserID).
+			Count(&existingCount).Error; err != nil {
+			return err
+		}
+		if existingCount > 0 {
+			return ErrLikeAlreadyExists
+		}
+
+		if like.ID == "" {
+			like.ID = uuid.NewString()
+		}
+		if like.Type == "" {
+			like.Type = "like"
+		}
+
 		result := tx.Clauses(clause.OnConflict{
 			DoNothing: true,
 		}).Create(&like)
@@ -56,7 +73,7 @@ func (r *PostgresLikeRepository) AddLike(like models.Like) error {
 func (r *PostgresLikeRepository) RemoveLike(postID, userID string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		result := tx.Where(
-			"id_publicacion = ? AND id_usuario = ?",
+			"id_publicacion = ? AND id_usuario = ? AND LOWER(tipo) = 'like'",
 			postID,
 			userID,
 		).Delete(&models.Like{})
@@ -97,12 +114,16 @@ func (r *PostgresLikeRepository) RemoveLike(postID, userID string) error {
 
 func (r *PostgresLikeRepository) HasLiked(postID, userID string) bool {
 	var count int64
-	r.db.Model(&models.Like{}).Where("id_publicacion = ? AND id_usuario = ?", postID, userID).Count(&count)
+	r.db.Model(&models.Like{}).
+		Where("id_publicacion = ? AND id_usuario = ? AND LOWER(tipo) = 'like'", postID, userID).
+		Count(&count)
 	return count > 0
 }
 
 func (r *PostgresLikeRepository) CountLikes(postID string) int {
 	var count int64
-	r.db.Model(&models.Like{}).Where("id_publicacion = ?", postID).Count(&count)
+	r.db.Model(&models.Like{}).
+		Where("id_publicacion = ? AND LOWER(tipo) = 'like'", postID).
+		Count(&count)
 	return int(count)
 }

@@ -52,3 +52,21 @@ func TestFriendsRoutePropagatesSuspensionBeforeProxy(t *testing.T) {
 	funcRouter().ServeHTTP(response, request)
 	require.Equal(t, http.StatusForbidden, response.Code)
 }
+
+func TestVersionedMediaRouteRequiresSession(t *testing.T) {
+	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer auth.Close()
+	media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("unauthenticated request reached Media")
+	}))
+	defer media.Close()
+	t.Setenv("AUTH_SERVICE_URL", auth.URL)
+	t.Setenv("MEDIA_SERVICE_URL", media.URL)
+	request := httptest.NewRequest(http.MethodPost, "/v1/media/upload", nil)
+	request.Header.Set("X-User-ID", "forged-user")
+	response := httptest.NewRecorder()
+	funcRouter().ServeHTTP(response, request)
+	require.Equal(t, http.StatusUnauthorized, response.Code)
+}

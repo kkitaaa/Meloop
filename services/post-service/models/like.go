@@ -1,14 +1,31 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
 
 type Like struct {
-	UserID    string    `json:"user_id" gorm:"column:id_usuario;primaryKey"`
-	PostID    string    `json:"post_id" gorm:"column:id_publicacion;primaryKey"`
+	ID        string    `json:"id" gorm:"column:id_interaccion;primaryKey"`
+	UserID    string    `json:"user_id" gorm:"column:id_usuario;not null"`
+	PostID    string    `json:"post_id" gorm:"column:id_publicacion;not null"`
+	Type      string    `json:"type" gorm:"column:tipo;default:like"`
 	CreatedAt time.Time `json:"created_at" gorm:"column:fecha_creacion;autoCreateTime"`
 }
 
-// TableName define el nombre de la tabla en tu base de datos Supabase
+// TableName define el nombre exacto de la tabla en PostgreSQL según el MER
 func (Like) TableName() string {
-	return "megusta" // O "like" dependiendo de cómo la nombraron en su MER
+	return "interaccion"
+}
+
+func (l *Like) BeforeCreate(tx *gorm.DB) error {
+	if l.ID == "" {
+		l.ID = uuid.NewString()
+	}
+	if l.Type == "" {
+		l.Type = "like"
+	}
+	return nil
 }

@@ -12,10 +12,14 @@ import (
 )
 
 var (
-	ErrParentPostNotFound    = errors.New("publicación no encontrada")
-	ErrParentCommentNotFound = errors.New("comentario padre no encontrado")
-	ErrCommentNotFound       = errors.New("comentario no encontrado o sin permisos")
+	ErrParentPostNotFound      = errors.New("publicación no encontrada")
+	ErrParentCommentNotFound   = errors.New("comentario padre no encontrado")
+	ErrCommentNotFound         = errors.New("comentario no encontrado o sin permisos")
+	ErrParentCommentWrongPost  = errors.New("el comentario padre pertenece a otra publicación")
+	ErrMaxCommentDepthExceeded = errors.New("se excedió la profundidad máxima de respuestas")
 )
+
+const DefaultMaxCommentDepth = 2
 
 type OutboxBuilder func(created models.Comment) (models.OutboxEvent, error)
 
@@ -46,14 +50,29 @@ func (r *PostgresCommentRepository) CreateWithOutbox(comment models.Comment, bui
 		// A reply must belong to the same post as its parent. Without this check,
 		// a caller could attach a reply to a comment from another post.
 		if comment.ParentCommentID != nil {
-			var count int64
-			if err := tx.Table("comentario").
-				Where("id_comentario = ? AND id_publicacion = ?", *comment.ParentCommentID, comment.PostID).
-				Count(&count).Error; err != nil {
+			var parentPostID string
+			err := tx.Table("comentario").Select("id_publicacion").Where("id_comentario = ?", *comment.ParentCommentID).Take(&parentPostID).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrParentCommentNotFound
+			}
+			if err != nil {
 				return err
 			}
-			if count == 0 {
-				return ErrParentCommentNotFound
+			if parentPostID != comment.PostID {
+				return ErrParentCommentWrongPost
+			}
+			var depth int
+			err = tx.Raw(`WITH RECURSIVE ancestors AS (
+				SELECT id_comentario, id_comentario_padre, 0 AS depth FROM comentario WHERE id_comentario = ?
+				UNION ALL
+				SELECT parent.id_comentario, parent.id_comentario_padre, ancestors.depth + 1
+				FROM comentario parent JOIN ancestors ON parent.id_comentario = ancestors.id_comentario_padre
+			) SELECT COALESCE(MAX(depth), 0) FROM ancestors`, *comment.ParentCommentID).Scan(&depth).Error
+			if err != nil {
+				return err
+			}
+			if depth+1 > DefaultMaxCommentDepth {
+				return ErrMaxCommentDepthExceeded
 			}
 		}
 		if err := tx.Create(&comment).Error; err != nil {
@@ -103,6 +122,13 @@ func (r *PostgresCommentRepository) GetCommentAuthorID(postID, commentID string)
 		return "", err
 	}
 	if authorID == "" {
+		var exists int64
+		if err := r.db.Table("comentario").Where("id_comentario = ?", commentID).Count(&exists).Error; err != nil {
+			return "", err
+		}
+		if exists > 0 {
+			return "", ErrParentCommentWrongPost
+		}
 		return "", ErrParentCommentNotFound
 	}
 	return authorID, nil

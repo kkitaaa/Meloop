@@ -22,12 +22,12 @@ func newMemoryPostRepo() *memoryPostRepo {
 	return &memoryPostRepo{posts: make(map[string]repositories.Post)}
 }
 
-func (m *memoryPostRepo) CreatePost(ctx context.Context, authorID string, content string, urlMultimedia *string) (*repositories.Post, error) {
+func (m *memoryPostRepo) CreatePost(ctx context.Context, params repositories.CreatePostParams) (*repositories.Post, error) {
 	p := repositories.Post{
 		ID:            "post-uuid-1",
-		AuthorID:      authorID,
-		Content:       content,
-		UrlMultimedia: urlMultimedia,
+		AuthorID:      params.AuthorID,
+		Content:       params.Content,
+		UrlMultimedia: params.UrlMultimedia,
 		CreatedAt:     time.Now(),
 	}
 	m.posts[p.ID] = p
@@ -79,6 +79,10 @@ func (m *memoryPostRepo) SearchPosts(ctx context.Context, searchTerm string, req
 	return []repositories.Post{}, nil
 }
 
+func (m *memoryPostRepo) SearchPostsWithFilters(ctx context.Context, filters repositories.PostSearchFilters) ([]repositories.Post, error) {
+	return []repositories.Post{}, nil
+}
+
 func (m *memoryPostRepo) AddLike(ctx context.Context, postID string, userID string) error {
 	return nil
 }
@@ -96,7 +100,7 @@ func setupPostTestRouter(repo *memoryPostRepo) *gin.Engine {
 		}
 		c.Next()
 	})
-	svc := services.NewPostService(repo)
+	svc := services.NewPostService(repo, nil)
 	ctrl := NewPostController(svc)
 	r.POST("/api/v1/posts", ctrl.CreatePost)
 	r.GET("/api/v1/posts/:id", ctrl.GetPostByID)
