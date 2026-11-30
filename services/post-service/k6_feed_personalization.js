@@ -2,11 +2,9 @@ import http from 'k6/http';
 import { check, sleep } from 'k6';
 
 const BASE_URL = __ENV.POST_SERVICE_URL || 'http://localhost:8084';
-
-const ROCK_VIEWER_ID = 'k6-rf26-viewer-rock';
-const POP_VIEWER_ID = 'k6-rf26-viewer-pop';
-const POST_ROCK_ID = 'k6-rf26-post-rock';
-const POST_POP_ID = 'k6-rf26-post-pop';
+const TOKEN = __ENV.POST_SERVICE_TOKEN || '';
+const EXPECTED_ROCK_POST_ID = __ENV.EXPECTED_ROCK_POST_ID || '';
+const EXPECTED_RECENT_POST_ID = __ENV.EXPECTED_RECENT_POST_ID || '';
 
 export const options = {
   scenarios: {
@@ -39,8 +37,8 @@ export const options = {
 
 export function verifyControlledRanking() {
   // A. Usuario con preferencia "rock" -> modo personalizado por defecto
-  const resPersonalized = http.get(`${BASE_URL}/v1/feed?page=1&limit=10`, {
-    headers: { 'X-User-ID': ROCK_VIEWER_ID },
+  const resPersonalized = http.get(`${BASE_URL}/v1/feed?mode=personalized&limit=10`, {
+    headers: { Authorization: `Bearer ${TOKEN}` },
   });
 
   check(resPersonalized, {
@@ -48,13 +46,13 @@ export function verifyControlledRanking() {
     'RF-26 modo por defecto es personalized': (r) => r.json('mode') === 'personalized',
     'RF-26 usuario rock ve primero post de rock': (r) => {
       const data = r.json('data') || [];
-      return data.length >= 2 && data[0].id === POST_ROCK_ID;
+      return EXPECTED_ROCK_POST_ID !== '' && data.length >= 2 && data[0].id === EXPECTED_ROCK_POST_ID;
     },
   });
 
   // B. Mismo usuario con ?mode=recent -> orden puramente cronológico (postPop es más reciente)
-  const resRecent = http.get(`${BASE_URL}/v1/feed?mode=recent&page=1&limit=10`, {
-    headers: { 'X-User-ID': ROCK_VIEWER_ID },
+  const resRecent = http.get(`${BASE_URL}/v1/feed?mode=recent&limit=10`, {
+    headers: { Authorization: `Bearer ${TOKEN}` },
   });
 
   check(resRecent, {
@@ -62,22 +60,20 @@ export function verifyControlledRanking() {
     'RF-26 modo es recent': (r) => r.json('mode') === 'recent',
     'RF-26 modo recent ordena cronológicamente': (r) => {
       const data = r.json('data') || [];
-      return data.length >= 2 && data[0].id === POST_POP_ID;
+      return EXPECTED_RECENT_POST_ID !== '' && data.length >= 2 && data[0].id === EXPECTED_RECENT_POST_ID;
     },
   });
 }
 
 export function loadFeedEndpoints() {
-  const users = [ROCK_VIEWER_ID, POP_VIEWER_ID];
-  const userId = users[__VU % users.length];
   const isRecent = __ITER % 4 === 0;
 
   const url = isRecent
-    ? `${BASE_URL}/v1/feed?mode=recent&page=1&limit=10`
-    : `${BASE_URL}/v1/feed?page=1&limit=10`;
+    ? `${BASE_URL}/v1/feed?mode=recent&limit=10`
+    : `${BASE_URL}/v1/feed?mode=personalized&limit=10`;
 
   const res = http.get(url, {
-    headers: { 'X-User-ID': userId },
+    headers: { Authorization: `Bearer ${TOKEN}` },
   });
 
   check(res, {

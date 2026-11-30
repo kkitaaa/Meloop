@@ -2,11 +2,11 @@ package config
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // FeedWeights define los pesos configurables para el ranking personalizado del feed (RF-26).
@@ -22,10 +22,7 @@ type Config struct {
 	DatabaseURL          string
 	RedisURL             string
 	RedisPassword        string
-	MusicServiceURL      string
 	Port                 string
-	FeedCacheTTL         time.Duration
-	PreferencesCacheTTL  time.Duration
 	FeedCandidatePoolMax int
 	FeedWeights          FeedWeights
 }
@@ -45,35 +42,25 @@ func Load() *Config {
 		redisURL = "redis://localhost:6379/0"
 	}
 
-	musicServiceURL := strings.TrimSpace(os.Getenv("MUSIC_SERVICE_URL"))
-	if musicServiceURL == "" {
-		musicServiceURL = "http://localhost:8085"
-	}
-
 	port := strings.TrimSpace(os.Getenv("POST_SERVICE_PORT"))
 	if port == "" {
 		port = "8084"
 	}
 
-	feedCacheTTL := time.Duration(getEnvInt("FEED_CACHE_TTL_SECONDS", 60)) * time.Second
-	prefsCacheTTL := time.Duration(getEnvInt("FEED_PREFS_CACHE_TTL_SECONDS", 300)) * time.Second
 	candidatePoolMax := getEnvInt("FEED_CANDIDATE_POOL_MAX", 200)
 
 	return &Config{
 		DatabaseURL:          dbURL,
 		RedisURL:             redisURL,
 		RedisPassword:        strings.TrimSpace(os.Getenv("REDIS_PASSWORD")),
-		MusicServiceURL:      musicServiceURL,
 		Port:                 port,
-		FeedCacheTTL:         feedCacheTTL,
-		PreferencesCacheTTL:  prefsCacheTTL,
 		FeedCandidatePoolMax: candidatePoolMax,
 		FeedWeights:          loadFeedWeights(),
 	}
 }
 
 func loadFeedWeights() FeedWeights {
-	weights := FeedWeights{}
+	weights := FeedWeights{Recency: 0.35, Popularity: 0.25, MusicAffinity: 0.25, SocialAffinity: 0.15}
 
 	configPath := strings.TrimSpace(os.Getenv("FEED_WEIGHTS_FILE"))
 	if configPath == "" {
@@ -109,7 +96,7 @@ func getEnvFloat(key string, fallback float64) float64 {
 		return fallback
 	}
 	parsed, err := strconv.ParseFloat(raw, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed < 0 {
 		return fallback
 	}
 	return parsed

@@ -291,13 +291,17 @@ class ApiClient implements PostPublisher {
     required String category,
     required int page,
     int pageSize = 5,
+    String? cursor,
   }) {
     final isDevelopment = _environment == Environment.development;
     final queryParameters = <String, String>{
-      'page': '$page',
+      if (isDevelopment) 'page': '$page',
       if (isDevelopment) 'category': category,
       if (isDevelopment) 'pageSize': '$pageSize',
       if (!isDevelopment) 'limit': '$pageSize',
+      if (!isDevelopment) 'mode': 'personalized',
+      if (!isDevelopment && cursor != null && cursor.isNotEmpty)
+        'cursor': cursor,
     };
 
     return _send(

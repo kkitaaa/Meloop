@@ -1,4 +1,4 @@
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27.4-alpine AS builder
 
 WORKDIR /app
 
@@ -28,6 +28,7 @@ RUN apk --no-cache add ca-certificates
 WORKDIR /app
 
 COPY --from=builder /app/services/post-service/post-service .
+COPY --from=builder /app/services/post-service/config ./config
 
 EXPOSE 8084
 

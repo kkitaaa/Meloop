@@ -75,6 +75,7 @@ class FeedPost {
         (json['within24Hours'] != null && json['within24Hours'] is! bool) ||
         (json['song'] != null && json['song'] is! String) ||
         (json['song_id'] != null && json['song_id'] is! String) ||
+        (json['music_id'] != null && json['music_id'] is! String) ||
         (json['spotify_track_id'] != null &&
             json['spotify_track_id'] is! String) ||
         (json['artist'] != null && json['artist'] is! String) ||
@@ -93,7 +94,9 @@ class FeedPost {
       time: time,
       content: json['content'] as String,
       song: json['song'] as String?,
-      songId: (json['song_id'] ?? json['spotify_track_id']) as String?,
+      songId:
+          (json['song_id'] ?? json['spotify_track_id'] ?? json['music_id'])
+              as String?,
       artist: json['artist'] as String?,
       audioUrl: json['audio_url'] as String?,
       audioName: json['audio_name'] as String?,
@@ -133,12 +136,14 @@ class FeedPage {
   final int page;
   final int pageSize;
   final bool hasMore;
+  final String? nextCursor;
 
   const FeedPage({
     required this.items,
     required this.page,
     required this.pageSize,
     required this.hasMore,
+    this.nextCursor,
   });
 
   factory FeedPage.fromJson(Object? json) {
@@ -163,18 +168,25 @@ class FeedPage {
 
     final data = json['data'];
     final limit = json['limit'];
-    if (data is! List || page is! int || limit is! int || limit <= 0) {
+    if (data is! List ||
+        limit is! int ||
+        limit <= 0 ||
+        (page != null && page is! int)) {
       throw const FormatException(
         'La respuesta del feed tiene datos inválidos.',
       );
     }
 
     final feedItems = data.map(FeedPost.fromJson).toList();
+    final nextCursor = json['next_cursor'];
     return FeedPage(
       items: feedItems,
-      page: page,
+      page: page is int ? page : 1,
       pageSize: limit,
-      hasMore: feedItems.length >= limit,
+      hasMore: nextCursor is String && nextCursor.isNotEmpty,
+      nextCursor: nextCursor is String && nextCursor.isNotEmpty
+          ? nextCursor
+          : null,
     );
   }
 }

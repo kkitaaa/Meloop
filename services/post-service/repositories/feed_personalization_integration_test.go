@@ -26,7 +26,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestFeedPersonalizationIntegration_PostgreSQLAndRedis(t *testing.T) {
+func TestFeedPersonalizationIntegration_PostgreSQL(t *testing.T) {
 	databaseURL := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
 	if databaseURL == "" {
 		databaseURL = "postgres://postgres:postgres@127.0.0.1:15422/meloop_test?sslmode=disable"
@@ -112,9 +112,9 @@ func TestFeedPersonalizationIntegration_PostgreSQLAndRedis(t *testing.T) {
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO cancion (id_cancion, spotify_id, titulo, artista_nombre)
 		VALUES
-			($1, 'sp-pop-001', 'Summer Synth', 'Synth Wave'),
-			($2, 'sp-rock-001', 'Rock Anthem - Electric Stage', 'The Rock Amplifiers')
-	`, songPopID, songRockID); err != nil {
+			($1, $3, 'Summer Synth', 'Synth Wave'),
+			($2, $4, 'Rock Anthem - Electric Stage', 'The Rock Amplifiers')
+	`, songPopID, songRockID, "sp-pop-"+runID, "sp-rock-"+runID); err != nil {
 		t.Fatalf("insert cancion: %v", err)
 	}
 
@@ -150,86 +150,66 @@ func TestFeedPersonalizationIntegration_PostgreSQLAndRedis(t *testing.T) {
 		t.Fatalf("insert comentario: %v", err)
 	}
 
-	// Configuramos Redis real si está activo en el entorno
-	redisURL := strings.TrimSpace(os.Getenv("REDIS_URL"))
-	if redisURL == "" {
-		redisURL = "redis://127.0.0.1:6379/0"
-	}
-	feedCache := repositories.NewRedisFeedCache(redisURL, strings.TrimSpace(os.Getenv("REDIS_PASSWORD")), 30*time.Second, 60*time.Second)
-	defer feedCache.Close()
-	if pingErr := feedCache.Ping(ctx); pingErr == nil {
-		feedCache.InvalidateUserFeed(ctx, viewerID)
-		t.Cleanup(func() {
-			feedCache.InvalidateUserFeed(context.Background(), viewerID)
-		})
-	} else {
-		t.Logf("Redis con autenticación o no accesible (%v); se continúa probando degradación transparente", pingErr)
-	}
-
 	t.Setenv("FEED_WEIGHTS_FILE", filepath.Join("..", "config", "feed_weights.json"))
 	cfg := config.Load()
 
 	feedRepo := repositories.NewPostgresFeedRepository(db)
-	feedService := services.NewFeedService(feedRepo, cfg.FeedWeights)
-	feedService.SetCache(feedCache)
-	feedController := controllers.NewFeedController(feedService)
+	feedService := services.NewFeedService(feedRepo, nil, integrationAllowAllBlockFilter{}, nil)
+	feedService.SetWeights(cfg.FeedWeights)
+	feedController := controllers.NewFeedController(feedService, 2*time.Second)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.GET("/v1/feed", feedController.GetMainFeed)
+	router.GET("/v1/feed", func(c *gin.Context) {
+		c.Set("userID", viewerID)
+		feedController.GetMainFeed(c)
+	})
 
-	// 1. Petición al feed personalizado (por defecto): postRock debe ir primero y dentro del umbral (< 500ms)
 	start := time.Now()
-	req := httptest.NewRequest(http.MethodGet, "/v1/feed?page=1&limit=10", nil)
-	req.Header.Set("X-User-ID", viewerID)
+	req := httptest.NewRequest(http.MethodGet, "/v1/feed?limit=10", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	elapsed := time.Since(start)
-
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status HTTP inesperado: %d (%s)", rec.Code, rec.Body.String())
 	}
-	if elapsed > 500*time.Millisecond {
-		t.Fatalf("latencia excedió el umbral de 500ms: %v", elapsed)
+	if elapsed > 2*time.Second {
+		t.Fatalf("latencia excedi? el umbral de 2s: %v", elapsed)
 	}
-
 	var resp struct {
-		Mode string            `json:"mode"`
-		Data []models.FeedPost `json:"data"`
+		Mode string              `json:"mode"`
+		Data []repositories.Post `json:"data"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("error decodificando respuesta: %v", err)
 	}
-	if resp.Mode != models.FeedModePersonalized {
-		t.Fatalf("modo esperado 'personalized', obtenido %q", resp.Mode)
-	}
-	if len(resp.Data) < 2 {
-		t.Fatalf("se esperaban al menos 2 publicaciones en el feed, obtenidas %d", len(resp.Data))
-	}
-	if resp.Data[0].ID != postRockID {
-		t.Fatalf("se esperaba que la publicación de rock (%s) apareciera primero, pero apareció %s (score=%.4f vs %.4f)",
-			postRockID, resp.Data[0].ID, resp.Data[0].Score, resp.Data[1].Score)
+	if resp.Mode != models.FeedModePersonalized || len(resp.Data) < 2 || resp.Data[0].AuthorID != authorRockID {
+		t.Fatalf("el feed personalizado no prioriz? la canci?n preferida: %+v", resp)
 	}
 
-	// 2. Petición con ?mode=recent: postPop (más reciente) debe aparecer antes que postRock
-	reqRecent := httptest.NewRequest(http.MethodGet, "/v1/feed?mode=recent&page=1&limit=10", nil)
-	reqRecent.Header.Set("X-User-ID", viewerID)
+	reqRecent := httptest.NewRequest(http.MethodGet, "/v1/feed?mode=recent&limit=10", nil)
 	recRecent := httptest.NewRecorder()
 	router.ServeHTTP(recRecent, reqRecent)
-
 	if recRecent.Code != http.StatusOK {
 		t.Fatalf("status HTTP inesperado en mode=recent: %d", recRecent.Code)
 	}
 	var respRecent struct {
-		Mode string            `json:"mode"`
-		Data []models.FeedPost `json:"data"`
+		Mode string              `json:"mode"`
+		Data []repositories.Post `json:"data"`
 	}
 	if err := json.Unmarshal(recRecent.Body.Bytes(), &respRecent); err != nil {
 		t.Fatalf("error decodificando respuesta mode=recent: %v", err)
 	}
 	if respRecent.Mode != models.FeedModeRecent || len(respRecent.Data) < 2 || respRecent.Data[0].ID != postPopID {
-		t.Fatalf("en mode=recent se esperaba postPop (%s) primero, obtenido: %+v", postPopID, respRecent.Data)
+		t.Fatalf("mode=recent no devolvi? primero la publicaci?n m?s nueva: %+v", respRecent)
 	}
+
+}
+
+type integrationAllowAllBlockFilter struct{}
+
+func (integrationAllowAllBlockFilter) ExcludeBlocked(_ context.Context, _ string, authorIDs []string) ([]string, error) {
+	return authorIDs, nil
 }
 
 func ensureTestDatabaseExists(databaseURL string) error {

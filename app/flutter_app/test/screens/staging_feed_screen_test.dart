@@ -35,13 +35,18 @@ void main() {
       session: session,
       httpClient: MockClient((request) async {
         expect(request.url.path, '/v1/feed');
-        expect(request.url.queryParameters, {'page': '1', 'limit': '5'});
+        expect(request.url.queryParameters, {
+          'limit': '5',
+          'mode': 'personalized',
+        });
         expect(request.headers['authorization'], 'Bearer staging-token');
         expect(request.headers['x-user-id'], 'staging-user');
         return http.Response(
           jsonEncode({
             'page': 1,
             'limit': 5,
+            'mode': 'personalized',
+            'next_cursor': '',
             'data': [
               {
                 'id': 'post-uuid-1',

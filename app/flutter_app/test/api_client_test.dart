@@ -457,10 +457,12 @@ void main() {
             ApiConfig.feedEndpointFor(ApiConfig.environment),
           );
           expect(request.url.queryParameters, {
-            'page': '2',
             if (isDevelopment) 'category': 'friends',
+            if (isDevelopment) 'page': '2',
             if (isDevelopment) 'pageSize': '5',
             if (!isDevelopment) 'limit': '5',
+            if (!isDevelopment) 'mode': 'personalized',
+            if (!isDevelopment) 'cursor': 'opaque-cursor',
           });
           if (!isDevelopment) {
             expect(request.headers['authorization'], 'Bearer feed-token');
@@ -482,13 +484,18 @@ void main() {
                 'page': 2,
                 'limit': 5,
                 'data': [_backendFeedPost('feed-post-6')],
+                'next_cursor': null,
               },
             },
           );
         }),
       );
 
-      final response = await client.getFeedPage(category: 'friends', page: 2);
+      final response = await client.getFeedPage(
+        category: 'friends',
+        page: 2,
+        cursor: 'opaque-cursor',
+      );
 
       expect(response.data?.items.single.id, isDevelopment ? 6 : 'feed-post-6');
       expect(response.data?.hasMore, isFalse);

@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	infraMinio "github.com/meloop/infrastructure/minio"
+	"github.com/meloop/post-service/config"
 	"github.com/meloop/post-service/controllers"
 	"github.com/meloop/post-service/messaging"
 	"github.com/meloop/post-service/models"
@@ -22,6 +23,7 @@ import (
 )
 
 func main() {
+	cfg := config.Load()
 	// 1. Inicializar el logger
 	logger := logging.New("post-service")
 	logger.Info("service_started")
@@ -33,13 +35,7 @@ func main() {
 	}
 
 	// 3. Conectar a Supabase Local (PostgreSQL)
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbURL = os.Getenv("DB_URL")
-	}
-	if dbURL == "" {
-		dbURL = "postgresql://postgres:postgres@127.0.0.1:15422/postgres"
-	}
+	dbURL := cfg.DatabaseURL
 
 	db, err := gorm.Open(postgres.Open(dbURL), &gorm.Config{})
 	if err != nil {
@@ -79,7 +75,7 @@ func main() {
 	postController := controllers.NewPostController(postService)
 
 	// 8. Inyectar dependencias del nuevo FEED PRINCIPAL
-	redisURL := os.Getenv("REDIS_URL")
+	redisURL := cfg.RedisURL
 	if redisURL == "" {
 		if redisPassword := os.Getenv("REDIS_PASSWORD"); redisPassword != "" {
 			redisURL = "redis://:" + redisPassword + "@localhost:6379"
@@ -90,6 +86,9 @@ func main() {
 	redisOptions, err := redis.ParseURL(redisURL)
 	if err != nil {
 		log.Fatalf("Error al configurar Redis para el feed: %v", err)
+	}
+	if cfg.RedisPassword != "" {
+		redisOptions.Password = cfg.RedisPassword
 	}
 	redisTimeout := feedTimeout("FEED_REDIS_TIMEOUT", 50*time.Millisecond)
 	redisOptions.DialTimeout = redisTimeout
@@ -120,13 +119,15 @@ func main() {
 		services.NewSocialFeedClient(socialServiceURL, socialTimeout),
 		services.NewHTTPFeedRecommendationProvider(recommendationServiceURL, recommendationTimeout),
 	)
+	feedService.SetWeights(cfg.FeedWeights)
+	feedService.SetCandidatePoolMax(cfg.FeedCandidatePoolMax)
 	feedController := controllers.NewFeedController(feedService, feedTimeout("FEED_REQUEST_TIMEOUT", 480*time.Millisecond))
 
 	// 8. Configurar Rutas
 	router := gin.Default()
 	authMiddleware := controllers.AuthRequired(services.NewHTTPFeedIdentityVerifier(authServiceURL, authTimeout))
 
-	// Rutas de módulos (Mezclado: con middleware de tu rama y likeController de la rama main)
+	// Rutas de publicaciones protegidas por la sesión validada en auth-service.
 	routes.SetupRoutes(
 		router,
 		authMiddleware,
@@ -140,9 +141,8 @@ func main() {
 
 	routes.SetupCommentLikeRoutes(router, commentLikeController, authMiddleware)
 
-	// Nota: Tu puerto actual en este archivo es 8084
-	logger.Info("http_server_started", "port", "8084")
-	if err := router.Run(":8084"); err != nil {
+	logger.Info("http_server_started", "port", cfg.Port)
+	if err := router.Run(":" + cfg.Port); err != nil {
 		log.Fatalf("Error al iniciar el servidor web: %v", err)
 	}
 }
