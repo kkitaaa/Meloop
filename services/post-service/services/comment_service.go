@@ -85,9 +85,6 @@ func (s *CommentService) GetThreadedComments(postID string, cursor time.Time, li
 	return s.repo.GetThreadedComments(postID, cursor, limit, excludedUserIDs)
 }
 
-func (s *CommentService) GetCommentAuthorID(commentID string) (string, error) {
-	return s.repo.GetCommentAuthorID(commentID)
-}
 
 func (s *CommentService) ListCommentAuthorIDs(postID string) ([]string, error) {
 	return s.repo.ListCommentAuthorIDs(postID)
