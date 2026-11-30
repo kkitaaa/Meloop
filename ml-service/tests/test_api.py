@@ -148,6 +148,23 @@ def test_friend_recommendations_return_empty_for_new_user():
     assert response.json()["meta"]["weights_used"]["genres"] == 0.35
 
 
+def test_friend_recommendations_normalize_preference_features_with_unicode_and_spacing():
+    response = client.post(
+        "/recommendations/friends",
+        json={
+            "user_id": "auth-user-42",
+            "preferences": [" GENRE :  CAF\u00c9   POP "],
+            "profile": {"genres": ["ＣＡＦÉ pop"]},
+            "candidate_profiles": [
+                {"user_id": "auth-user-7", "profile": {"genres": ["cafe\u0301 pop"]}}
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["recommendations"][0]["score"] == 1.0
+
+
 def test_music_recommendations_rank_catalog_with_pipeline_and_model():
     response = client.post(
         "/recommendations/music",
@@ -250,6 +267,38 @@ def test_music_recommendations_exclude_the_liked_song_identifier():
     assert [item["item_id"] for item in response.json()["recommendations"]] == ["spotify-track-new"]
 
 
+def test_music_recommendations_learn_from_liked_items_outside_candidate_catalog():
+    response = client.post(
+        "/recommendations/music",
+        json={
+            "user_id": "auth-user-outside-catalog",
+            "limit": 2,
+            "interactions": [{"type": "like", "target_id": "liked-not-a-candidate"}],
+            "liked_items": [
+                {
+                    "item_id": "liked-not-a-candidate",
+                    "profile": {"genres": ["metal"], "artists": ["Deftones"]},
+                }
+            ],
+            "catalog": [
+                {
+                    "item_id": "deftones-candidate",
+                    "profile": {"genres": ["metal"], "artists": ["Deftones"]},
+                },
+                {
+                    "item_id": "pop-candidate",
+                    "profile": {"genres": ["pop"], "artists": ["Dua Lipa"]},
+                },
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    recommendations = response.json()["recommendations"]
+    assert recommendations[0]["item_id"] == "deftones-candidate"
+    assert "liked-not-a-candidate" not in {item["item_id"] for item in recommendations}
+
+
 def test_music_recommendations_filter_likes_before_applying_limit():
     response = client.post(
         "/recommendations/music",
@@ -285,7 +334,6 @@ def test_music_recommendations_infer_genre_from_likes_and_measures_quality_at_k(
         for index in range(5)
     ]
     catalog = [
-        *liked_tracks,
         {"item_id": "deftones-unheard", "profile": {"genres": ["metal"], "artists": ["Deftones"]}},
         {"item_id": "gojira-unheard", "profile": {"genres": ["metal"], "artists": ["Gojira"]}},
         {"item_id": "pop-unheard", "profile": {"genres": ["pop"], "artists": ["Dua Lipa"]}},
@@ -298,6 +346,7 @@ def test_music_recommendations_infer_genre_from_likes_and_measures_quality_at_k(
             "interactions": [
                 {"type": "like", "target_id": track["item_id"]} for track in liked_tracks
             ],
+            "liked_items": liked_tracks,
             "catalog": catalog,
         },
     )
@@ -321,12 +370,38 @@ def test_music_recommendations_learn_more_than_one_artist_from_likes():
                 {"type": "like", "target_id": "deftones-liked"},
                 {"type": "like", "target_id": "radiohead-liked"},
             ],
+<<<<<<< Updated upstream
             "catalog": [
                 {"item_id": "deftones-liked", "profile": {"genres": ["metal"], "artists": ["Deftones"]}},
                 {"item_id": "radiohead-liked", "profile": {"genres": ["alternative"], "artists": ["Radiohead"]}},
                 {"item_id": "deftones-next", "profile": {"genres": ["metal"], "artists": ["Deftones"]}},
                 {"item_id": "radiohead-next", "profile": {"genres": ["alternative"], "artists": ["Radiohead"]}},
                 {"item_id": "unrelated-pop", "profile": {"genres": ["pop"], "artists": ["Dua Lipa"]}},
+=======
+            "liked_items": [
+                {
+                    "item_id": "deftones-liked",
+                    "profile": {"genres": ["metal"], "artists": ["Deftones"]},
+                },
+                {
+                    "item_id": "radiohead-liked",
+                    "profile": {"genres": ["alternative"], "artists": ["Radiohead"]},
+                },
+            ],
+            "catalog": [
+                {
+                    "item_id": "deftones-next",
+                    "profile": {"genres": ["metal"], "artists": ["Deftones"]},
+                },
+                {
+                    "item_id": "radiohead-next",
+                    "profile": {"genres": ["alternative"], "artists": ["Radiohead"]},
+                },
+                {
+                    "item_id": "unrelated-pop",
+                    "profile": {"genres": ["pop"], "artists": ["Dua Lipa"]},
+                },
+>>>>>>> Stashed changes
             ],
         },
     )
@@ -392,6 +467,7 @@ def test_music_recommendations_handle_liked_songs_without_genres():
 
     assert response.status_code == 200
     assert [item["item_id"] for item in response.json()["recommendations"]] == ["same-artist"]
+<<<<<<< Updated upstream
             ],
         },
     )
@@ -409,10 +485,26 @@ def test_request_logs_include_correlation_and_recommendation_metrics(json_log_ou
             "catalog": [
                 {"item_id": 101, "profile": {"genres": ["rock"]}},
                 {"item_id": 102, "profile": {"genres": ["jazz"]}},
+=======
+
+
+def test_music_recommendations_drop_zero_similarity_candidates():
+    response = client.post(
+        "/recommendations/music",
+        json={
+            "user_id": "auth-user-no-zero-score",
+            "limit": 3,
+            "profile": {"genres": ["metal"]},
+            "catalog": [
+                {"item_id": "matching", "profile": {"genres": ["metal"]}},
+                {"item_id": "unrelated-1", "profile": {"genres": ["pop"]}},
+                {"item_id": "unrelated-2", "profile": {"genres": ["jazz"]}},
+>>>>>>> Stashed changes
             ],
         },
     )
 
+<<<<<<< Updated upstream
     assert response.headers["X-Request-ID"] == request_id
     log_record = _request_log(json_log_output)
     assert log_record["level"] == "INFO"
@@ -451,3 +543,30 @@ def test_failed_request_logs_trace_without_exception_message(json_log_output, mo
     assert log_record["exception"]["type"] == "RuntimeError"
     assert log_record["exception"]["traceback"]
     assert "private@example.com" not in json_log_output.getvalue()
+=======
+    assert response.status_code == 200
+    assert [item["item_id"] for item in response.json()["recommendations"]] == ["matching"]
+    assert all(item["score"] > 0.0 for item in response.json()["recommendations"])
+
+
+def test_music_recommendations_use_discovery_fallback_if_every_similarity_is_zero():
+    response = client.post(
+        "/recommendations/music",
+        json={
+            "user_id": "auth-user-no-matches",
+            "limit": 2,
+            "profile": {"genres": ["metal"]},
+            "catalog": [
+                {"item_id": "unrelated-pop", "profile": {"genres": ["pop"]}},
+                {"item_id": "unrelated-jazz", "profile": {"genres": ["jazz"]}},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["model"] == "music_catalog_fallback"
+    assert [item["item_id"] for item in response.json()["recommendations"]] == [
+        "unrelated-pop",
+        "unrelated-jazz",
+    ]
+>>>>>>> Stashed changes

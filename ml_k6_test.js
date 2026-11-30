@@ -131,7 +131,8 @@ function testMusic(account, accounts) {
     limit: Math.min(5, catalog.length),
     profile: account.profile,
     interactions: [{ type: 'like', target_id: likedItemID }],
-    catalog,
+    liked_items: catalog.filter((item) => item.item_id === likedItemID),
+    catalog: catalog.filter((item) => item.item_id !== likedItemID),
   };
 
   const started = Date.now();

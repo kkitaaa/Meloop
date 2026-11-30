@@ -91,6 +91,33 @@ class UserPreferencesPipeline:
             friend_features=friend_features,
         )
 
+    @classmethod
+    def normalize_preference_features(cls, values: list[str]) -> set[str]:
+        normalized_features: set[str] = set()
+        for value in values:
+            if not isinstance(value, str):
+                continue
+            normalized_value = unicodedata.normalize("NFKC", value).strip()
+            prefix, separator, feature_value = normalized_value.partition(":")
+            normalized_prefix = prefix.strip().casefold()
+            if separator and normalized_prefix in {"genre", "artist", "song"}:
+                feature = cls._normalize_text(feature_value)
+                if feature:
+                    normalized_features.add(f"{normalized_prefix}:{feature}")
+                continue
+            feature = cls._normalize_text(normalized_value)
+            if feature:
+                normalized_features.add(feature)
+        return normalized_features
+
+    @classmethod
+    def normalize_feature_values(cls, prefix: str, values: list[str]) -> set[str]:
+        return {
+            f"{prefix}:{normalized}"
+            for value in values
+            if (normalized := cls._normalize_text(value)) is not None
+        }
+
     def _get_values(self, raw_data: Mapping[str, Any], field: str) -> list[Any]:
         for key, canonical_key in self._FIELD_ALIASES.items():
             if canonical_key == field and key in raw_data:

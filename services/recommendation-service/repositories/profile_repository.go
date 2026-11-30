@@ -28,6 +28,10 @@ type MusicCatalogRepository interface {
 	GetMusicCatalog(ctx context.Context, limit int) ([]models.MusicCatalogItem, error)
 }
 
+type LikedMusicRepository interface {
+	GetLikedMusic(ctx context.Context, itemIDs []string) ([]models.MusicCatalogItem, error)
+}
+
 type FriendRecommendationCandidatesRepository interface {
 	GetFriendRecommendationCandidates(ctx context.Context, userID string, limit int) ([]models.CandidateProfile, error)
 }
@@ -321,6 +325,53 @@ func (repository *postgresUserProfileRepository) GetMusicCatalog(ctx context.Con
 		return nil, fmt.Errorf("read music catalog: %w", err)
 	}
 	return catalog, nil
+}
+
+func (repository *postgresUserProfileRepository) GetLikedMusic(ctx context.Context, itemIDs []string) ([]models.MusicCatalogItem, error) {
+	if repository.pool == nil {
+		return nil, errors.New("database connection pool is not initialized")
+	}
+	if len(itemIDs) == 0 {
+		return []models.MusicCatalogItem{}, nil
+	}
+
+	rows, err := repository.pool.Query(ctx, `
+		SELECT DISTINCT COALESCE(NULLIF(TRIM(c.spotify_id), ''), c.id_cancion::text),
+		       COALESCE(NULLIF(TRIM(c.artista_nombre), ''), ''),
+		       COALESCE(c.generos, ARRAY[]::text[])
+		FROM CANCION c
+		WHERE COALESCE(NULLIF(TRIM(c.spotify_id), ''), c.id_cancion::text) = ANY($1::text[])
+		   OR c.id_cancion::text = ANY($1::text[])
+		ORDER BY 1`, itemIDs)
+	if err != nil {
+		return nil, fmt.Errorf("query liked music metadata: %w", err)
+	}
+	defer rows.Close()
+
+	likedItems := make([]models.MusicCatalogItem, 0, len(itemIDs))
+	for rows.Next() {
+		var itemID, artist string
+		var genres []string
+		if err := rows.Scan(&itemID, &artist, &genres); err != nil {
+			return nil, fmt.Errorf("scan liked music metadata: %w", err)
+		}
+		item := models.MusicCatalogItem{
+			ItemID: itemID,
+			Profile: models.UserProfile{
+				Genres:  genres,
+				Artists: []string{},
+				Songs:   []string{itemID},
+			},
+		}
+		if artist != "" {
+			item.Profile.Artists = append(item.Profile.Artists, artist)
+		}
+		likedItems = append(likedItems, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read liked music metadata: %w", err)
+	}
+	return likedItems, nil
 }
 
 func (repository *postgresUserProfileRepository) GetFriendRecommendationCandidates(ctx context.Context, userID string, limit int) ([]models.CandidateProfile, error) {

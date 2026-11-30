@@ -28,6 +28,7 @@ type RecommendationRequest struct {
 	Preferences       []string           `json:"preferences"`
 	Profile           UserProfile        `json:"profile"`
 	Interactions      []Interaction      `json:"interactions"`
+	LikedItems        []MusicCatalogItem `json:"liked_items,omitempty"`
 	CandidateProfiles []CandidateProfile `json:"candidate_profiles,omitempty"`
 	Catalog           []MusicCatalogItem `json:"catalog,omitempty"`
 }

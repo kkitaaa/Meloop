@@ -76,6 +76,7 @@ class RecommendationService:
             for interaction in request.interactions
             if interaction.type == "like"
         }
+        liked_items.update(item.item_id for item in request.liked_items)
         catalog = [item for item in request.catalog if item.item_id not in liked_items]
         if not catalog:
             return RecommendationResponse(
@@ -95,12 +96,12 @@ class RecommendationService:
         base_user = self.preferences_pipeline.transform(user_data)
         explicit_features = set(base_user.preference_features)
         explicit_features.update(
-            value.strip().casefold() for value in request.preferences if value.strip()
+            self.preferences_pipeline.normalize_preference_features(request.preferences)
         )
         inferred_feature_counts: Counter[str] = Counter()
         seen_liked_items: set[str] = set()
-        for item in request.catalog:
-            if item.item_id not in liked_items or item.item_id in seen_liked_items:
+        for item in request.liked_items:
+            if item.item_id in seen_liked_items:
                 continue
             seen_liked_items.add(item.item_id)
             liked_profile = self.preferences_pipeline.transform(
@@ -169,6 +170,9 @@ class RecommendationService:
             feature_names,
             request.limit,
         )
+        ranked = tuple(item for item in ranked if item.score > 0.0)
+        if not ranked:
+            return self._catalog_fallback(request, catalog)
         return RecommendationResponse(
             user_id=request.user_id,
             recommendations=[
@@ -289,6 +293,7 @@ class RecommendationService:
             meta=self._metadata(),
         )
 
+<<<<<<< Updated upstream
     @staticmethod
     def _profile_features(request: RecommendationRequest) -> set[str]:
         features = RecommendationService._features(
@@ -301,6 +306,14 @@ class RecommendationService:
         )
         features.update(RecommendationService._interaction_features(request.interactions))
         return features
+=======
+    def _profile_features(self, request: RecommendationRequest) -> set[str]:
+        return RecommendationService._features(
+            request.profile.genres,
+            request.profile.artists,
+            request.profile.songs,
+        ) | self.preferences_pipeline.normalize_preference_features(request.preferences)
+>>>>>>> Stashed changes
 
     @staticmethod
     def _profile_data(genres: list[str], artists: list[str], songs: list[str]) -> dict:
@@ -334,11 +347,11 @@ class RecommendationService:
 
     @staticmethod
     def _features(genres: list[str], artists: list[str], songs: list[str]) -> set[str]:
-        return {
-            *{f"genre:{value.casefold().strip()}" for value in genres if value.strip()},
-            *{f"artist:{value.casefold().strip()}" for value in artists if value.strip()},
-            *{f"song:{value.casefold().strip()}" for value in songs if value.strip()},
-        }
+        return (
+            UserPreferencesPipeline.normalize_feature_values("genre", genres)
+            | UserPreferencesPipeline.normalize_feature_values("artist", artists)
+            | UserPreferencesPipeline.normalize_feature_values("song", songs)
+        )
 
     def _empty_response(
         self,

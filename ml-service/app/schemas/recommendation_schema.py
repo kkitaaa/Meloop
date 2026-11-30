@@ -62,6 +62,10 @@ class MusicRecommendationRequest(BaseModel):
     )
     profile: UserProfile = Field(default_factory=UserProfile)
     interactions: list[Interaction] = Field(default_factory=list)
+    liked_items: list[MusicCatalogItem] = Field(
+        default_factory=list,
+        description="Metadatos de las canciones con like, aunque no estén entre los candidatos.",
+    )
     catalog: list[MusicCatalogItem] = Field(
         ...,
         min_length=1,

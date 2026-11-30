@@ -32,6 +32,19 @@ func (profileRepositoryFake) GetMusicCatalog(context.Context, int) ([]models.Mus
 	}}, nil
 }
 
+func (profileRepositoryFake) GetLikedMusic(_ context.Context, itemIDs []string) ([]models.MusicCatalogItem, error) {
+	items := make([]models.MusicCatalogItem, 0, len(itemIDs))
+	for _, itemID := range itemIDs {
+		items = append(items, models.MusicCatalogItem{
+			ItemID: itemID,
+			Profile: models.UserProfile{
+				Genres: []string{"jazz"}, Artists: []string{"Miles Davis"}, Songs: []string{itemID},
+			},
+		})
+	}
+	return items, nil
+}
+
 type coldStartRepositoryFake struct {
 	profile      models.UserProfile
 	interactions []models.Interaction
@@ -139,6 +152,9 @@ func TestRecommendationServiceLoadsPersistedProfile(t *testing.T) {
 			len(payload.Catalog[0].Profile.Genres) != 1 || payload.Catalog[0].Profile.Genres[0] != "jazz" {
 			t.Fatalf("all recommendation request must include a music catalog: %+v", payload)
 		}
+		if len(payload.LikedItems) != 1 || payload.LikedItems[0].ItemID != "spotify-track-9" {
+			t.Fatalf("liked track metadata must be sent separately from candidates: %+v", payload.LikedItems)
+		}
 		if len(payload.Profile.Genres) != 1 || payload.Profile.Genres[0] != "jazz" || len(payload.Interactions) != 1 || payload.Interactions[0].Type != "like" {
 			t.Fatalf("persisted profile was not packaged: %+v", payload)
 		}
@@ -160,7 +176,7 @@ func TestRecordInteractionUsesMusicRecommendationRequest(t *testing.T) {
 		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
 			t.Fatalf("decode ML request: %v", err)
 		}
-		if payload.Type != "music" || len(payload.Catalog) != 1 {
+		if payload.Type != "music" || len(payload.Catalog) != 1 || len(payload.LikedItems) != 2 {
 			t.Fatalf("interaction recommendation must include music catalog and type, got %+v", payload)
 		}
 		if len(payload.Interactions) != 2 || payload.Interactions[1].TargetID != "spotify-track-new-like" {

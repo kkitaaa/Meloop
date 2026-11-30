@@ -75,11 +75,19 @@ func (service *RecommendationService) GetByType(ctx context.Context, userID stri
 	filteredInteractions := filterInteractions(interactions, requestType)
 	var err error
 	catalog := []models.MusicCatalogItem{}
+	likedItems := []models.MusicCatalogItem{}
 	if requestType == "music" {
 		if repository, ok := service.profiles.(repositories.MusicCatalogRepository); ok {
 			catalog, err = repository.GetMusicCatalog(ctx, recommendationCacheLimit)
 			if err != nil {
 				return models.RecommendationResponse{}, false, fmt.Errorf("load music recommendation catalog: %w", err)
+			}
+		}
+		if repository, ok := service.profiles.(repositories.LikedMusicRepository); ok {
+			likedIDs := uniqueLikedItemIDs(filteredInteractions)
+			likedItems, err = repository.GetLikedMusic(ctx, likedIDs)
+			if err != nil {
+				return models.RecommendationResponse{}, false, fmt.Errorf("load liked music metadata: %w", err)
 			}
 		}
 	}
@@ -92,7 +100,7 @@ func (service *RecommendationService) GetByType(ctx context.Context, userID stri
 			}
 		}
 	}
-	fingerprint, err := recommendationFingerprint(preferences, filteredInteractions, profile.InteractionCount, catalog, candidateProfiles)
+	fingerprint, err := recommendationFingerprint(preferences, filteredInteractions, profile.InteractionCount, catalog, likedItems, candidateProfiles)
 	if err != nil {
 		return models.RecommendationResponse{}, false, fmt.Errorf("fingerprint recommendation inputs: %w", err)
 	}
@@ -142,7 +150,7 @@ func (service *RecommendationService) GetByType(ctx context.Context, userID stri
 		UserID: userID, Limit: recommendationCacheLimit, Type: requestType,
 		Preferences: preferences, Profile: profile,
 		Interactions: filteredInteractions,
-		Catalog:      catalog, CandidateProfiles: candidateProfiles,
+		LikedItems:   likedItems, Catalog: catalog, CandidateProfiles: candidateProfiles,
 	})
 	if err != nil {
 		slog.Warn("recommendation_ml_failed", "user_id", userID, "type", recommendationType, "error", err)
@@ -204,15 +212,17 @@ type recommendationFingerprintInput struct {
 	Interactions      []models.Interaction
 	InteractionCount  int
 	Catalog           []models.MusicCatalogItem
+	LikedItems        []models.MusicCatalogItem
 	CandidateProfiles []models.CandidateProfile
 }
 
-func recommendationFingerprint(preferences []string, interactions []models.Interaction, interactionCount int, catalog []models.MusicCatalogItem, candidates []models.CandidateProfile) (string, error) {
+func recommendationFingerprint(preferences []string, interactions []models.Interaction, interactionCount int, catalog, likedItems []models.MusicCatalogItem, candidates []models.CandidateProfile) (string, error) {
 	value, err := json.Marshal(recommendationFingerprintInput{
 		Preferences:       preferences,
 		Interactions:      interactions,
 		InteractionCount:  interactionCount,
 		Catalog:           catalog,
+		LikedItems:        likedItems,
 		CandidateProfiles: candidates,
 	})
 	if err != nil {
@@ -220,6 +230,22 @@ func recommendationFingerprint(preferences []string, interactions []models.Inter
 	}
 	hash := sha256.Sum256(value)
 	return hex.EncodeToString(hash[:]), nil
+}
+
+func uniqueLikedItemIDs(interactions []models.Interaction) []string {
+	seen := make(map[string]struct{})
+	likedIDs := make([]string, 0, len(interactions))
+	for _, interaction := range interactions {
+		if interaction.Type != "like" || interaction.TargetID == "" {
+			continue
+		}
+		if _, exists := seen[interaction.TargetID]; exists {
+			continue
+		}
+		seen[interaction.TargetID] = struct{}{}
+		likedIDs = append(likedIDs, interaction.TargetID)
+	}
+	return likedIDs
 }
 
 func recommendationCacheKey(userID string, recommendationType string) string {

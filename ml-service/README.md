@@ -70,7 +70,20 @@ Los pesos predeterminados se encuentran en `config/weights.yaml`. Se cargan al i
 
 La configuración de logging se realiza en `app/logging_config.py`. Un valor no reconocido utiliza `INFO` como nivel efectivo. El servicio escucha en el puerto indicado por el comando de Uvicorn (8001 en los comandos de este documento y en Docker Compose); el puerto no se lee desde una variable de entorno.
 
+<<<<<<< Updated upstream
 Las canciones con `type: "like"` aportan los géneros y artistas de sus perfiles de catálogo al vector del usuario y luego se excluyen de los resultados. Las señales explícitas pesan 1.0; las características inferidas suman 0.5 por canción distinta marcada con like, hasta un máximo de 2.0 adicionales. El pipeline normaliza y deduplica las características antes de ponderarlas. Si no hay señales musicales, el servicio devuelve los primeros elementos disponibles del catálogo como recomendaciones de descubrimiento; si todos están marcados con like, devuelve una lista vacía.
+=======
+El backend envía los metadatos de canciones con like por separado en
+`liked_items`; este campo no depende de que una canción aparezca en el catálogo
+candidato. Sus géneros y artistas enriquecen el vector del usuario, y sus IDs se
+excluyen de los resultados. `catalog` contiene solo canciones candidatas. Las
+señales explícitas pesan 1.0; las características inferidas suman 0.5 por
+canción distinta marcada con like, hasta un máximo de 2.0 adicionales. El
+pipeline normaliza y deduplica las características antes de ponderarlas. Si no
+hay señales musicales, el servicio devuelve los primeros elementos disponibles
+del catálogo como recomendaciones de descubrimiento; si todos están marcados
+con like, devuelve una lista vacía.
+>>>>>>> Stashed changes
 
 Ejemplo de petición:
 

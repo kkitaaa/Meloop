@@ -78,6 +78,9 @@ func (client *MLClient) Predict(ctx context.Context, request models.Recommendati
 	if request.Interactions == nil {
 		request.Interactions = []models.Interaction{}
 	}
+	if request.LikedItems == nil {
+		request.LikedItems = []models.MusicCatalogItem{}
+	}
 
 	body, err := json.Marshal(request)
 	if err != nil {
