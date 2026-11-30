@@ -38,9 +38,9 @@ The authenticated API Gateway exposes:
 - `DELETE /v1/recommendations/feedback/{id}` to undo a rejection owned by
   the authenticated user.
 
-The identity is taken from the Gateway-validated `X-User-ID` header; clients
+Feedback supports artist, song, and user IDs. The identity is taken from the Gateway-validated `X-User-ID` header; clients
 must not send a user ID in the request body. Feedback is stored in
-`recommendation_feedback` and remains active for 90 days by default. Set
+`recommendation_feedback` and remains active for 90 days by default. Set `RECOMMENDATION_FEEDBACK_TTL_DAYS` to configure the retention period. Set
 `RECOMMENDATION_FEEDBACK_TTL_DAYS` to configure another positive number of
 days. Active feedback is included in the recommendation cache fingerprint and
 filtered from ML, popularity, and backup responses. Creating or deleting
