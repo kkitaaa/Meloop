@@ -83,6 +83,8 @@ func setupAntiSpamTestRouter(limiter RateLimiter, nowFn func() time.Time) *gin.E
 	r.DELETE("/v1/posts/:id/like", okHandler)
 	r.POST("/posts/:postId/likes", okHandler)
 	r.DELETE("/posts/:postId/likes", okHandler)
+	r.POST("/comments/:id/likes", okHandler)
+	r.DELETE("/comments/:id/likes", okHandler)
 	r.POST("/api/v1/posts/:id/comments", okHandler)
 	r.POST("/api/v1/posts/:id/comments/:commentId/replies", okHandler)
 	r.POST("/api/v1/posts/:id/save", okHandler)
@@ -103,6 +105,8 @@ func TestAntiSpam_RejectsUnauthenticatedInteractionsWith401(t *testing.T) {
 		{http.MethodDelete, "/v1/posts/post-1/like"},
 		{http.MethodPost, "/posts/post-1/likes"},
 		{http.MethodDelete, "/posts/post-1/likes"},
+		{http.MethodPost, "/comments/comment-1/likes"},
+		{http.MethodDelete, "/comments/comment-1/likes"},
 		{http.MethodPost, "/api/v1/posts/post-1/comments"},
 		{http.MethodPost, "/api/v1/posts/post-1/comments/c-1/replies"},
 		{http.MethodPost, "/api/v1/posts/post-1/save"},
@@ -133,6 +137,8 @@ func TestAntiSpam_Allows50Blocks51AndEnforces15MinBlock(t *testing.T) {
 			path = "/api/v1/posts/post-1/share"
 		} else if i%2 == 0 {
 			path = "/api/v1/posts/post-1/save"
+		} else if i%5 == 0 {
+			path = "/comments/comment-1/likes"
 		}
 		req, _ := http.NewRequest(http.MethodPost, path, nil)
 		req.Header.Set("Authorization", "Bearer tok-spam")

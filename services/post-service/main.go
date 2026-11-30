@@ -193,8 +193,8 @@ func main() {
 
 	// Rutas de Likes v1 (requieren sesión autenticada)
 	requireAuth := middlewares.RequireAuthMiddleware(authValidator)
-	router.POST("/v1/posts/:id/like", requireAuth, postController.LikePost)
-	router.DELETE("/v1/posts/:id/like", requireAuth, postController.UnlikePost)
+	router.POST("/v1/posts/:id/like", requireAuth, likeController.AddLike)
+	router.DELETE("/v1/posts/:id/like", requireAuth, likeController.RemoveLike)
 
 	logger.Info("http_server_started", "port", "8084")
 	if err := router.Run(":8084"); err != nil {

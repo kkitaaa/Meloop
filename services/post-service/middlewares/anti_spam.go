@@ -191,6 +191,9 @@ func isInteractionRequest(method, rawPath string) bool {
 	if strings.HasPrefix(p, "/posts/") && strings.HasSuffix(p, "/likes") {
 		return true
 	}
+	if strings.HasPrefix(p, "/comments/") && strings.HasSuffix(p, "/likes") {
+		return true
+	}
 
 	// Guardados (/api/v1/posts/:id/save en POST y DELETE)
 	if strings.HasPrefix(p, "/api/v1/posts/") && strings.HasSuffix(p, "/save") {
