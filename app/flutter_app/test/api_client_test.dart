@@ -468,8 +468,12 @@ void main() {
             expect(
               request.url.queryParameters,
               feedRequestCount == 1
-                  ? {'limit': '5'}
-                  : {'limit': '5', 'cursor': 'feed-cursor-1'},
+                  ? {'limit': '5', 'mode': 'personalized'}
+                  : {
+                      'limit': '5',
+                      'mode': 'personalized',
+                      'cursor': 'feed-cursor-1',
+                    },
             );
           }
           if (!isDevelopment) {
@@ -505,10 +509,7 @@ void main() {
       if (!isDevelopment) {
         await client.getFeedPage(category: 'friends', page: 1);
       }
-      final response = await client.getFeedPage(
-        category: 'friends',
-        page: isDevelopment ? 2 : 2,
-      );
+      final response = await client.getFeedPage(category: 'friends', page: 2);
 
       expect(response.data?.items.single.id, isDevelopment ? 6 : 'feed-post-6');
       expect(response.data?.hasMore, isFalse);

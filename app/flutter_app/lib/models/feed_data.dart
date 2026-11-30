@@ -75,6 +75,7 @@ class FeedPost {
         (json['within24Hours'] != null && json['within24Hours'] is! bool) ||
         (json['song'] != null && json['song'] is! String) ||
         (json['song_id'] != null && json['song_id'] is! String) ||
+        (json['music_id'] != null && json['music_id'] is! String) ||
         (json['spotify_track_id'] != null &&
             json['spotify_track_id'] is! String) ||
         (json['artist'] != null && json['artist'] is! String) ||
@@ -93,7 +94,9 @@ class FeedPost {
       time: time,
       content: json['content'] as String,
       song: json['song'] as String?,
-      songId: (json['song_id'] ?? json['spotify_track_id']) as String?,
+      songId:
+          (json['song_id'] ?? json['spotify_track_id'] ?? json['music_id'])
+              as String?,
       artist: json['artist'] as String?,
       audioUrl: json['audio_url'] as String?,
       audioName: json['audio_name'] as String?,
@@ -178,7 +181,7 @@ class FeedPage {
         limit <= 0 ||
         (rawCursor != null && rawCursor is! String)) {
       throw const FormatException(
-        'La respuesta del feed tiene datos inválidos.',
+        'La respuesta del feed tiene datos inv?lidos.',
       );
     }
 
@@ -190,7 +193,9 @@ class FeedPage {
       hasMore: rawCursor is String
           ? rawCursor.isNotEmpty
           : feedItems.length >= limit,
-      nextCursor: rawCursor as String?,
+      nextCursor: rawCursor is String && rawCursor.isNotEmpty
+          ? rawCursor
+          : null,
     );
   }
 }

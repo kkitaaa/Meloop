@@ -292,6 +292,7 @@ class ApiClient implements PostPublisher {
     required String category,
     required int page,
     int pageSize = 5,
+    String? cursor,
   }) {
     final isDevelopment = _environment == Environment.development;
     final queryParameters = <String, String>{};
@@ -304,16 +305,17 @@ class ApiClient implements PostPublisher {
     } else {
       final cursors = _feedCursorsByCategory.putIfAbsent(category, () => {});
       if (page <= 1) cursors.clear();
-      final cursor = page > 1 ? cursors[page - 1] : null;
-      if (page > 1 && cursor == null) {
+      final pageCursor = cursor ?? (page > 1 ? cursors[page - 1] : null);
+      if (page > 1 && pageCursor == null) {
         throw const ApiException(
           message:
-              'El cursor del feed expiró. Vuelve a cargar las publicaciones.',
+              'El cursor del feed expir?. Vuelve a cargar las publicaciones.',
         );
       }
       queryParameters['limit'] = '$pageSize';
-      if (cursor != null && cursor.isNotEmpty) {
-        queryParameters['cursor'] = cursor;
+      queryParameters['mode'] = 'personalized';
+      if (pageCursor != null && pageCursor.isNotEmpty) {
+        queryParameters['cursor'] = pageCursor;
       }
     }
 

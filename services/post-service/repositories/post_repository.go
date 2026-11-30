@@ -40,6 +40,9 @@ type Post struct {
 	Content        string       `json:"content"`
 	MusicID        *string      `json:"music_id,omitempty"`
 	Music          *SongSummary `json:"music,omitempty"`
+	SongTitle      string       `json:"song,omitempty"`
+	SongSpotifyID  string       `json:"spotify_track_id,omitempty"`
+	SongArtist     string       `json:"artist,omitempty"`
 	UrlMultimedia  *string      `json:"url_multimedia,omitempty"`
 	CreatedAt      time.Time    `json:"created_at"`
 	LikesCount     int          `json:"likes_count"`

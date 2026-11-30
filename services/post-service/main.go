@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	infraMinio "github.com/meloop/infrastructure/minio"
+	"github.com/meloop/post-service/config"
 	"github.com/meloop/post-service/controllers"
 	"github.com/meloop/post-service/messaging"
 	"github.com/meloop/post-service/middlewares"
@@ -82,7 +83,7 @@ func newRedisClientFromEnv() (*redis.Client, string, error) {
 
 func main() {
 	loadDotEnvIfPresent(".env", "../.env", "../../.env")
-
+	cfg := config.Load()
 	// 1. Inicializar el logger
 	logger := logging.New("post-service")
 	logger.Info("service_started")
@@ -94,13 +95,7 @@ func main() {
 	}
 
 	// 3. Conectar a Supabase Local (PostgreSQL)
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbURL = os.Getenv("DB_URL")
-	}
-	if dbURL == "" {
-		dbURL = "postgresql://postgres:postgres@127.0.0.1:15422/postgres"
-	}
+	dbURL := cfg.DatabaseURL
 
 	db, err := gorm.Open(postgres.Open(dbURL), &gorm.Config{})
 	if err != nil {
@@ -142,7 +137,7 @@ func main() {
 	interactionController := controllers.NewInteractionController()
 
 	// 8. Inyectar dependencias del nuevo FEED PRINCIPAL
-	redisURL := os.Getenv("REDIS_URL")
+	redisURL := cfg.RedisURL
 	if redisURL == "" {
 		if redisPassword := os.Getenv("REDIS_PASSWORD"); redisPassword != "" {
 			redisURL = "redis://:" + redisPassword + "@localhost:6379"
@@ -153,6 +148,9 @@ func main() {
 	redisOptions, err := redis.ParseURL(redisURL)
 	if err != nil {
 		log.Fatalf("Error al configurar Redis para el feed: %v", err)
+	}
+	if cfg.RedisPassword != "" {
+		redisOptions.Password = cfg.RedisPassword
 	}
 	redisTimeout := feedTimeout("FEED_REDIS_TIMEOUT", 50*time.Millisecond)
 	redisOptions.DialTimeout = redisTimeout
@@ -183,6 +181,8 @@ func main() {
 		services.NewSocialFeedClientWithToken(socialServiceURL, os.Getenv("SOCIAL_SERVICE_INTERNAL_TOKEN"), socialTimeout),
 		services.NewHTTPFeedRecommendationProvider(recommendationServiceURL, recommendationTimeout),
 	)
+	feedService.SetWeights(cfg.FeedWeights)
+	feedService.SetCandidatePoolMax(cfg.FeedCandidatePoolMax)
 	feedController := controllers.NewFeedController(feedService, feedTimeout("FEED_REQUEST_TIMEOUT", 480*time.Millisecond))
 
 	// 9. Configurar Redis para el limitador anti-spam.
@@ -217,12 +217,12 @@ func main() {
 	router.Use(middlewares.OptionalAuthMiddleware(authValidator))
 	router.Use(middlewares.AntiSpamMiddleware(rdb))
 
+	// Rutas protegidas con autenticaci?n y middlewares.
 	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, interactionController, minioClient)
-
 	routes.SetupCommentLikeRoutes(router, commentLikeController, authMiddleware)
 
-	logger.Info("http_server_started", "port", "8084")
-	if err := router.Run(":8084"); err != nil {
+	logger.Info("http_server_started", "port", cfg.Port)
+	if err := router.Run(":" + cfg.Port); err != nil {
 		log.Fatalf("Error al iniciar el servidor web: %v", err)
 	}
 }

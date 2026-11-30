@@ -30,6 +30,7 @@ RUN apk --no-cache add ca-certificates \
 WORKDIR /app
 
 COPY --from=builder --chown=10001:10001 /app/services/post-service/post-service .
+COPY --from=builder --chown=10001:10001 /app/services/post-service/config ./config
 
 USER 10001:10001
 
