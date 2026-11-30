@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,10 +13,9 @@ import (
 )
 
 type feedEnvelope struct {
-	Mode  string `json:"mode"`
-	Page  int    `json:"page"`
-	Limit int    `json:"limit"`
-	Data  []struct {
+	Limit      int    `json:"limit"`
+	NextCursor string `json:"next_cursor"`
+	Data       []struct {
 		ID        string    `json:"id"`
 		Content   string    `json:"content"`
 		AuthorID  string    `json:"author_id"`
@@ -81,8 +81,6 @@ func (s *PostAndFeedSuite) TestFeed_P07_P08_ExcludesBlockedUsersAndAvoidsDuplica
 
 	var body feedEnvelope
 	require.NoError(s.T(), json.Unmarshal(rec.Body.Bytes(), &body))
-	assert.Equal(s.T(), "recent", body.Mode)
-
 	seenIDs := make(map[string]struct{})
 	var gotIDs []string
 	for _, item := range body.Data {
@@ -135,8 +133,13 @@ func (s *PostAndFeedSuite) TestFeed_P07_P08_PaginationWithoutRepeats() {
 	}
 
 	collected := make(map[string]struct{})
+	cursor := ""
 	for page := 1; page <= 3; page++ {
-		rec := s.performJSON(http.MethodGet, fmt.Sprintf("/v1/feed?mode=recent&page=%d&limit=3", page), viewerID, "")
+		path := "/v1/feed?limit=3"
+		if cursor != "" {
+			path += "&cursor=" + url.QueryEscape(cursor)
+		}
+		rec := s.performJSON(http.MethodGet, path, viewerID, "")
 		s.assertStatus(rec, http.StatusOK)
 
 		var body feedEnvelope
@@ -146,6 +149,10 @@ func (s *PostAndFeedSuite) TestFeed_P07_P08_PaginationWithoutRepeats() {
 			_, alreadySeen := collected[post.ID]
 			assert.False(s.T(), alreadySeen, "La publicación %s se repitió en la página %d", post.ID, page)
 			collected[post.ID] = struct{}{}
+		}
+		cursor = body.NextCursor
+		if cursor == "" {
+			break
 		}
 	}
 

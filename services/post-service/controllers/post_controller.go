@@ -88,8 +88,14 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		if errors.Is(err, repositories.ErrPostNotOwned) || errors.Is(err, repositories.ErrPostNotFoundOrUnauthorized) {
+		if errors.Is(err, repositories.ErrPostNotOwned) ||
+			errors.Is(err, repositories.ErrPostNotFoundOrUnauthorized) ||
+			errors.Is(err, repositories.ErrEditWindowExpired) {
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, services.ErrInvalidPostContent) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno al actualizar"})

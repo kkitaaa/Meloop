@@ -98,8 +98,14 @@ func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID string, autho
 		SELECT id_usuario, fecha_creacion
 		FROM publicacion
 		WHERE id_publicacion = $1
+		FOR UPDATE
 	`
-	err := r.db.QueryRowContext(ctx, checkQuery, postID).Scan(&dbAuthorID, &createdAt)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("error al iniciar transacci\u00f3n de edici\u00f3n: %w", err)
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, checkQuery, postID).Scan(&dbAuthorID, &createdAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrPostNotFoundOrUnauthorized
@@ -121,7 +127,7 @@ func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID string, autho
 		WHERE id_publicacion = $2 AND id_usuario = $3
 	`
 
-	result, err := r.db.ExecContext(ctx, query, newContent, postID, authorID)
+	result, err := tx.ExecContext(ctx, query, newContent, postID, authorID)
 	if err != nil {
 		return fmt.Errorf("error al actualizar la publicación: %w", err)
 	}
@@ -134,7 +140,9 @@ func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID string, autho
 	if rowsAffected == 0 {
 		return r.classifyPostMutation(ctx, postID)
 	}
-
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("error al confirmar la edici\u00f3n de la publicaci\u00f3n: %w", err)
+	}
 	return nil
 }
 

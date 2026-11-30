@@ -22,6 +22,9 @@ type stubPostRepo struct {
 func (s *stubPostRepo) CreatePost(context.Context, string, string, *string) (*repositories.Post, error) {
 	return nil, nil
 }
+func (s *stubPostRepo) CreatePostWithMusic(context.Context, string, string, *string, *string) (*repositories.Post, error) {
+	return nil, nil
+}
 func (s *stubPostRepo) UpdatePost(context.Context, string, string, string) error { return nil }
 func (s *stubPostRepo) DeletePost(context.Context, string, string) error         { return nil }
 func (s *stubPostRepo) GetPostByID(context.Context, string, string) (*repositories.Post, error) {

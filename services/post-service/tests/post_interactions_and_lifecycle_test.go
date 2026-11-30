@@ -64,11 +64,11 @@ func (s *PostAndFeedSuite) TestComments_GetThreadedCommentsAndValidation() {
 	require.NoError(s.T(), err)
 
 	// Validaciones de entrada vacía / sin autor
-	badBodyRec := s.performJSON(http.MethodPost, "/api/v1/posts/"+post.ID+"/comments", "", `{invalid`)
+	badBodyRec := s.performJSON(http.MethodPost, "/api/v1/posts/"+post.ID+"/comments", authorID, `{invalid`)
 	s.assertStatus(badBodyRec, http.StatusBadRequest)
 
 	noAuthorRec := s.performJSON(http.MethodPost, "/api/v1/posts/"+post.ID+"/comments", "", `{"content":"sin autor"}`)
-	s.assertStatus(noAuthorRec, http.StatusBadRequest)
+	s.assertStatus(noAuthorRec, http.StatusUnauthorized)
 
 	emptyTextRec := s.performJSON(http.MethodPost, "/api/v1/posts/"+post.ID+"/comments", authorID, `{"content":"   "}`)
 	s.assertStatus(emptyTextRec, http.StatusBadRequest)
@@ -147,8 +147,8 @@ func (s *PostAndFeedSuite) TestValidationEdgeCasesAndOutboxState() {
 	unauthFeed := s.performJSON(http.MethodGet, "/v1/feed", "", "")
 	s.assertStatus(unauthFeed, http.StatusUnauthorized)
 
-	badFeedMode := s.performJSON(http.MethodGet, "/v1/feed?mode=invalid_mode", authorID, "")
-	s.assertStatus(badFeedMode, http.StatusBadRequest)
+	badFeedLimit := s.performJSON(http.MethodGet, "/v1/feed?limit=not-a-number", authorID, "")
+	s.assertStatus(badFeedLimit, http.StatusBadRequest)
 
 	// Upload sin multipart file -> 400 Bad Request
 	noMediaRec := s.performJSON(http.MethodPost, "/api/v1/posts/media", authorID, "")

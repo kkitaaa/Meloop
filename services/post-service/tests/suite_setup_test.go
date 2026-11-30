@@ -187,8 +187,8 @@ func (s *PostAndFeedSuite) SetupSuite() {
 	postController := controllers.NewPostController(s.postService)
 
 	feedRepo := repositories.NewPostgresFeedRepository(db)
-	feedService := services.NewFeedService(feedRepo)
-	feedController := controllers.NewFeedController(feedService)
+	feedService := services.NewFeedService(feedRepo, nil, nil, nil)
+	feedController := controllers.NewFeedController(feedService, 480*time.Millisecond)
 
 	interactionController := controllers.NewInteractionController()
 
@@ -201,15 +201,14 @@ func (s *PostAndFeedSuite) SetupSuite() {
 		c.Next()
 	})
 
-	routes.SetupRoutes(router, likeController, commentController, postController, nil)
-	routes.SetupInteractionRoutes(router, interactionController)
-
-	router.POST("/comments/:id/likes", commentLikeController.AddLike)
-	router.DELETE("/comments/:id/likes/:userId", commentLikeController.RemoveLike)
-
-	router.GET("/v1/feed", feedController.GetMainFeed)
-	router.POST("/v1/posts/:id/like", likeController.AddLike)
-	router.DELETE("/v1/posts/:id/like", likeController.RemoveLike)
+	testAuth := func(c *gin.Context) {
+		if userID := c.GetHeader("X-User-ID"); userID != "" {
+			c.Set("userID", userID)
+		}
+		c.Next()
+	}
+	routes.SetupRoutes(router, testAuth, feedController, likeController, commentController, postController, interactionController, nil)
+	routes.SetupCommentLikeRoutes(router, commentLikeController, testAuth)
 
 	s.router = router
 }
