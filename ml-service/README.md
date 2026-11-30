@@ -1,5 +1,23 @@
-# ML Service
+# Meloop ML Service
 
+## Propósito
+
+`ml-service` es una API independiente en Python que recibe perfiles y candidatos
+preparados por otro componente y devuelve puntuaciones de similitud y
+recomendaciones explicables. Proporciona:
+
+- Compatibilidad entre perfiles de usuarios para ordenar candidatos a amistad.
+- Similitud de contenido entre el perfil musical de un usuario y un catálogo
+  enviado en la petición.
+- Un endpoint de demostración (`/predict`) que genera sugerencias de ejemplo
+  usando el ID y el número de interacciones.
+
+El servicio **no** administra cuentas, autenticación, amistades, publicaciones ni
+el catálogo musical. Tampoco consulta una base de datos, no obtiene candidatos
+por su cuenta, no decide reglas de negocio ni aplica filtros de privacidad o
+bloqueos. El backend debe validar permisos, construir el perfil y proporcionar
+los candidatos permitidos. El servicio no entrena un modelo durante el
+arranque: procesa las entradas recibidas y aplica un modelo de similitud.
 Servicio HTTP de recomendaciones de Meloop. Está desarrollado con Python 3.11+, FastAPI y Pydantic. Recibe perfiles y catálogos preparados por el backend, normaliza sus preferencias y devuelve candidatos ordenados por similitud.
 
 > **Alcance actual:** el servicio implementa principalmente similitud basada en contenido/perfiles mediante similitud coseno. No entrena un modelo con un dataset, no consulta directamente la base de datos de usuarios y no implementa actualmente un recomendador colaborativo en producción. El backend debe enviar los perfiles y el catálogo que se evaluarán.
@@ -28,7 +46,24 @@ Servicio HTTP de recomendaciones de Meloop. Está desarrollado con Python 3.11+,
 
 Desde la raíz del repositorio:
 
-```bash
+> **Alcance del modelo:** el código actual no define los pesos de una
+> especificación denominada “ML-12”. Las características de género, artista y
+> canción tienen el mismo peso. No se debe interpretar el resultado como si ya
+> aplicara ponderaciones ML-12.
+
+## Cómo correrlo
+
+### Requisitos
+
+- Python 3.11 o posterior.
+- pip.
+- Opcional: Docker y Docker Compose para ejecutarlo en contenedor.
+
+### Entorno virtual
+
+Desde la raíz del repositorio, crea y activa un entorno virtual. En PowerShell:
+
+```powershell
 cd ml-service
 python -m venv .venv
 ```
@@ -401,7 +436,7 @@ python scripts/export_openapi.py
 
 El script escribe en `docs/ml-service-openapi.json` y no requiere iniciar el servidor. La UI interactiva está disponible en `/docs` y ReDoc en `/redoc`.
 
-## Estructura
+Respuesta `200`:
 
 ```text
 ml-service/
