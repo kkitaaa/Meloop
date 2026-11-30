@@ -91,6 +91,54 @@ def test_predict_changes_after_new_like():
     assert updated.json()["recommendations"] != initial.json()["recommendations"]
 
 
+
+def test_predict_excludes_explicitly_rejected_ids():
+    response = client.post(
+        "/predict",
+        json={"user_id": 42, "limit": 5, "excluded_ids": ["43", "45"]},
+    )
+
+    assert response.status_code == 200
+    assert [item["item_id"] for item in response.json()["recommendations"]] == [44, 46, 47]
+
+
+def test_friend_recommendations_exclude_explicitly_rejected_users():
+    response = client.post(
+        "/recommendations/friends",
+        json={
+            "user_id": 42,
+            "limit": 3,
+            "excluded_ids": ["8"],
+            "profile": {"genres": ["rock"]},
+            "candidate_profiles": [
+                {"user_id": 7, "profile": {"genres": ["rock"]}},
+                {"user_id": 8, "profile": {"genres": ["rock"]}},
+                {"user_id": 9, "profile": {"genres": ["rock"]}},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assert [item["item_id"] for item in response.json()["recommendations"]] == [7, 9]
+
+
+def test_music_recommendations_exclude_explicitly_rejected_catalog_items():
+    response = client.post(
+        "/recommendations/music",
+        json={
+            "user_id": 42,
+            "excluded_ids": ["102"],
+            "profile": {"genres": ["rock"]},
+            "catalog": [
+                {"item_id": 101, "profile": {"genres": ["rock"]}},
+                {"item_id": 102, "profile": {"genres": ["rock"]}},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assert [item["item_id"] for item in response.json()["recommendations"]] == [101]
+
 def test_predict_rejects_unknown_interaction_type():
     response = client.post(
         "/predict",
