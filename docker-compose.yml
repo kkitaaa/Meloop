@@ -31,10 +31,18 @@ services:
       TEST_SERVICE_URL: http://test-service:8081
       USER_SERVICE_URL: http://user-service:8082
       AUTH_SERVICE_URL: http://auth-service:8083
+      POST_SERVICE_URL: http://post-service:8084
       MEDIA_SERVICE_URL: http://media-service:8085
       SOCIAL_SERVICE_URL: http://social-service:8086
       RECOMMENDATION_SERVICE_URL: http://recommendation-service:8087
+      NOTIFICATION_SERVICE_URL: http://notification-service:8088
+      MUSIC_SERVICE_URL: http://music-service:8091
+      POST_SERVICE_URL: http://post-service:8084
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      # Por defecto solo loopback: X-Forwarded-For del cliente no es confiable.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1,::1}
+      # Firma de X-Client-IP; obligatorio y compartido con auth-service en .env.
+      INTERNAL_GATEWAY_TOKEN: ${INTERNAL_GATEWAY_TOKEN:?debe configurarse en .env}
       RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
       MINIO_ENDPOINT: http://minio:9000
       SUPABASE_URL: ${SUPABASE_URL}
@@ -43,9 +51,13 @@ services:
       - test-service
       - user-service
       - auth-service
-      - media-service
+      - post-service
       - social-service
+      - media-service
       - recommendation-service
+      - notification-service
+      - music-service
+      - post-service
       - redis
       - rabbitmq
       - minio
@@ -85,7 +97,13 @@ services:
       - "8082:8082"
     environment:
       MEDIA_SERVICE_URL: http://media-service:8085
+      AUTH_SERVICE_URL: http://auth-service:8083
       DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@host.docker.internal:5432/postgres?sslmode=disable}
+      SOCIAL_SERVICE_URL: http://social-service:8086
+      SOCIAL_SERVICE_INTERNAL_TOKEN: ${SOCIAL_SERVICE_INTERNAL_TOKEN:?Debes configurar SOCIAL_SERVICE_INTERNAL_TOKEN en .env}
+    depends_on:
+      - social-service
+      - auth-service
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
@@ -101,10 +119,74 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@host.docker.internal:5432/postgres?sslmode=disable}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      AUTH_LOGIN_MAX_ACCOUNT_FAILURES: ${AUTH_LOGIN_MAX_ACCOUNT_FAILURES:-5}
+      AUTH_LOGIN_MAX_IP_FAILURES: ${AUTH_LOGIN_MAX_IP_FAILURES:-20}
+      AUTH_LOGIN_WINDOW_MINUTES: ${AUTH_LOGIN_WINDOW_MINUTES:-15}
+      AUTH_LOGIN_BLOCK_MINUTES: ${AUTH_LOGIN_BLOCK_MINUTES:-15}
+      INTERNAL_GATEWAY_TOKEN: ${INTERNAL_GATEWAY_TOKEN:?debe configurarse en .env}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
       - redis
+    networks:
+      - meloop-network
+
+  post-service:
+    build:
+      context: .
+      dockerfile: services/post-service/Dockerfile
+    container_name: meloop-post-service
+    ports:
+      - "8084:8084"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@host.docker.internal:5432/postgres?sslmode=disable}
+      AUTH_SERVICE_URL: http://auth-service:8083
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      REDIS_REQUIRED: ${REDIS_REQUIRED:-false}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      MINIO_ENDPOINT: minio:9000
+      MINIO_MEDIA_USER: ${MINIO_MEDIA_USER}
+      MINIO_MEDIA_PASSWORD: ${MINIO_MEDIA_PASSWORD}
+      MINIO_MEDIA_BUCKET: ${MINIO_MEDIA_BUCKET:-meloop-media}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      minio:
+        condition: service_started
+    networks:
+      - meloop-network
+
+  social-service:
+    build:
+      context: .
+      dockerfile: services/social-service/Dockerfile
+    container_name: meloop-social-service
+    ports:
+      - "8086:8086"
+    environment:
+      SOCIAL_SERVICE_PORT: 8086
+      DATABASE_URL: ${DATABASE_URL:?Debes configurar DATABASE_URL en .env}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      AUTH_SERVICE_URL: http://auth-service:8083
+      SOCIAL_SERVICE_INTERNAL_TOKEN: ${SOCIAL_SERVICE_INTERNAL_TOKEN:?Debes configurar SOCIAL_SERVICE_INTERNAL_TOKEN en .env}
+      MEDIA_SERVICE_URL: http://media-service:8085
+      MEDIA_SERVICE_INTERNAL_TOKEN: ${MEDIA_SERVICE_INTERNAL_TOKEN:?Debes configurar MEDIA_SERVICE_INTERNAL_TOKEN en .env}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      auth-service:
+        condition: service_started
     networks:
       - meloop-network
 
@@ -122,26 +204,9 @@ services:
       MINIO_MEDIA_USER: ${MINIO_MEDIA_USER}
       MINIO_MEDIA_PASSWORD: ${MINIO_MEDIA_PASSWORD}
       MINIO_MEDIA_BUCKET: ${MINIO_MEDIA_BUCKET:-meloop-media}
+      MEDIA_SERVICE_INTERNAL_TOKEN: ${MEDIA_SERVICE_INTERNAL_TOKEN:?Debes configurar MEDIA_SERVICE_INTERNAL_TOKEN en .env}
     depends_on:
       - minio
-    networks:
-      - meloop-network
-
-  social-service:
-    build:
-      context: .
-      dockerfile: services/social-service/Dockerfile
-    container_name: meloop-social-service
-    ports:
-      - "8086:8086"
-    environment:
-      SOCIAL_SERVICE_PORT: 8086
-      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@host.docker.internal:5432/postgres?sslmode=disable}
-      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    depends_on:
-      - rabbitmq
     networks:
       - meloop-network
 
@@ -167,6 +232,91 @@ services:
         condition: service_started
       rabbitmq:
         condition: service_healthy
+    networks:
+      - meloop-network
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: services/notification-service/Dockerfile
+    container_name: meloop-notification-service
+    ports:
+      - "8088:8088"
+    environment:
+      PORT: 8088
+      AUTH_SERVICE_URL: http://auth-service:8083
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@host.docker.internal:5432/postgres?sslmode=disable}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      auth-service:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - meloop-network
+
+  music-service:
+    build:
+      context: .
+      dockerfile: services/music-service/Dockerfile
+    depends_on:
+      redis:
+        condition: service_started
+    container_name: meloop-music-service
+    ports:
+      - "127.0.0.1:8091:8091"
+    environment:
+      PORT: 8091
+      DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@host.docker.internal:15422/postgres?sslmode=disable}
+      SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
+      SPOTIFY_CLIENT_SECRET: ${SPOTIFY_CLIENT_SECRET:-}
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_DB: 0
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8091/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - meloop-network
+
+  post-service:
+    build:
+      context: .
+      dockerfile: services/post-service/Dockerfile
+    container_name: meloop-post-service
+    ports:
+      - "127.0.0.1:8084:8084"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Debes configurar DATABASE_URL en .env}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      AUTH_SERVICE_URL: http://auth-service:8083
+      SOCIAL_SERVICE_URL: http://social-service:8086
+      SOCIAL_SERVICE_INTERNAL_TOKEN: ${SOCIAL_SERVICE_INTERNAL_TOKEN:?Debes configurar SOCIAL_SERVICE_INTERNAL_TOKEN en .env}
+      RECOMMENDATION_SERVICE_URL: http://recommendation-service:8087
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_MEDIA_USER}
+      MINIO_SECRET_KEY: ${MINIO_MEDIA_PASSWORD}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      auth-service:
+        condition: service_started
+      social-service:
+        condition: service_started
+      redis:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_started
     networks:
       - meloop-network
 

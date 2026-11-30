@@ -87,11 +87,16 @@ MINIO_ROOT_PASSWORD=<contraseña-local-de-minio>
 MINIO_MEDIA_USER=<usuario-local-del-servicio-media>
 MINIO_MEDIA_PASSWORD=<contraseña-local-del-servicio-media>
 MINIO_MEDIA_BUCKET=meloop-media
+DATABASE_URL=postgresql://postgres:<contraseña-local>@host.docker.internal:15422/postgres?sslmode=disable
+SOCIAL_SERVICE_INTERNAL_TOKEN=<secreto-local-aleatorio>
+MEDIA_SERVICE_INTERNAL_TOKEN=<secreto-local-aleatorio>
+INTERNAL_GATEWAY_TOKEN=<secreto-local-aleatorio-compartido-por-gateway-y-auth>
 ```
 
-Usa credenciales de desarrollo distintas a las de cualquier entorno real. No
-guardes secretos en Git. Arranca solo la infraestructura cuando desarrolles los
-servicios en procesos locales:
+Usa credenciales de desarrollo distintas a las de cualquier entorno real. Los
+tokens deben tener al menos 32 caracteres aleatorios; el de Gateway debe ser el
+mismo en `api-gateway` y `auth-service`. No guardes secretos en Git. Arranca
+solo la infraestructura cuando desarrolles los servicios en procesos locales:
 
 ```powershell
 docker compose up -d redis rabbitmq minio minio-init
@@ -124,36 +129,22 @@ docker compose ps
 docker compose logs -f --tail=100
 ```
 
-Esto incluye el API Gateway, `test-service`, `user-service`, `auth-service`,
-`media-service`, `ml-service`, Redis, RabbitMQ y MinIO. **No incluye PostgreSQL**
-ni los demás servicios Go de este documento.
+Esto incluye API Gateway, `test-service`, `user-service`, `auth-service`,
+`social-service`, `media-service`, `recommendation-service`,
+`notification-service`, `post-service`, `music-service`, `ml-service`, Redis,
+RabbitMQ y MinIO.
+**No incluye PostgreSQL**: Supabase local debe estar iniciado aparte.
 
-Para conectar `user-service` del contenedor a la base Supabase local, define en
-`.env` una `DATABASE_URL` accesible desde Docker, por ejemplo usando
-`host.docker.internal` y el puerto configurado por Supabase:
+Define en `.env` una `DATABASE_URL` accesible desde Docker, usando
+`host.docker.internal` y el puerto Supabase configurado en este repositorio:
 
 ```dotenv
 DATABASE_URL=postgresql://postgres:<contraseña-local>@host.docker.internal:15422/postgres?sslmode=disable
 ```
 
-La configuración actual de Compose usa el valor predeterminado `5432` si esa
-variable no está definida; ese puerto no coincide con el `15422` de la
-configuración Supabase del repositorio.
-
-El servicio `auth-service` también necesita `DATABASE_URL` y `REDIS_URL` cuando
-se ejecuta en Docker. El Compose raíz no los define para ese contenedor; agrégalos
-en una sobreescritura local de Compose antes de usar los flujos de autenticación.
-No asumas que el contenedor está conectado a la base o a Redis solo porque esté
-en estado `Up`.
-
-El Gateway en Compose tiene destinos configurados para test, users y auth. Para
-que también enrute a servicios desplegados en la misma red Docker, configura sus
-destinos con nombres de servicio, por ejemplo `MEDIA_SERVICE_URL` como
-`http://media-service:8085`, `SOCIAL_SERVICE_URL` como
-`http://social-service:8086` y `RECOMMENDATION_SERVICE_URL` como
-`http://recommendation-service:8087`. Esos servicios no están incluidos en el
-Compose raíz, así que deben iniciarse aparte o añadirse a una configuración de
-Compose adecuada.
+Compose entrega esa URL a los servicios que consultan PostgreSQL y configura
+las rutas del Gateway con los nombres DNS de la red (`music-service:8091`,
+`post-service:8084`, etc.).
 
 Comandos habituales:
 
@@ -315,7 +306,19 @@ login como un health check. Configuraciones adicionales incluyen
 - **Dependencias:** PostgreSQL; también llama a `media-service` para verificar
   medios (`MEDIA_SERVICE_URL`, por defecto `http://localhost:8085`).
 - **Rutas:** `GET/POST /users`; las rutas `/users/me` y `/v1/users/...` requieren
-  autenticación.
+  autenticación. La búsqueda pública de perfiles requiere sesión:
+  `GET /users/search?q=<texto>&limit=20&offset=0` (también disponible bajo
+  `/v1/users/search`).
+
+La búsqueda consulta username y biografía, prioriza coincidencias exactas y
+prefijos, y usa índices trigram de PostgreSQL para coincidencias aproximadas.
+Devuelve solo ID, username, foto y biografía de perfiles `PUBLICO`; excluye la
+cuenta solicitante, cuentas suspendidas y usuarios con bloqueo en cualquiera
+de las dos direcciones. Perfiles `AMIGOS` o `PRIVADO` no aparecen en los
+resultados. `q` debe tener entre 2 y 100 caracteres; `limit` acepta de 1 a 50
+(por defecto 20) y `offset` de 0 a 1.000.000 (por defecto 0). La migración de
+índices se aplica con `npx supabase migration up` en la base local, sin
+reinicializar ni borrar los datos existentes.
 
 ```powershell
 $env:DATABASE_URL = "postgresql://postgres:<contraseña-local>@127.0.0.1:15422/postgres?sslmode=disable"
@@ -383,15 +386,56 @@ conexión y credenciales válidas.
 ### Post — `services/post-service`
 
 - **Puerto:** `8084`.
-- **Dependencias:** PostgreSQL, MinIO y RabbitMQ. Configura `DATABASE_URL`
-  (acepta `DB_URL` como alternativa), `MINIO_*` y `RABBITMQ_URL`. El servicio
-  puede continuar aunque falle la publicación de un evento a RabbitMQ; registra
-  una advertencia.
-- **Rutas:** `GET /health`, operaciones de publicaciones, likes y comentarios
-  bajo `/api/v1/posts`.
+- **Dependencias:** PostgreSQL, Redis, MinIO y RabbitMQ; `social-service` para
+  exclusión bidireccional de bloqueos y `auth-service` para verificar la sesión
+  del feed. `recommendation-service` es opcional. Configura `DATABASE_URL`
+  (acepta `DB_URL` como alternativa), `REDIS_URL` (o `REDIS_PASSWORD`),
+  `AUTH_SERVICE_URL`, `SOCIAL_SERVICE_URL`, `RECOMMENDATION_SERVICE_URL`,
+  `FEED_REQUEST_TIMEOUT`, `AUTH_SERVICE_TIMEOUT`, `FEED_RECOMMENDATION_TIMEOUT`,
+  `FEED_POSTGRES_TIMEOUT`, `SOCIAL_BLOCKS_TIMEOUT`, `FEED_REDIS_TIMEOUT`,
+  `MINIO_*` y `RABBITMQ_URL`. Los timeout del feed aceptan duraciones Go como
+  `80ms`; sus valores predeterminados son 480, 60, 50, 220, 100 y 50 ms,
+  respectivamente. El servicio puede continuar aunque falle la publicación de
+  un evento a RabbitMQ; registra una advertencia.
+- **Rutas:** `GET /health`, operaciones de publicaciones, likes, comentarios y
+  guardados/compartidos bajo `/api/v1/posts`, `GET /api/v1/users/me/saved` y
+  `GET /v1/feed?limit=20&cursor=`. El feed mezcla
+  publicaciones propias, públicas y de amigos aceptados de los últimos siete
+  días; aplica privacidad y moderación, limita la consulta PostgreSQL a 200
+  candidatos, deduplica y conserva hasta 200 IDs
+  ordenados en Redis como `feed:{userID}:{snapshotID}` durante dos minutos. El middleware
+  valida el token Bearer con `auth-service` y establece la identidad autenticada
+  en el contexto; las rutas de producto consumen esa identidad y no confían en
+  IDs de usuario enviados por el cliente.
+
+  Los bloqueos se consultan primero en `social-service` por
+  `/internal/blocks/exclude`; si falla, el servicio consulta PostgreSQL con la
+  misma semántica bidireccional. Si fallan ambas fuentes, el feed falla cerrado
+  y no devuelve publicaciones. Redis es best-effort: si no está disponible, se
+  conserva la instantánea en memoria local durante dos minutos; esa paginación
+  de respaldo solo es compartida por solicitudes que lleguen a la misma
+  instancia. Los posts eliminados o cuya visibilidad cambió después de la
+  instantánea se omiten al leer cada página. Si el cursor expiró o su instantánea
+  no está disponible en esta instancia, responde `410 Gone`.
+
+  La llamada a recomendaciones tiene un timeout breve y es best-effort: si el
+  servicio falla, se omite esa fuente. El servicio de recomendaciones actual
+  devuelve `item_key`/`item_id`; solo los IDs que coincidan con publicaciones
+  elegibles pueden influir en el ranking y nunca eluden privacidad o bloqueos.
+  Ese endpoint solo acepta IDs de usuario numéricos; con IDs no numéricos se
+  omiten las recomendaciones.
+  Como P-08 no está definido en el repositorio, el ranking implementado es una
+  aproximación: recencia + `log(1 + likes + 2 * comentarios)` +
+  `recommendation_score`; desempata por fecha descendente y luego ID ascendente.
+  Cada publicación del feed incluye `author_name` (username) y
+  `comments_count`, además de los campos del detalle de publicación.
 
 ```powershell
 $env:DATABASE_URL = "postgresql://postgres:<contraseña-local>@127.0.0.1:15422/postgres?sslmode=disable"
+$env:REDIS_URL = "redis://:<contraseña-local-de-redis>@127.0.0.1:6379"
+$env:AUTH_SERVICE_URL = "http://localhost:8083"
+$env:SOCIAL_SERVICE_URL = "http://localhost:8086"
+$env:RECOMMENDATION_SERVICE_URL = "http://localhost:8087"
 $env:RABBITMQ_URL = "amqp://<usuario>:<contraseña>@localhost:5672/"
 $env:MINIO_ENDPOINT = "localhost:9000"
 Set-Location services\post-service
@@ -400,7 +444,16 @@ go test ./...
 go run .
 ```
 
-En otra terminal, verifica `http://localhost:8084/health`.
+Para comprobar la forma de las consultas contra una base Supabase migrada,
+define opcionalmente `TEST_DATABASE_URL` al ejecutar `go test ./...`. Las pruebas
+de integración ejercitan las consultas del feed sin modificar registros. Para
+comprobar la escritura y lectura de snapshots contra Redis, define
+`TEST_REDIS_URL` (por ejemplo, `redis://localhost:6379/0`); esa prueba borra su
+clave al terminar.
+
+En otra terminal, verifica `http://localhost:8084/health`. Para probar el feed,
+envía `X-User-ID` y solicita por ejemplo
+`http://localhost:8084/v1/feed?limit=20&cursor=`.
 
 ### Social — `services/social-service`
 
@@ -447,6 +500,35 @@ go run .
 necesitan para consumir y persistir eventos. Comprueba `/health` y luego `/ready`;
 la segunda requiere que ML esté disponible en el URL configurado.
 
+### Music — `services/music-service`
+
+- **Puerto:** `8091` (`PORT`).
+- **Dependencia:** PostgreSQL/Supabase con las migraciones del repositorio;
+  define `DATABASE_URL` al ejecutar el módulo localmente. En Compose se usa la
+  URL compartida configurada en `.env` o el valor local predeterminado de
+  `host.docker.internal:15422`.
+- **Rutas:** `GET /api/v1/music/search?q=<texto>&artist=<artista>&limit=10&offset=0`,
+  `GET /api/v1/music/{id}` y `GET /health`. Spotify es opcional para buscar el
+  catálogo local; si se configuran `SPOTIFY_CLIENT_ID` y
+  `SPOTIFY_CLIENT_SECRET`, el servicio mantiene el token de Spotify renovado.
+  La búsqueda respeta privacidad y bloqueos al contar publicaciones y devolver
+  publicaciones relacionadas.
+- El API Gateway publica esas rutas bajo sesión autenticada. En Compose, el
+  puerto directo del servicio queda enlazado a loopback para desarrollo local.
+
+Para ejecutarlo fuera de Docker:
+
+```powershell
+$env:DATABASE_URL = "postgresql://postgres:<contraseña-local>@127.0.0.1:15422/postgres?sslmode=disable"
+Set-Location services\music-service
+go mod download
+go run .
+```
+
+Consulta desde el Gateway: `http://localhost:8080/api/v1/music/search?q=<texto>`.
+La ruta `/health` devuelve `503` si PostgreSQL no está disponible y `200` con
+estado `degraded` cuando Spotify no está configurado.
+
 ### Gamification — `services/gamification-service`
 
 - **Puerto:** no verificado. `config.go` declara `8089`, pero `main.go` contiene
@@ -491,12 +573,12 @@ válido (por ejemplo `user.level_up`) y confirma la fila resultante en Supabase
 Studio. El README del servicio describe el payload y los criterios de
 idempotencia.
 
-### Chat, Moderation y Music
+### Chat y Moderation
 
-Los directorios `services/chat-service`, `services/moderation-service` y
-`services/music-service` contienen actualmente un `main.go` mínimo que registra
-que el proceso inició y termina. No levantan servidor HTTP ni tienen pruebas de
-servicio configuradas; por tanto, no hay puerto ni endpoint que probar todavía.
+Los directorios `services/chat-service` y `services/moderation-service` contienen
+actualmente un `main.go` mínimo que registra que el proceso inició y termina.
+No levantan servidor HTTP ni tienen pruebas de servicio configuradas; por tanto,
+no hay puerto ni endpoint que probar todavía.
 Puedes comprobar que cada módulo compila con:
 
 ```powershell
@@ -506,7 +588,7 @@ go test ./...
 go run .
 ```
 
-Repite cambiando `chat-service` por `moderation-service` y `music-service`.
+Repite cambiando `chat-service` por `moderation-service`.
 `go run .` finalizará enseguida; esto es el comportamiento actual del código,
 no un servicio que quede escuchando.
 
@@ -523,10 +605,11 @@ go test ./...
 
 ## 8. Kubernetes local con kind
 
-Esta configuración es un entorno local para probar el flujo de recomendaciones:
-API Gateway Go (`8080`) → `recommendation-service` (`8087`) → ML (`8001`), con
-Redis (`6379`) y un volumen persistente. El Ingress expone el Gateway. No
-despliega todos los microservicios de Compose ni crea PostgreSQL: la conexión
+Esta configuración es un entorno local para probar recomendaciones y búsqueda:
+API Gateway Go (`8080`) → `post-service` (`8084`) / `music-service` (`8091`), y
+`recommendation-service` (`8087`) → ML (`8001`), con Redis (`6379`) y un volumen
+persistente. El Ingress expone el Gateway. No despliega todos los microservicios
+de Compose ni crea PostgreSQL: la conexión
 `DATABASE_URL` de recomendaciones es opcional y debe apuntar a una base externa
 compatible si necesitas perfiles persistidos.
 
@@ -562,8 +645,10 @@ propio directorio:
 ```powershell
 docker build -t meloop-api-gateway:dev -f services\api-gateway\Dockerfile .
 docker build -t meloop-recommendation-service:dev -f services\recommendation-service\Dockerfile .
+docker build -t meloop-music-service:dev -f services\music-service\Dockerfile .
+docker build -t meloop-post-service:dev -f services\post-service\Dockerfile .
 docker build -t meloop-ml-service:dev .\ml-service
-kind load docker-image meloop-api-gateway:dev meloop-recommendation-service:dev meloop-ml-service:dev --name meloop
+kind load docker-image meloop-api-gateway:dev meloop-recommendation-service:dev meloop-music-service:dev meloop-post-service:dev meloop-ml-service:dev --name meloop
 ```
 
 Si cambias el código y reconstruyes una imagen `:dev`, vuelve a ejecutar
@@ -748,13 +833,14 @@ infraestructura, también detiene Redis, RabbitMQ y MinIO.
 | Test | `8081` | Sí | API Go para pruebas de respuestas |
 | Users | `8082` | Sí | API Go; requiere DB |
 | Auth | `8083` | Sí | API Go; requiere DB y Redis |
-| Post | `8084` | No | API Go; DB, MinIO y RabbitMQ |
+| Post | `8084` | Sí | API Go; DB, Redis, Auth, MinIO y RabbitMQ |
 | Media | `8085` | Sí | API Go; almacenamiento MinIO |
-| Social | `8086` | No | API Go; DB y RabbitMQ |
-| Recommendation | `8087` | No | API Go; Redis y ML |
+| Social | `8086` | Sí | API Go; DB y RabbitMQ |
+| Recommendation | `8087` | Sí | API Go; Redis y ML |
 | Gamification | No verificado | No | Actualmente no compila; ver el bloqueo en su sección |
-| Chat, Moderation, Music | — | No | Esqueletos; no escuchan HTTP |
-| Notification | — | No | Worker; no escucha HTTP |
+| Music | `8091` | Sí | API Go; requiere PostgreSQL, Spotify opcional |
+| Chat, Moderation | — | No | Esqueletos; no escuchan HTTP |
+| Notification | — | Sí | Worker; no escucha HTTP |
 | ML | `8001` | Sí | FastAPI |
 | Backend NestJS | `3000` | No | API Node.js |
 | PostgreSQL local | `15422` | No | Supabase CLI |

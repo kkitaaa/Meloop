@@ -46,6 +46,20 @@ kubectl get resourcequota -n student-acofre
 kubectl describe resourcequota -n student-acofre
 ```
 
+## Habilitar el filtrado de bloqueos del feed
+
+El post-service del namespace `student-mcrisosto` llama al servicio `meloop-social` de `student-acofre`. Carga el mismo token aleatorio en ambos namespaces antes de aplicar los manifiestos:
+
+```powershell
+if (-not $env:SOCIAL_SERVICE_INTERNAL_TOKEN) { throw 'Carga SOCIAL_SERVICE_INTERNAL_TOKEN desde tu gestor de secretos.' }
+foreach ($namespace in @('student-acofre', 'student-mcrisosto')) {
+    kubectl create secret generic meloop-social-internal --namespace $namespace --from-literal=token="$env:SOCIAL_SERVICE_INTERNAL_TOKEN" --dry-run=client --output=yaml | kubectl apply -f -
+}
+Remove-Item Env:SOCIAL_SERVICE_INTERNAL_TOKEN
+```
+
+El Deployment del post-service apunta a `http://meloop-social.student-acofre.svc.cluster.local:8086` y ambos servicios leen el token del Secret `meloop-social-internal`.
+
 ## Ejecutar las seis migraciones
 
 Desde la raíz del repositorio:
@@ -130,6 +144,37 @@ kubectl get deployment,service,pods -n student-acofre -l app.kubernetes.io/name=
 ```
 
 El API Gateway debe tener su variable `USER_SERVICE_URL` apuntando a `http://meloop-user:8082`. El Deployment del Gateway no forma parte de este manifiesto y no se modifica aquí. El servicio no expone una ruta HTTP de salud, por lo que las probes usan TCP.
+
+### Límite de login en el entorno universitario
+
+El repositorio no incluye el Deployment del Gateway ni el del Auth Service en
+`student-acofre`, por lo que no se puede editar un manifiesto local. Antes de
+desplegar, verifica los nombres reales y configura en **ambos** deployments:
+
+- `INTERNAL_GATEWAY_TOKEN`: mismo valor aleatorio de al menos 32 bytes, tomado
+  de un Secret existente y gestionado fuera del repositorio (no imprimirlo).
+  Ambos servicios rechazan en el arranque valores vacíos, marcadores o secretos
+  cortos. Auth Service solo acepta `X-Client-IP` si lleva la firma HMAC
+  calculada con ese valor.
+- `AUTH_LOGIN_MAX_ACCOUNT_FAILURES`, `AUTH_LOGIN_MAX_IP_FAILURES`,
+  `AUTH_LOGIN_WINDOW_MINUTES`, `AUTH_LOGIN_BLOCK_MINUTES` solo en Auth Service.
+- `TRUSTED_PROXIES` solo en el Gateway: por defecto es solo loopback. Debe
+  contener la CIDR **verificada** de los pods del Ingress; no se asume ninguna
+  CIDR del clúster. Obtén las IP con `kubectl get pods -o wide` y deriva la CIDR
+  de la red real del clúster antes de fijarla.
+
+Comandos orientativos (sustituye los nombres tras verificarlos con
+`kubectl get deploy -n student-acofre`):
+
+```powershell
+kubectl get deploy -n student-acofre
+kubectl get pods -n student-acofre -l app.kubernetes.io/component=ingress-controller -o wide
+kubectl set env deployment/meloop-api-gateway -n student-acofre --from=secret/<secret-real> INTERNAL_GATEWAY_TOKEN=INTERNAL_GATEWAY_TOKEN
+kubectl set env deployment/meloop-api-gateway -n student-acofre TRUSTED_PROXIES=<CIDR_VERIFICADA>
+kubectl set env deployment/<auth-deployment-real> -n student-acofre --from=secret/<secret-real> INTERNAL_GATEWAY_TOKEN=INTERNAL_GATEWAY_TOKEN
+kubectl set env deployment/<auth-deployment-real> -n student-acofre AUTH_LOGIN_MAX_ACCOUNT_FAILURES=5 AUTH_LOGIN_MAX_IP_FAILURES=20 AUTH_LOGIN_WINDOW_MINUTES=15 AUTH_LOGIN_BLOCK_MINUTES=15
+kubectl rollout status deployment/meloop-api-gateway -n student-acofre --timeout=180s
+```
 
 El repositorio no incluye el manifiesto del Deployment del Gateway ni un Service de Auth llamado `meloop-auth-service`, por lo que sus nombres no se pueden verificar localmente. Antes de desplegar User Service, confirma que ese Service exista en `student-acofre` y configura el Gateway existente (sin imprimir variables/Secrets) con:
 

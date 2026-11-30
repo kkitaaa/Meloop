@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -12,12 +13,24 @@ import (
 	"github.com/meloop/social-service/services"
 )
 
-type FriendshipController struct {
-	service services.FriendshipService
+// AvatarResolver resuelve claves de foto de perfil a URLs firmadas de descarga.
+type AvatarResolver interface {
+	ResolveProfileImageURLs(ctx context.Context, objectKeys []string) (map[string]string, error)
 }
 
-func NewFriendshipController(service services.FriendshipService) *FriendshipController {
-	return &FriendshipController{service: service}
+type FriendshipController struct {
+	service        services.FriendshipService
+	avatarResolver AvatarResolver
+}
+
+const interactionUnavailable = "Interacción no disponible"
+
+func NewFriendshipController(service services.FriendshipService, avatarResolver ...AvatarResolver) *FriendshipController {
+	ctrl := &FriendshipController{service: service}
+	if len(avatarResolver) > 0 {
+		ctrl.avatarResolver = avatarResolver[0]
+	}
+	return ctrl
 }
 
 func (ctrl *FriendshipController) Send(c *gin.Context) {
@@ -70,13 +83,13 @@ func (ctrl *FriendshipController) Cancel(c *gin.Context) {
 	})
 }
 
-func (ctrl *FriendshipController) ListFriends(c *gin.Context) {
+func pageLimit(c *gin.Context) (int, bool) {
 	limit := 20
 	if rawLimit, exists := c.GetQuery("limit"); exists {
 		parsedLimit, err := strconv.Atoi(rawLimit)
 		if err != nil || parsedLimit <= 0 {
 			httpresponse.BadRequestGin(c, "El parámetro limit debe ser un entero positivo")
-			return
+			return 0, false
 		}
 		limit = parsedLimit
 		if limit > 50 {
@@ -84,6 +97,14 @@ func (ctrl *FriendshipController) ListFriends(c *gin.Context) {
 		}
 	}
 
+	return limit, true
+}
+
+func (ctrl *FriendshipController) ListFriends(c *gin.Context) {
+	limit, ok := pageLimit(c)
+	if !ok {
+		return
+	}
 	var cursor *models.FriendCursor
 	if rawCursor, exists := c.GetQuery("cursor"); exists {
 		var err error
@@ -109,7 +130,7 @@ func (ctrl *FriendshipController) ListFriends(c *gin.Context) {
 	nextCursor := ""
 	if result.HasMore && len(result.Friends) > 0 {
 		lastFriend := result.Friends[len(result.Friends)-1]
-		nextCursor, err = encodeFriendCursor(models.FriendCursor{
+		nextCursor, err = encodeCursor(models.FriendCursor{
 			FechaAmistad: lastFriend.FechaAmistad,
 			IDAmistad:    lastFriend.IDAmistad,
 		})
@@ -167,6 +188,36 @@ func (ctrl *FriendshipController) GetFriendProfile(c *gin.Context) {
 	httpresponse.SuccessGin(c, http.StatusOK, result)
 }
 
+func (ctrl *FriendshipController) GetMutualFriends(c *gin.Context) {
+	userID := strings.TrimSpace(c.GetString(ContextUserIDKey))
+	targetID := strings.TrimSpace(c.Param("id"))
+	limit := 20
+	if rawLimit := strings.TrimSpace(c.Query("limit")); rawLimit != "" {
+		parsedLimit, err := strconv.Atoi(rawLimit)
+		if err != nil || parsedLimit <= 0 || parsedLimit > services.MaxMutualFriendsLimit {
+			httpresponse.BadRequestGin(c, "El parámetro limit debe ser un entero entre 1 y 100")
+			return
+		}
+		limit = parsedLimit
+	}
+
+	result, err := ctrl.service.GetMutualFriends(c.Request.Context(), userID, targetID, limit, c.Query("cursor"))
+	if err != nil {
+		switch {
+		case errors.Is(err, services.ErrSelfMutualFriends):
+			httpresponse.ErrorGin(c, http.StatusBadRequest, "SELF_QUERY", "No puedes consultar amigos en común contigo mismo")
+		case errors.Is(err, services.ErrUserNotFound), errors.Is(err, services.ErrBlocked):
+			httpresponse.NotFoundGin(c, "Usuario no encontrado")
+		case errors.Is(err, services.ErrInvalidPagination):
+			httpresponse.BadRequestGin(c, "El cursor no es válido")
+		default:
+			ctrl.handleError(c, err)
+		}
+		return
+	}
+	httpresponse.SuccessGin(c, http.StatusOK, result)
+}
+
 func (ctrl *FriendshipController) BlockUser(c *gin.Context) {
 	var request models.BlockUserRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
@@ -179,6 +230,95 @@ func (ctrl *FriendshipController) BlockUser(c *gin.Context) {
 		return
 	}
 	httpresponse.SuccessGin(c, http.StatusOK, gin.H{"mensaje": "Usuario bloqueado correctamente"})
+}
+
+func (ctrl *FriendshipController) UnblockUser(c *gin.Context) {
+	blockedID := strings.TrimSpace(c.Param("id"))
+	if blockedID == "" {
+		httpresponse.BadRequestGin(c, "El identificador del usuario es requerido")
+		return
+	}
+	if err := ctrl.service.UnblockUser(c, c.GetString(ContextUserIDKey), blockedID); err != nil {
+		ctrl.handleError(c, err)
+		return
+	}
+	httpresponse.SuccessGin(c, http.StatusOK, gin.H{"mensaje": "Usuario desbloqueado correctamente"})
+}
+
+func (ctrl *FriendshipController) ListBlocked(c *gin.Context) {
+	limit, ok := pageLimit(c)
+	if !ok {
+		return
+	}
+	var cursor *models.BlockCursor
+	if raw := c.Query("cursor"); raw != "" {
+		cursor = new(models.BlockCursor)
+		if decodeCursor(raw, cursor) != nil || cursor.BlockedAt.IsZero() || strings.TrimSpace(cursor.ID) == "" || len(cursor.ID) > 64 {
+			httpresponse.ErrorGin(c, http.StatusBadRequest, "INVALID_CURSOR", "El cursor de paginación es inválido")
+			return
+		}
+	}
+	page, err := ctrl.service.ListBlocked(c, c.GetString(ContextUserIDKey), limit, cursor)
+	if err != nil {
+		ctrl.handleError(c, err)
+		return
+	}
+	ctrl.resolveBlockedAvatars(c, page.Users)
+	next := ""
+	if page.Next != nil {
+		next, err = encodeCursor(page.Next)
+		if err != nil {
+			httpresponse.InternalErrorGin(c)
+			return
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": page.Users, "error": nil, "next_cursor": next})
+}
+
+// resolveBlockedAvatars sustituye las claves internas por URLs firmadas. Ante ausencia o fallo,
+// deja avatar_url en null; nunca expone la clave de almacenamiento.
+func (ctrl *FriendshipController) resolveBlockedAvatars(ctx context.Context, users []models.BlockedUser) {
+	keys := make([]string, 0, len(users))
+	for _, user := range users {
+		if user.AvatarURL != nil && strings.TrimSpace(*user.AvatarURL) != "" {
+			keys = append(keys, strings.TrimSpace(*user.AvatarURL))
+		}
+	}
+
+	urls := map[string]string{}
+	if len(keys) > 0 && ctrl.avatarResolver != nil {
+		resolved, err := ctrl.avatarResolver.ResolveProfileImageURLs(ctx, keys)
+		if err == nil {
+			urls = resolved
+		}
+	}
+
+	for i := range users {
+		key := ""
+		if users[i].AvatarURL != nil {
+			key = strings.TrimSpace(*users[i].AvatarURL)
+		}
+		url := urls[key]
+		if key == "" || url == "" {
+			users[i].AvatarURL = nil
+			continue
+		}
+		users[i].AvatarURL = &url
+	}
+}
+
+func (ctrl *FriendshipController) GetFriendsCount(c *gin.Context) {
+	userID := strings.TrimSpace(c.Param("id"))
+	if userID == "" {
+		httpresponse.BadRequestGin(c, "El identificador del usuario es requerido")
+		return
+	}
+	count, err := ctrl.service.GetFriendsCount(c.Request.Context(), userID)
+	if err != nil {
+		ctrl.handleError(c, err)
+		return
+	}
+	httpresponse.SuccessGin(c, http.StatusOK, gin.H{"count": count})
 }
 
 func (ctrl *FriendshipController) ValidateInteraction(c *gin.Context) {
@@ -201,7 +341,7 @@ func (ctrl *FriendshipController) ValidateInteraction(c *gin.Context) {
 	err := ctrl.service.ValidateInteraction(c, userID, targetID)
 	if err != nil {
 		if errors.Is(err, services.ErrBlocked) {
-			httpresponse.ForbiddenGin(c, "No se permiten interacciones entre estos usuarios debido a un bloqueo")
+			httpresponse.ForbiddenGin(c, interactionUnavailable)
 			return
 		}
 		ctrl.handleError(c, err)
@@ -229,15 +369,7 @@ func (ctrl *FriendshipController) GetFriendSuggestions(c *gin.Context) {
 	httpresponse.SuccessGin(c, http.StatusOK, result)
 }
 
-func (ctrl *FriendshipController) ExcludeBlocked(c *gin.Context) {
-	ctrl.excludeBlocked(c, true)
-}
-
 func (ctrl *FriendshipController) ExcludeBlockedInternal(c *gin.Context) {
-	ctrl.excludeBlocked(c, false)
-}
-
-func (ctrl *FriendshipController) excludeBlocked(c *gin.Context, authenticated bool) {
 	var req models.ExcludeBlockedRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpresponse.BadRequestGin(c, "Payload JSON inválido: "+err.Error())
@@ -245,21 +377,8 @@ func (ctrl *FriendshipController) excludeBlocked(c *gin.Context, authenticated b
 	}
 
 	userID := strings.TrimSpace(req.UserID)
-	legacyUserID := strings.TrimSpace(req.IDUsuario)
-	if authenticated {
-		authenticatedUserID := strings.TrimSpace(c.GetString(ContextUserIDKey))
-		if authenticatedUserID == "" {
-			httpresponse.UnauthorizedGin(c, "No se encontró sesión de usuario autenticada")
-			return
-		}
-		if (userID != "" && userID != authenticatedUserID) ||
-			(legacyUserID != "" && legacyUserID != authenticatedUserID) {
-			httpresponse.ForbiddenGin(c, "El usuario solicitado no coincide con la sesión autenticada")
-			return
-		}
-		userID = authenticatedUserID
-	} else if userID == "" {
-		userID = legacyUserID
+	if userID == "" {
+		userID = strings.TrimSpace(req.IDUsuario)
 	}
 	if userID == "" {
 		httpresponse.BadRequestGin(c, "El identificador del usuario de referencia (user_id) es requerido")
@@ -326,10 +445,10 @@ func (ctrl *FriendshipController) handleError(c *gin.Context, err error) {
 		httpresponse.NotFoundGin(c, "No se encontraron candidatos disponibles para sugerencias de amistad")
 	case errors.Is(err, services.ErrRequestConflict):
 		httpresponse.ConflictGin(c, "Ya existe una solicitud o amistad entre estos usuarios")
-	case errors.Is(err, services.ErrAlreadyBlocked):
-		httpresponse.ConflictGin(c, "El usuario ya se encuentra bloqueado")
 	case errors.Is(err, services.ErrBlocked):
-		httpresponse.ForbiddenGin(c, "No se permiten interacciones entre estos usuarios debido a un bloqueo")
+		httpresponse.ForbiddenGin(c, interactionUnavailable)
+	case errors.Is(err, services.ErrBlockNotFound):
+		httpresponse.NotFoundGin(c, "Recurso no encontrado")
 	case errors.Is(err, services.ErrRequestNotFound):
 		httpresponse.NotFoundGin(c, "Solicitud de amistad no encontrada")
 	case errors.Is(err, services.ErrFriendshipNotFound):

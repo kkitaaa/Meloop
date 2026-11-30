@@ -26,20 +26,20 @@ func SetupRoutes(router *gin.Engine, controller *controllers.FriendshipControlle
 		// RF-13: Bloqueo de usuarios y validación de interacciones
 		protected.POST("/blocks", controller.BlockUser)
 		protected.POST("/block", controller.BlockUser)
+		protected.DELETE("/blocks/:id", controller.UnblockUser)
 		protected.GET("/validate-interaction", controller.ValidateInteraction)
 		protected.POST("/validate-interaction", controller.ValidateInteraction)
-		protected.POST("/blocks/exclude", controller.ExcludeBlocked)
 
 		// RF-14: Sugerencias de amistad
 		protected.GET("/suggestions", controller.GetFriendSuggestions)
 		protected.GET("/recommendations", controller.GetFriendSuggestions)
 	}
 
-	// Endpoint interno para comunicación entre microservicios (no requiere sesión JWT de usuario final)
-	internal := router.Group("/internal")
-	{
-		internal.POST("/blocks/exclude", controller.ExcludeBlockedInternal)
-	}
+	versionedSocial := router.Group("/v1/social")
+	versionedSocial.Use(controllers.AuthRequired(validator))
+	versionedSocial.GET("/users/:id/mutual-friends", controller.GetMutualFriends)
+	versionedSocial.GET("/me/blocked", controller.ListBlocked)
+	versionedSocial.DELETE("/blocks/:id", controller.UnblockUser)
 
 	// Acceso directo a sugerencias de amistad
 	suggestions := router.Group("/suggestions")
@@ -47,6 +47,13 @@ func SetupRoutes(router *gin.Engine, controller *controllers.FriendshipControlle
 	{
 		suggestions.GET("", controller.GetFriendSuggestions)
 	}
+}
+
+func SetupInternalRoutes(router *gin.Engine, controller *controllers.FriendshipController, token string) {
+	internal := router.Group("/internal")
+	internal.Use(controllers.InternalServiceRequired(token))
+	internal.POST("/blocks/exclude", controller.ExcludeBlockedInternal)
+	internal.GET("/users/:id/friends/count", controller.GetFriendsCount)
 }
 
 // SetupSuggestionRoutes configura las rutas REST de sugerencias de amistad (RF-14).

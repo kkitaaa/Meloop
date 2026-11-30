@@ -60,8 +60,8 @@ Para permitir que otros microservicios consuman esta lógica sin necesidad de im
 ### Endpoint
 - **Método:** `POST`
 - **Ruta interna:** `/internal/blocks/exclude` (diseñado para comunicación servicio a servicio, sin necesidad de sesión JWT de usuario final)
-- **Ruta alternativa protegida:** `/friends/blocks/exclude` (utiliza el header `X-User-ID` si `user_id` no se incluye en el cuerpo)
-- **Headers:** `Content-Type: application/json`
+- **Acceso:** exclusivamente entre servicios; no se expone una variante de exclusión para usuarios finales.
+- **Headers:** `Content-Type: application/json` y `Authorization: Bearer <SOCIAL_SERVICE_INTERNAL_TOKEN>`.
 
 ### Solicitud (Request Payload)
 ```json
@@ -115,23 +115,25 @@ Para permitir que otros microservicios consuman esta lógica sin necesidad de im
 La lógica aplica estrictamente las siguientes reglas:
 1. **Unilateral Saliente ($U \to C$):** Si el usuario de referencia $U$ bloqueó al candidato $C$, $C$ es excluido.
 2. **Unilateral Entrante ($C \to U$):** Si el candidato $C$ bloqueó al usuario de referencia $U$, $C$ es excluido.
-3. **Bloqueo Mutuo ($U \leftrightarrow C$):** Si ambos se bloquearon mutuamente, $C$ es excluido (sin duplicados en la respuesta).
+3. **Bloqueo mutuo ($U \leftrightarrow C$):** Si ambos se bloquearon mutuamente, $C$ es excluido (sin duplicados en la respuesta).
 4. **Sin Bloqueo:** Si no existe registro en `BLOQUEO` entre $U$ y $C$, $C$ se conserva en su posición relativa.
 5. **Ausencia de falsos positivos:** Si $C$ o $U$ tienen bloqueos con terceros no involucrados en la consulta, estos no afectan el resultado.
 6. **Inmutabilidad:** El slice `candidateIDs` original nunca es modificado ni rebanado in-place; se asigna y retorna una nueva estructura limpia.
 7. **Manejo de vacíos:** Si `candidateIDs` está vacío, se retorna inmediatamente un slice vacío `[]` sin realizar llamadas a la base de datos ni provocar errores.
+
+El `post-service` no cachea los resultados de bloqueo: consulta a `social-service` en cada operación con los autores candidatos de esa respuesta. Así, bloquear o desbloquear se refleja en la siguiente consulta y no se necesita propagar invalidaciones entre servicios.
 
 ---
 
 ## 5. Guía de Integración para los Servicios Consumidores
 
 ### 5.1 `post-service`
-- **Caso de uso:** Exclusión de publicaciones cuyos autores tienen una relación de bloqueo con el usuario que consulta el feed o realiza búsquedas (`requesterID`).
+- **Caso de uso:** Exclusión de publicaciones cuyos autores tienen una relación de bloqueo con el usuario que consulta publicaciones, perfiles, búsquedas, guardados, comentarios o el feed (`requesterID`).
 - **Integración recomendada:**
-  1. El controlador o servicio obtiene los posts candidatos desde la base de datos.
-  2. Extrae los IDs de autor únicos (`authorIDs`).
-  3. Realiza una petición `POST` a `http://social-service:8084/internal/blocks/exclude` enviando `user_id = requesterID` y `candidate_ids = authorIDs`.
-  4. Conserva únicamente los posts cuyos autores pertenezcan a `data.candidate_ids` (o descarta aquellos en `data.excluded_ids`).
+  1. Obtener de la base de datos los autores asociados a la operación (el autor del post/perfil, autores que coincidan con la búsqueda, autores guardados o autores de comentarios/feed candidatos).
+  2. Enviar esos IDs como `candidate_ids` a `social-service`; nunca listar todos los usuarios para averiguar bloqueos.
+  3. Aplicar los IDs excluidos en la consulta final o filtrar los candidatos antes de construir la respuesta.
+  4. Consultar en cada operación para que los bloqueos y desbloqueos surtan efecto sin esperar una caché.
 - **Ejemplo en Go:**
   ```go
   socialURL := os.Getenv("SOCIAL_SERVICE_URL") // Ej: "http://social-service:8084"
