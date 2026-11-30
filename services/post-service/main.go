@@ -112,29 +112,27 @@ func main() {
 	}
 
 	// 4. Auto-migrar las tablas del módulo de likes, comentarios y publicaciones
-	err = db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.Post{})
+	err = db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.CommentLike{}, &models.Post{}, &models.OutboxEvent{})
 	if err != nil {
 		log.Fatalf("Error migrando la base de datos: %v", err)
 	}
 
-	// 5. Publicar un evento de prueba si RabbitMQ está disponible
-	if err := messaging.PublishPostLiked("user-123", "post-456"); err != nil {
-		logger.Error("event_publish_failed", "event", "post.liked", "error", err)
-		log.Printf("Advertencia: RabbitMQ falló, pero el servidor web seguirá iniciando: %v\n", err)
-	} else {
-		logger.Info("event_published", "event", "post.liked")
-	}
-
-	// 6. Inyectar dependencias de Likes y Comentarios
+	// 5. Inyectar dependencias de Likes y Comentarios
 	likeRepo := repositories.NewPostgresLikeRepository(db)
 	likeService := services.NewLikeService(likeRepo)
 	likeController := controllers.NewLikeController(likeService)
 
 	commentRepo := repositories.NewPostgresCommentRepository(db)
+	outboxContext, cancelOutbox := context.WithCancel(context.Background())
+	defer cancelOutbox()
+	go messaging.RunCommentOutbox(outboxContext, commentRepo)
 	commentService := services.NewCommentService(commentRepo)
 	commentController := controllers.NewCommentController(commentService)
+	commentLikeRepo := repositories.NewPostgresCommentLikeRepository(db)
+	commentLikeService := services.NewCommentLikeService(commentLikeRepo)
+	commentLikeController := controllers.NewCommentLikeController(commentLikeService)
 
-	// 7. Inyectar dependencias de Publicaciones (Post) e Interacciones (Guardar/Compartir)
+	// Inyectar dependencias de publicaciones e interacciones.
 	sqlDB, err := db.DB()
 	if err != nil {
 		log.Fatalf("Error crítico al obtener la conexión SQL: %v", err)
@@ -145,7 +143,7 @@ func main() {
 	postController := controllers.NewPostController(postService)
 	interactionController := controllers.NewInteractionController()
 
-	// 8. Inyectar dependencias del FEED PRINCIPAL
+	// Inyectar dependencias del feed principal.
 	feedRepo := repositories.NewPostgresFeedRepository(db)
 	feedService := services.NewFeedService(feedRepo)
 	feedController := controllers.NewFeedController(feedService)
@@ -174,7 +172,7 @@ func main() {
 	// 10. Inicializar validador de sesiones contra auth-service (sin confiar en X-User-ID)
 	authValidator := middlewares.NewAuthServiceTokenValidator(os.Getenv("AUTH_SERVICE_URL"))
 
-	// 11. Configurar Rutas y Middlewares
+	// Configurar rutas y middlewares.
 	router := gin.Default()
 
 	// Resolver la identidad del token Bearer antes del control de cuota anti-spam
@@ -186,6 +184,9 @@ func main() {
 	// Rutas de módulos
 	routes.SetupRoutes(router, likeController, commentController, postController, minioClient, authValidator)
 	routes.SetupInteractionRoutes(router, interactionController, authValidator)
+	commentLikeAuth := middlewares.RequireAuthMiddleware(authValidator)
+	router.POST("/comments/:id/likes", commentLikeAuth, commentLikeController.AddLike)
+	router.DELETE("/comments/:id/likes", commentLikeAuth, commentLikeController.RemoveLike)
 
 	// Ruta del Feed Principal (identidad opcional ya resuelta por el middleware global)
 	router.GET("/v1/feed", feedController.GetMainFeed)

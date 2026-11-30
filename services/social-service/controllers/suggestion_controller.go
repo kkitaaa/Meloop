@@ -48,7 +48,7 @@ func (ctrl *SuggestionController) handleError(c *gin.Context, err error) {
 	case errors.Is(err, services.ErrInsufficientCandidates), errors.Is(err, services.ErrNoCandidates):
 		httpresponse.NotFoundGin(c, "No se encontraron candidatos disponibles para sugerencias de amistad")
 	case errors.Is(err, services.ErrBlocked):
-		httpresponse.ForbiddenGin(c, "No se permiten interacciones entre estos usuarios debido a un bloqueo")
+		httpresponse.ForbiddenGin(c, interactionUnavailable)
 	case errors.Is(err, services.ErrUserNotFound):
 		httpresponse.NotFoundGin(c, "Usuario no encontrado")
 	default:
