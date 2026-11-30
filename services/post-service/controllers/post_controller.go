@@ -137,6 +137,10 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
+		if errors.Is(err, repositories.ErrEditWindowExpired) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno al actualizar"})
 		return
 	}

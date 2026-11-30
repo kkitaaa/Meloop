@@ -21,6 +21,7 @@ var (
 	ErrPostNotOwned               = ErrUnauthorized
 	ErrPostNotFoundOrUnauthorized = errors.New("publicación no encontrada o no tienes permisos de autor")
 	ErrAlreadyLiked               = errors.New("el usuario ya dio me gusta a esta publicación")
+	ErrEditWindowExpired          = errors.New("el plazo de 24 horas para editar la publicación expiró")
 )
 
 // SongSummary representa los metadatos musicales asociados a una publicación (CU-10)
@@ -230,27 +231,31 @@ func (r *SQLPostRepository) classifyOwnershipFailure(ctx context.Context, postID
 
 // UpdatePost modifica el contenido de una publicación de forma atómica (RF-17)
 func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID string, authorID string, newContent string) error {
-	query := `
-		UPDATE publicacion 
-		SET texto = $1 
-		WHERE id_publicacion = $2 AND id_usuario = $3
-	`
-
-	result, err := r.db.ExecContext(ctx, query, newContent, postID, authorID)
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
+		return fmt.Errorf("iniciar actualización de publicación: %w", err)
+	}
+	defer tx.Rollback()
+
+	var ownerID string
+	var createdAt time.Time
+	err = tx.QueryRowContext(ctx, `SELECT id_usuario, fecha_creacion FROM publicacion WHERE id_publicacion = $1 FOR UPDATE`, postID).Scan(&ownerID, &createdAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrPostNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("consultar publicación para actualizar: %w", err)
+	}
+	if ownerID != authorID {
+		return ErrUnauthorized
+	}
+	if time.Since(createdAt) > 24*time.Hour {
+		return ErrEditWindowExpired
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE publicacion SET texto = $1 WHERE id_publicacion = $2`, newContent, postID); err != nil {
 		return fmt.Errorf("error al actualizar la publicación: %w", err)
 	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("error al verificar filas afectadas: %w", err)
-	}
-
-	if rowsAffected == 0 {
-		return r.classifyOwnershipFailure(ctx, postID)
-	}
-
-	return nil
+	return tx.Commit()
 }
 
 // DeletePost elimina atómicamente una publicación y retorna su url_multimedia para limpieza en MinIO (RF-18)

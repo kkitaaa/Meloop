@@ -40,8 +40,9 @@ completa de cada servicio.
 
 El Gateway enruta autenticación por `/auth`, usuarios por `/users`, amistades
 por `/friends` y gamificación por `/api/v1/gamification`. La portada Flutter
-solicita `GET /v1/feed?page=1&limit=5`; el servicio requiere sesión y el header
-`X-User-ID`. Este endpoint no procesa filtros de categoría, por lo que la app
+solicita `GET /v1/feed?limit=5` y usa `next_cursor` para cargar páginas; el
+Gateway valida la sesión Bearer y deriva la identidad del usuario. Este endpoint
+no procesa filtros de categoría, por lo que la app
 oculta esos filtros en staging y producción. Desarrollo local conserva el feed
 de demostración `GET /api/feed?category=recent&page=1&pageSize=5`. `/api/demo`
 y `/v1/social/users/.../mutual-friends` también conservan sus prefijos propios.
@@ -70,7 +71,7 @@ entorno específicas; consulta el propio script para la lista completa.
 | Renovación / logout / validar | `/auth/refresh`, `/auth/logout`, `/auth/validate` | Requiere sesión válida |
 | Prueba HTTP | `GET, POST /api/demo` | Gateway |
 | Feed desarrollo | `GET /api/feed` | Feed de demostración con categoría y pageSize |
-| Feed staging/producción | `GET /v1/feed?page=1&limit=5` | Requiere sesión y `X-User-ID` |
+| Feed staging/producción | `GET /v1/feed?limit=5&cursor=...` | Requiere sesión Bearer; pagina con `next_cursor` |
 | Recomendaciones | `/recommendations/...` | Depende de recommendation-service y sus dependencias |
 | WebSocket | Ruta opcional `WEBSOCKET_PATH` | Sin servidor WebSocket en los manifests actuales |
 
