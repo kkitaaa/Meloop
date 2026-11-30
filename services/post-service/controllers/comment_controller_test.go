@@ -8,13 +8,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/meloop/post-service/messaging"
-	"github.com/meloop/post-service/middlewares"
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/services"
@@ -30,12 +27,28 @@ func (r *commentControllerRepo) Create(c models.Comment) (models.Comment, error)
 	r.created = c
 	return c, r.createErr
 }
+func (r *commentControllerRepo) CreateWithOutbox(c models.Comment, buildOutbox repositories.OutboxBuilder) (models.Comment, error) {
+	created, err := r.Create(c)
+	if err != nil {
+		return models.Comment{}, err
+	}
+	if buildOutbox != nil {
+		if _, err := buildOutbox(created); err != nil {
+			return models.Comment{}, err
+		}
+	}
+	return created, nil
+}
 func (r *commentControllerRepo) GetThreadedComments(string, time.Time, int, []string) ([]models.Comment, error) {
 	return r.comments, r.listErr
 }
-func (r *commentControllerRepo) GetCommentAuthorID(string) (string, error) {
+func (r *commentControllerRepo) GetPostAuthorID(string) (string, error) {
+	return "post-author", nil
+}
+func (r *commentControllerRepo) GetCommentAuthorID(string, string) (string, error) {
 	return "comment-author", r.authorErr
 }
+func (r *commentControllerRepo) Delete(string, string, string) error { return nil }
 func (r *commentControllerRepo) ListCommentAuthorIDs(string) ([]string, error) {
 	return []string{"comment-author"}, r.authorsErr
 }
@@ -101,7 +114,7 @@ func TestCommentControllerCreateAndReplySuccessAndValidation(t *testing.T) {
 	if repo.created.ParentCommentID == nil || *repo.created.ParentCommentID != "parent-1" {
 		t.Fatalf("reply parent = %#v", repo.created.ParentCommentID)
 	}
-	repo.authorErr = repositories.ErrCommentNotFound
+	repo.authorErr = repositories.ErrParentCommentNotFound
 	if got := commentRequest(controller.CreateReply, http.MethodPost, `{"content":"reply"}`, "user"); got.Code != http.StatusNotFound {
 		t.Fatalf("missing parent status=%d", got.Code)
 	}

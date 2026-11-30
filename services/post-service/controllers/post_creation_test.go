@@ -144,7 +144,7 @@ func setupCreatePostRouter(repo *fakePostRepo, storage *fakeMediaStorage) *gin.E
 		c.Next()
 	})
 	svc := services.NewPostServiceWithStorage(repo, storage)
-	svc.SetBlockedUsersProvider(allowAllPostBlocks{})
+	svc.SetBlockedUsersProvider(testBlockedUsers{})
 	ctrl := NewPostController(svc)
 	r.POST("/api/v1/posts", ctrl.CreatePost)
 	r.GET("/api/v1/posts/:id", ctrl.GetPostByID)

@@ -398,7 +398,8 @@ conexión y credenciales válidas.
   respectivamente. El servicio puede continuar aunque falle la publicación de
   un evento a RabbitMQ; registra una advertencia.
 - **Rutas:** `GET /health`, operaciones de publicaciones, likes, comentarios y
-  guardados/compartidos bajo `/api/v1/posts`, `GET /api/v1/users/me/saved` y
+  guardados/compartidos bajo `/api/v1/posts`, `GET /api/v1/users/me/saved`, además
+  de los alias compatibles `POST|DELETE /v1/posts/:id/save` y `GET /v1/me/saved`, y
   `GET /v1/feed?limit=20&cursor=`. El feed mezcla
   publicaciones propias, públicas y de amigos aceptados de los últimos siete
   días; aplica privacidad y moderación, limita la consulta PostgreSQL a 200
@@ -407,6 +408,11 @@ conexión y credenciales válidas.
   valida el token Bearer con `auth-service` y establece la identidad autenticada
   en el contexto; las rutas de producto consumen esa identidad y no confían en
   IDs de usuario enviados por el cliente.
+
+  El manifiesto `k8s/universidad/post-service.yaml` referencia `meloop-social`
+  en `student-acofre`. Compartir publicaciones responde
+  `503 SHARING_UNAVAILABLE`: `chat-service` fue dado de baja y esta ruta se
+  conserva temporalmente por compatibilidad.
 
   Los bloqueos se consultan primero en `social-service` por
   `/internal/blocks/exclude`; si falla, el servicio consulta PostgreSQL con la

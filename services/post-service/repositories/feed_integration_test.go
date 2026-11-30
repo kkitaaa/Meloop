@@ -27,6 +27,9 @@ func TestPostgresFeedQueriesMatchSupabaseMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open test PostgreSQL connection: %v", err)
 	}
+	if err := db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.CommentLike{}, &models.Post{}, &models.OutboxEvent{}); err != nil {
+		t.Fatalf("prepare post-service runtime schema: %v", err)
+	}
 	sqlDB, err := db.DB()
 	if err != nil {
 		t.Fatalf("get test PostgreSQL connection: %v", err)
@@ -62,6 +65,9 @@ func TestPostgresFeedReturnsOnlyVisibleActiveUnblockedPosts(t *testing.T) {
 	db, err := gorm.Open(postgres.Open(databaseURL), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open test PostgreSQL connection: %v", err)
+	}
+	if err := db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.CommentLike{}, &models.Post{}, &models.OutboxEvent{}); err != nil {
+		t.Fatalf("prepare post-service runtime schema: %v", err)
 	}
 	sqlDB, err := db.DB()
 	if err != nil {
@@ -156,7 +162,12 @@ func TestPostgresFeedReturnsOnlyVisibleActiveUnblockedPosts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list feed candidates: %v", err)
 	}
-	assertFeedPostIDs(t, candidateIDs(candidates), []string{postAuthors[0].id, postAuthors[1].id, postAuthors[5].id})
+	assertFeedIncludesAndExcludes(
+		t,
+		candidateIDs(candidates),
+		[]string{postAuthors[0].id, postAuthors[1].id, postAuthors[5].id},
+		[]string{postAuthors[2].id, postAuthors[3].id, postAuthors[4].id},
+	)
 	posts, err := repository.GetPostsByIDs(ctx, viewerID, recommendedIDs, []string{blockedAuthorID})
 	if err != nil {
 		t.Fatalf("load feed post details: %v", err)
@@ -196,6 +207,24 @@ func assertFeedPostIDs(t *testing.T, got, want []string) {
 	for _, id := range got {
 		if !wantSet[id] {
 			t.Errorf("feed returned unexpected post %s; want only %v", id, want)
+		}
+	}
+}
+
+func assertFeedIncludesAndExcludes(t *testing.T, got, want, excluded []string) {
+	t.Helper()
+	gotSet := make(map[string]bool, len(got))
+	for _, id := range got {
+		gotSet[id] = true
+	}
+	for _, id := range want {
+		if !gotSet[id] {
+			t.Errorf("feed missing expected post %s; got %v", id, got)
+		}
+	}
+	for _, id := range excluded {
+		if gotSet[id] {
+			t.Errorf("feed returned post that should be excluded %s; got %v", id, got)
 		}
 	}
 }

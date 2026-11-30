@@ -166,7 +166,7 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		if errors.Is(err, repositories.ErrUnauthorized) {
+		if errors.Is(err, repositories.ErrUnauthorized) || errors.Is(err, repositories.ErrPostNotFoundOrUnauthorized) {
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}

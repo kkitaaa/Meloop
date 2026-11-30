@@ -61,6 +61,149 @@ El servicio no requiere credenciales de base de datos ni variables de conexión 
 | Variable | Obligatoria | Predeterminado | Descripción |
 | --- | --- | --- | --- |
 | `LOG_LEVEL` | No | `INFO` | Nivel del logger de la aplicación. Valores habituales: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`. |
+
+La configuración de logging se realiza en `app/logging_config.py`. Un valor no reconocido utiliza `INFO` como nivel efectivo. El servicio escucha en el puerto indicado por el comando de Uvicorn (8001 en los comandos de este documento y en Docker Compose); el puerto no se lee desde una variable de entorno.
+
+Ejemplo opcional:
+
+```env
+LOG_LEVEL=INFO
+```
+
+No se debe copiar al ML Service variables que pertenecen a otros microservicios o al archivo raíz `.env` si el código de este servicio no las consume.
+
+## Ejecución local
+
+Desde la carpeta `ml-service`, con el entorno virtual activo:
+
+```bash
+python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8001
+```
+
+Direcciones locales:
+
+- API: http://localhost:8001
+- Swagger UI: http://localhost:8001/docs
+- ReDoc: http://localhost:8001/redoc
+- Esquema OpenAPI dinámico: http://localhost:8001/openapi.json
+
+Comprobar disponibilidad:
+
+```bash
+curl http://localhost:8001/health
+curl -i http://localhost:8001/ready
+```
+
+En PowerShell también se puede usar `Invoke-RestMethod http://localhost:8001/health`.
+
+## Ejecución con Docker Compose
+
+Desde la raíz del repositorio:
+
+```bash
+docker compose up --build ml-service
+```
+
+El servicio queda disponible en http://localhost:8001. Para revisar logs:
+
+```bash
+docker compose logs -f ml-service
+```
+
+El contenedor utiliza el Dockerfile de `ml-service`, ejecuta Uvicorn en el puerto 8001 y define un healthcheck contra `/ready`. En la red interna de Compose, el servicio es accesible como `http://ml-service:8001`. El `recommendation-service` usa esa dirección mediante `ML_SERVICE_URL` configurada en el propio Compose; no es una variable que lea el proceso Python.
+
+## Endpoints
+
+Todos los endpoints usan JSON cuando reciben o devuelven un cuerpo. FastAPI valida las peticiones con Pydantic; los errores de validación se responden con HTTP 422.
+
+| Método | Ruta | Descripción | Respuestas principales |
+| --- | --- | --- | --- |
+| GET | `/` | Mensaje de bienvenida y ruta a la documentación. | 200 |
+| GET | `/health` | Comprueba que el proceso responde. | 200 |
+| GET | `/ready` | Comprueba que modelo y pipeline están inicializados. | 200, 503 |
+| POST | `/predict` | Endpoint de demostración con recomendaciones sintéticas basadas en ID e interacciones. | 200, 422 |
+| POST | `/recommendations/friends` | Ordena perfiles candidatos por similitud de preferencias. | 200, 422 |
+| POST | `/recommendations/music` | Ordena elementos del catálogo por similitud de contenido musical. | 200, 422 |
+
+### GET /health
+
+Respuesta 200:
+
+```json
+{
+  "status": "ok",
+  "service": "ml-service"
+}
+```
+
+Este endpoint indica que el proceso está vivo. No reemplaza la comprobación de preparación.
+
+### GET /ready
+
+Respuesta 200 cuando las instancias del modelo y del pipeline están inicializadas:
+
+```json
+{
+  "status": "ready",
+  "service": "ml-service",
+  "model_loaded": true,
+  "data_pipeline_loaded": true,
+  "model_version": "1.0.0"
+}
+```
+
+Si no están disponibles, responde HTTP 503 y `status: "not_ready"`. La versión se informa como `null` si el modelo no está cargado.
+
+### GET /
+
+Respuesta 200:
+
+```json
+{
+  "message": "Bienvenido al servicio de ML de Meloop",
+  "docs": "/docs"
+}
+```
+
+### POST /predict
+
+Este endpoint es demostrativo. Acepta `user_id`, `limit`, `type`, `preferences`, `profile`, `candidate_profiles` e `interactions`. Si se incluyen candidatos, delega en la comparación de perfiles; si no, genera IDs y puntuaciones sintéticas a partir del ID del usuario y del número de interacciones. No debe interpretarse como una recomendación de catálogo real ni como evidencia de entrenamiento de un modelo.
+
+Petición:
+
+```json
+{
+  "user_id": 42,
+  "limit": 2,
+  "interactions": [
+    { "type": "like", "target_id": 7 }
+  ]
+}
+```
+
+Respuesta ilustrativa de la implementación actual:
+
+```bash
+# macOS / Linux
+source .venv/bin/activate
+```
+
+Instalar dependencias de desarrollo (incluye las dependencias de ejecución):
+
+```bash
+python -m pip install --upgrade pip
+pip install -r requirements-dev.txt
+```
+
+Para ejecutar únicamente la API, basta con `pip install -r requirements.txt`.
+
+## Configuración
+
+El servicio no requiere credenciales de base de datos ni variables de conexión para generar recomendaciones: los perfiles, interacciones y candidatos se reciben en el cuerpo JSON de cada petición.
+
+| Variable | Obligatoria | Predeterminado | Descripción |
+| --- | --- | --- | --- |
+| `LOG_LEVEL` | No | `INFO` | Nivel del logger de la aplicación. Valores habituales: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`. |
 | `MELOOP_WEIGHTS__GENRES` | No | `0.35` | Peso de similitud por géneros. |
 | `MELOOP_WEIGHTS__ARTISTS` | No | `0.35` | Peso de similitud por artistas. |
 | `MELOOP_WEIGHTS__SONGS` | No | `0.15` | Peso de similitud por canciones. |
@@ -186,6 +329,24 @@ Petición:
 ```json
 {
   "user_id": 42,
+  "recommendations": [
+    {
+      "item_id": 53,
+      "score": 0.91,
+      "reason": "Sugerencia adaptada a la actividad reciente del usuario"
+    },
+    {
+      "item_id": 54,
+      "score": 0.81,
+      "reason": "Sugerencia adaptada a la actividad reciente del usuario"
+    }
+  ],
+  "model": "profile_compatibility",
+  "model_version": "1.0.0",
+  "interaction_count": 1
+}
+```
+
   "limit": 2,
   "interactions": [
     { "type": "like", "target_id": 7 }

@@ -59,6 +59,70 @@ func ValidateMusicReferences(refs []models.MusicReference) error {
 	return nil
 }
 
+type PostRepository interface {
+	CreatePost(context.Context, repositories.CreatePostParams) (*repositories.Post, error)
+	UpdatePost(context.Context, string, string, string) error
+	DeletePost(context.Context, string, string) (string, error)
+	GetPostByIDExcluding(context.Context, string, string, []string) (*repositories.Post, error)
+	GetPostAuthorID(context.Context, string) (string, error)
+	GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error)
+	SearchPostsWithFilters(context.Context, repositories.PostSearchFilters) ([]repositories.Post, error)
+	SavePost(context.Context, string, string) error
+	UnsavePost(context.Context, string, string) error
+	ListSavedPostAuthorIDs(context.Context, string) ([]string, error)
+	GetSavedPosts(context.Context, string, []string, int, int) ([]repositories.Post, error)
+	AddLike(context.Context, string, string) error
+	RemoveLike(context.Context, string, string) error
+}
+
+type PostService struct {
+	repo                PostRepository
+	storage             MediaStorage
+	blockedUsers        BlockedUsersProvider
+	friendshipValidator FriendshipValidator
+	postShareSender     PostShareSender
+}
+
+func NewPostService(repo PostRepository, minioClients ...*minio.Client) *PostService {
+	var storage MediaStorage
+	if len(minioClients) > 0 && minioClients[0] != nil {
+		storage = NewMinioMediaStorage(minioClients[0])
+	}
+	return &PostService{
+		repo:    repo,
+		storage: storage,
+	}
+}
+
+func (s *PostService) SetBlockedUsersProvider(provider BlockedUsersProvider) {
+	s.blockedUsers = provider
+}
+
+func (s *PostService) SetSharingDependencies(validator FriendshipValidator, sender PostShareSender) {
+	s.friendshipValidator = validator
+	s.postShareSender = sender
+}
+
+func NewPostServiceWithStorage(repo PostRepository, storage MediaStorage) *PostService {
+	return &PostService{
+		repo:    repo,
+		storage: storage,
+	}
+}
+
+func NewPostServiceWithSharing(
+	repo PostRepository,
+	blockedUsers BlockedUsersProvider,
+	friendshipValidator FriendshipValidator,
+	postShareSender PostShareSender,
+) *PostService {
+	service := NewPostService(repo)
+	service.blockedUsers = blockedUsers
+	service.friendshipValidator = friendshipValidator
+	service.postShareSender = postShareSender
+	return service
+}
+
 // ValidateClientMediaURL valida URLs enviadas en JSON: permite enlaces externos o claves propias de MinIO
 func ValidateClientMediaURL(rawURL string, authorID string, minioHost string) (string, error) {
 	trimmed := strings.TrimSpace(rawURL)
@@ -89,34 +153,6 @@ type CreatePostInput struct {
 	MediaFile      *multipart.FileHeader
 	MediaURLs      []string
 	MusicReference *models.MusicReference
-}
-
-type PostService struct {
-	repo         repositories.PostRepository
-	storage      MediaStorage
-	blockedUsers BlockedUsersProvider
-}
-
-func NewPostService(repo repositories.PostRepository, minioClients ...*minio.Client) *PostService {
-	var storage MediaStorage
-	if len(minioClients) > 0 && minioClients[0] != nil {
-		storage = NewMinioMediaStorage(minioClients[0])
-	}
-	return &PostService{
-		repo:    repo,
-		storage: storage,
-	}
-}
-
-func (s *PostService) SetBlockedUsersProvider(provider BlockedUsersProvider) {
-	s.blockedUsers = provider
-}
-
-func NewPostServiceWithStorage(repo repositories.PostRepository, storage MediaStorage) *PostService {
-	return &PostService{
-		repo:    repo,
-		storage: storage,
-	}
 }
 
 // compensateUploadedMedia elimina de MinIO el objeto recién subido usando un contexto independiente y acotado
@@ -297,13 +333,33 @@ func (s *PostService) AddLike(ctx context.Context, postID string, userID string)
 }
 
 var ErrBlocked = errors.New("BLOCKED")
+var ErrNotFriend = errors.New("recipient is not a friend")
+var ErrSharingUnavailable = errors.New("sharing dependency is unavailable")
+
+type FriendshipValidator interface {
+	ValidateFriendship(context.Context, string, string, string) error
+}
+
+type PostShareSender interface {
+	SendPostShare(context.Context, string, string, string) (string, error)
+}
 
 func (s *PostService) EnsureCanInteract(ctx context.Context, userID, postID string) error {
 	authorID, err := s.repo.GetPostAuthorID(ctx, postID)
 	if err != nil {
 		return err
 	}
-	return s.EnsureCanInteractWithUser(ctx, userID, authorID)
+	if err := s.EnsureCanInteractWithUser(ctx, userID, authorID); err != nil {
+		return err
+	}
+	post, err := s.repo.GetPostByIDExcluding(ctx, postID, userID, nil)
+	if err != nil {
+		return err
+	}
+	if post == nil {
+		return repositories.ErrPostNotFound
+	}
+	return nil
 }
 
 func (s *PostService) EnsureCanInteractWithUser(ctx context.Context, userID, targetUserID string) error {
@@ -359,8 +415,29 @@ func (s *PostService) GetSavedPosts(ctx context.Context, userID string, limit, o
 	return posts, hasMore, nil
 }
 
-func (s *PostService) SharePost(ctx context.Context, userID, postID string) error {
-	return s.EnsureCanInteract(ctx, userID, postID)
+func (s *PostService) SharePost(ctx context.Context, userID, postID, friendID, authorization string) (string, error) {
+	userID = strings.TrimSpace(userID)
+	friendID = strings.TrimSpace(friendID)
+	if userID == "" || friendID == "" || friendID == userID {
+		return "", ErrNotFriend
+	}
+	if err := s.EnsureCanInteract(ctx, userID, postID); err != nil {
+		return "", err
+	}
+	if err := s.EnsureCanInteractWithUser(ctx, userID, friendID); err != nil {
+		return "", err
+	}
+	if s.friendshipValidator == nil || s.postShareSender == nil {
+		return "", ErrSharingUnavailable
+	}
+	if err := s.friendshipValidator.ValidateFriendship(ctx, userID, friendID, authorization); err != nil {
+		return "", err
+	}
+	messageID, err := s.postShareSender.SendPostShare(ctx, userID, friendID, postID)
+	if err != nil {
+		return "", err
+	}
+	return messageID, nil
 }
 
 func (s *PostService) blockedWith(ctx context.Context, userID string, candidateIDs []string) ([]string, error) {

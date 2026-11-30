@@ -45,7 +45,16 @@ func loadDotEnvIfPresent(paths ...string) {
 			}
 			key := strings.TrimSpace(parts[0])
 			val := strings.Trim(strings.TrimSpace(parts[1]), `"'`)
-			if (strings.HasPrefix(key, "REDIS_") || key == "AUTH_SERVICE_URL" || key == "SOCIAL_SERVICE_URL" || key == "SOCIAL_SERVICE_INTERNAL_TOKEN" || key == "USER_SERVICE_URL") && os.Getenv(key) == "" {
+			if (strings.HasPrefix(key, "REDIS_") ||
+				strings.HasPrefix(key, "INTERACTION_") ||
+				strings.HasPrefix(key, "POST_INTERACTION_") ||
+				key == "AUTH_SERVICE_URL" ||
+				key == "SOCIAL_SERVICE_URL" ||
+				key == "SOCIAL_SERVICE_INTERNAL_TOKEN" ||
+				key == "USER_SERVICE_URL" ||
+				key == "CHAT_SERVICE_URL" ||
+				key == "CHAT_SERVICE_INTERNAL_TOKEN" ||
+				key == "POST_SHARING_TIMEOUT") && os.Getenv(key) == "" {
 				_ = os.Setenv(key, val)
 			}
 		}
@@ -58,6 +67,9 @@ func newRedisClientFromEnv() (*redis.Client, string, error) {
 		opts, err := redis.ParseURL(rawURL)
 		if err != nil {
 			return nil, rawURL, fmt.Errorf("REDIS_URL inválida: %w", err)
+		}
+		if pwd := strings.TrimSpace(os.Getenv("REDIS_PASSWORD")); pwd != "" {
+			opts.Password = pwd
 		}
 		return redis.NewClient(opts), opts.Addr, nil
 	}
@@ -185,6 +197,17 @@ func main() {
 	interactionController := controllers.NewInteractionController(postService)
 	interactionController.SetRestrictionChecker(restrictionChecker)
 
+	// Compartir se habilita cuando chat-service está desplegado y configurado.
+	chatServiceURL := strings.TrimSpace(os.Getenv("CHAT_SERVICE_URL"))
+	chatServiceToken := strings.TrimSpace(os.Getenv("CHAT_SERVICE_INTERNAL_TOKEN"))
+	if chatServiceURL != "" && chatServiceToken != "" {
+		sharingTimeout := feedTimeout("POST_SHARING_TIMEOUT", 3*time.Second)
+		postService.SetSharingDependencies(
+			services.NewHTTPFriendshipValidator(socialServiceURL, sharingTimeout),
+			services.NewHTTPPostShareSender(chatServiceURL, chatServiceToken, sharingTimeout),
+		)
+	}
+
 	feedService := services.NewFeedService(
 		repositories.NewPostgresFeedRepository(db, postgresTimeout),
 		repositories.NewRedisFeedSnapshotStore(redisClient, redisTimeout),
@@ -195,7 +218,7 @@ func main() {
 	feedService.SetCandidatePoolMax(cfg.FeedCandidatePoolMax)
 	feedController := controllers.NewFeedController(feedService, feedTimeout("FEED_REQUEST_TIMEOUT", 480*time.Millisecond))
 
-	// 9. Configurar Redis para el limitador anti-spam.
+	// 9. Configurar Redis para el limitador anti-spam / RN-03.
 	rdb, redisAddr, err := newRedisClientFromEnv()
 	if err != nil {
 		if strings.EqualFold(os.Getenv("REDIS_REQUIRED"), "true") {
@@ -225,16 +248,15 @@ func main() {
 	router := gin.Default()
 	authMiddleware := controllers.AuthRequired(services.NewHTTPFeedIdentityVerifier(authServiceURL, authTimeout))
 	router.Use(middlewares.OptionalAuthMiddleware(authValidator))
-	router.Use(middlewares.AntiSpamMiddleware(rdb))
+	router.Use(middlewares.AntiSpamMiddlewareWithConfig(rdb, middlewares.AntiSpamConfig{
+		MaxInteractions: cfg.InteractionRateLimit,
+		WindowDuration:  cfg.InteractionRateWindow,
+		BlockDuration:   cfg.InteractionBlockDuration,
+	}))
 
 	// Rutas protegidas con autenticación y middlewares.
 	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, interactionController, minioClient)
 	routes.SetupCommentLikeRoutes(router, commentLikeController, authMiddleware)
-
-	commentLikeRoutes := router.Group("")
-	commentLikeRoutes.Use(authMiddleware)
-	commentLikeRoutes.POST("/comments/:id/likes", commentLikeController.AddLike)
-	commentLikeRoutes.DELETE("/comments/:id/likes", commentLikeController.RemoveLike)
 
 	logger.Info("http_server_started", "port", cfg.Port)
 	if err := router.Run(":" + cfg.Port); err != nil {

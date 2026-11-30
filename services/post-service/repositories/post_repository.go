@@ -21,6 +21,7 @@ var (
 	ErrPostNotOwned               = ErrUnauthorized
 	ErrPostNotFoundOrUnauthorized = errors.New("publicación no encontrada o no tienes permisos de autor")
 	ErrAlreadyLiked               = errors.New("el usuario ya dio me gusta a esta publicación")
+	ErrSavedPostNotFound          = errors.New("publicación no encontrada en guardados")
 	ErrEditWindowExpired          = errors.New("el plazo de 24 horas para editar la publicación expiró")
 )
 
@@ -406,6 +407,7 @@ func (r *SQLPostRepository) GetPostByIDExcluding(ctx context.Context, postID, re
 					AND i.tipo = 'like'
 			)
 		FROM publicacion p
+		LEFT JOIN configuracion_privacidad privacy ON privacy.id_usuario = p.id_usuario
 		LEFT JOIN (
 			SELECT id_publicacion, COUNT(id_interaccion) AS likes_count
 			FROM interaccion
@@ -414,6 +416,21 @@ func (r *SQLPostRepository) GetPostByIDExcluding(ctx context.Context, postID, re
 		) l ON p.id_publicacion = l.id_publicacion
 		WHERE p.id_publicacion = $1
 			AND p.id_usuario::text <> ALL($3::text[])
+			AND (
+				p.id_usuario = $2
+				OR UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'PUBLICO'
+				OR (
+					UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'AMIGOS'
+					AND EXISTS (
+						SELECT 1 FROM amistad a
+						WHERE UPPER(TRIM(a.estado)) = 'ACEPTADA'
+							AND (
+								(a.id_usuario_1 = $2 AND a.id_usuario_2 = p.id_usuario)
+								OR (a.id_usuario_2 = $2 AND a.id_usuario_1 = p.id_usuario)
+							)
+					)
+				)
+			)
 	`
 	row := r.db.QueryRowContext(ctx, query, postID, requesterID, postgresTextArray(excludedAuthorIDs))
 
@@ -722,9 +739,9 @@ func (r *SQLPostRepository) ListSearchPostAuthorIDs(ctx context.Context, searchT
 func (r *SQLPostRepository) ListSavedPostAuthorIDs(ctx context.Context, userID string) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT DISTINCT p.id_usuario::text
-		FROM interaccion saved
-		JOIN publicacion p ON p.id_publicacion = saved.id_publicacion
-		WHERE saved.id_usuario = $1 AND LOWER(saved.tipo) = 'save'
+		FROM saved_posts saved
+		JOIN publicacion p ON p.id_publicacion = saved.post_id
+		WHERE saved.user_id = $1
 	`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list saved post authors: %w", err)
@@ -758,14 +775,10 @@ func (r *SQLPostRepository) GetPostAuthorID(ctx context.Context, postID string) 
 
 func (r *SQLPostRepository) SavePost(ctx context.Context, userID, postID string) error {
 	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO interaccion (id_interaccion, id_usuario, id_publicacion, tipo, fecha_creacion)
-		SELECT $1, $2, $3, 'save', NOW()
-		WHERE NOT EXISTS (
-			SELECT 1 FROM interaccion
-			WHERE id_usuario = $4 AND id_publicacion = $5
-				AND LOWER(tipo) = 'save'
-		)
-	`, "save-"+uuid.NewString(), userID, postID, userID, postID)
+		INSERT INTO saved_posts (user_id, post_id, saved_at)
+		VALUES ($1, $2, NOW())
+		ON CONFLICT (user_id, post_id) DO NOTHING
+	`, userID, postID)
 	if err != nil {
 		return fmt.Errorf("save post: %w", err)
 	}
@@ -773,12 +786,28 @@ func (r *SQLPostRepository) SavePost(ctx context.Context, userID, postID string)
 }
 
 func (r *SQLPostRepository) UnsavePost(ctx context.Context, userID, postID string) error {
-	_, err := r.db.ExecContext(ctx, `
-		DELETE FROM interaccion
-		WHERE id_usuario = $1 AND id_publicacion = $2 AND LOWER(tipo) = 'save'
+	result, err := r.db.ExecContext(ctx, `
+		DELETE FROM saved_posts
+		WHERE user_id = $1 AND post_id = $2
 	`, userID, postID)
 	if err != nil {
 		return fmt.Errorf("unsave post: %w", err)
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check unsaved post rows: %w", err)
+	}
+	if rowsAffected == 0 {
+		var exists bool
+		if err := r.db.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM publicacion WHERE id_publicacion = $1)
+		`, postID).Scan(&exists); err != nil {
+			return fmt.Errorf("check post before unsaving: %w", err)
+		}
+		if !exists {
+			return ErrPostNotFound
+		}
+		return ErrSavedPostNotFound
 	}
 	return nil
 }
@@ -793,18 +822,33 @@ func (r *SQLPostRepository) GetSavedPosts(ctx context.Context, userID string, ex
 					AND liked.id_usuario = $1
 					AND LOWER(liked.tipo) = 'like'
 			)
-		FROM interaccion saved
-		JOIN publicacion p ON p.id_publicacion = saved.id_publicacion
+		FROM saved_posts saved
+		JOIN publicacion p ON p.id_publicacion = saved.post_id
+		LEFT JOIN configuracion_privacidad privacy ON privacy.id_usuario = p.id_usuario
 		LEFT JOIN (
 			SELECT id_publicacion, COUNT(*) AS likes_count
 			FROM interaccion
 			WHERE LOWER(tipo) = 'like'
 			GROUP BY id_publicacion
 		) l ON l.id_publicacion = p.id_publicacion
-		WHERE saved.id_usuario = $1
-			AND LOWER(saved.tipo) = 'save'
+		WHERE saved.user_id = $1
 			AND p.id_usuario::text <> ALL($2::text[])
-		ORDER BY saved.fecha_creacion DESC
+			AND (
+				p.id_usuario = $1
+				OR UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'PUBLICO'
+				OR (
+					UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'AMIGOS'
+					AND EXISTS (
+						SELECT 1 FROM amistad a
+						WHERE UPPER(TRIM(a.estado)) = 'ACEPTADA'
+							AND (
+								(a.id_usuario_1 = $1 AND a.id_usuario_2 = p.id_usuario)
+								OR (a.id_usuario_2 = $1 AND a.id_usuario_1 = p.id_usuario)
+							)
+					)
+				)
+			)
+		ORDER BY saved.saved_at DESC, saved.post_id DESC
 		LIMIT $3 OFFSET $4
 	`, userID, postgresTextArray(excludedAuthorIDs), limit, offset)
 	if err != nil {
