@@ -17,6 +17,24 @@ type mockStorageRepository struct {
 	deleteObjectFunc         func(ctx context.Context, objectKey string) error
 }
 
+type mockMediaAccessAuthorizer struct {
+	profileAllowed bool
+	postAllowed    bool
+	err            error
+	profileCalls   int
+	postCalls      int
+}
+
+func (m *mockMediaAccessAuthorizer) CanAccessProfileMedia(context.Context, string, string, string, string, string) (bool, error) {
+	m.profileCalls++
+	return m.profileAllowed, m.err
+}
+
+func (m *mockMediaAccessAuthorizer) CanAccessPostMedia(context.Context, string, string, string) (bool, error) {
+	m.postCalls++
+	return m.postAllowed, m.err
+}
+
 func (m *mockStorageRepository) GeneratePresignedUploadURL(ctx context.Context, objectKey, contentType string, expires time.Duration) (string, error) {
 	if m.presignedUploadURLFunc != nil {
 		return m.presignedUploadURLFunc(ctx, objectKey, contentType, expires)
@@ -361,6 +379,10 @@ func TestCreatePresignedDownload(t *testing.T) {
 		}
 		if authorizer.postCalls != 1 || authorizer.profileCalls != 0 {
 			t.Fatalf("se consultó el autorizador incorrecto: %+v", authorizer)
+		}
+	})
+}
+
 func TestResolveProfileImageURLs(t *testing.T) {
 	t.Run("Solo firma fotos de perfil existentes y válidas", func(t *testing.T) {
 		validKey := "profiles/usr-1/abc.png"

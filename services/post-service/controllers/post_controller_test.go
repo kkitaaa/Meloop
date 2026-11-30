@@ -42,7 +42,9 @@ func (repo *controllerPostRepositoryFake) UpdatePost(_ context.Context, postID, 
 	return repo.updateErr
 }
 
-func (*controllerPostRepositoryFake) DeletePost(context.Context, string, string) (string, error) { return "", nil }
+func (*controllerPostRepositoryFake) DeletePost(context.Context, string, string) (string, error) {
+	return "", nil
+}
 func (repo *controllerPostRepositoryFake) GetPostByIDExcluding(_ context.Context, postID, _ string, _ []string) (*repositories.Post, error) {
 	if repo.postAccessErr != nil {
 		return nil, repo.postAccessErr
@@ -90,10 +92,10 @@ func (*controllerPostRepositoryFake) RemoveLike(context.Context, string, string)
 func newPostControllerRequest(method, path, body, userID string, repo *controllerPostRepositoryFake) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	postService := services.NewPostService(repo, testBlockedUsers{})
+	postService := services.NewPostService(repo)
+	postService.SetBlockedUsersProvider(testBlockedUsers{})
 	postService.SetMediaVerifier(controllerMediaVerifierFake{})
 	controller := NewPostController(postService)
-	service.SetBlockedUsersProvider(testBlockedUsers{})
 	route := path
 	if method == http.MethodPut {
 		route = "/posts/:id"

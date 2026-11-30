@@ -16,8 +16,18 @@ import (
 
 type mockMediaService struct {
 	createPresignedUploadFunc   func(ctx context.Context, userID string, req *models.PresignedUploadRequest) (*models.PresignedUploadResponse, error)
+	createPresignedDownloadFunc func(ctx context.Context, userID, key, authorization string) (*models.PresignedDownloadResponse, error)
 	verifyMediaFunc             func(ctx context.Context, objectKey string) (*models.VerifyMediaResponse, error)
 	resolveProfileImageURLsFunc func(ctx context.Context, objectKeys []string) (map[string]string, error)
+}
+
+type mockSessionVerifier struct{}
+
+func (mockSessionVerifier) AuthenticatedUserID(_ context.Context, authorization string) (string, error) {
+	if authorization != "Bearer valid-session" {
+		return "", ErrInvalidSession
+	}
+	return "usr-authenticated", nil
 }
 
 func (m *mockMediaService) CreatePresignedUpload(ctx context.Context, userID string, req *models.PresignedUploadRequest) (*models.PresignedUploadResponse, error) {
@@ -29,6 +39,17 @@ func (m *mockMediaService) CreatePresignedUpload(ctx context.Context, userID str
 		ObjectKey: "profiles/u1/med1.png",
 		MediaID:   "med1",
 		ExpiresIn: 900,
+	}, nil
+}
+
+func (m *mockMediaService) CreatePresignedDownload(ctx context.Context, userID, key, authorization string) (*models.PresignedDownloadResponse, error) {
+	if m.createPresignedDownloadFunc != nil {
+		return m.createPresignedDownloadFunc(ctx, userID, key, authorization)
+	}
+	return &models.PresignedDownloadResponse{
+		DownloadURL: "https://media.example.test/object",
+		ObjectKey:   key,
+		ExpiresIn:   900,
 	}, nil
 }
 

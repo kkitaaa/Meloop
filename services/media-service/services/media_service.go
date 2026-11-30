@@ -48,6 +48,7 @@ type MediaAccessAuthorizer interface {
 	CanAccessProfileMedia(ctx context.Context, userID, ownerID, resourceType, objectKey, authorization string) (bool, error)
 	CanAccessPostMedia(ctx context.Context, userID, objectKey, authorization string) (bool, error)
 }
+
 const profileImageURLTTL = 5 * time.Minute
 
 type mediaService struct {
@@ -69,6 +70,9 @@ func (s *mediaService) CreatePresignedUpload(ctx context.Context, userID string,
 	ownerID := strings.TrimSpace(userID)
 	if ownerID == "" {
 		return nil, ErrUnauthorized
+	}
+	if s.storageRepo == nil {
+		return nil, fmt.Errorf("%w: almacenamiento no inicializado", ErrStorageUnreachable)
 	}
 
 	if req == nil {
@@ -161,6 +165,76 @@ func (s *mediaService) CreatePresignedUpload(ctx context.Context, userID string,
 	}, nil
 }
 
+// CreatePresignedDownload autoriza al usuario y verifica el objeto antes de firmar un enlace temporal.
+func (s *mediaService) CreatePresignedDownload(
+	ctx context.Context,
+	userID, objectKey, authorization string,
+) (*models.PresignedDownloadResponse, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return nil, ErrUnauthorized
+	}
+
+	key := strings.TrimSpace(objectKey)
+	parts := strings.Split(key, "/")
+	if key == "" || strings.Contains(key, "..") || strings.Contains(key, "\\") ||
+		path.Clean(key) != key || len(parts) != 3 || parts[1] == "" || parts[2] == "" ||
+		filepath.Ext(parts[2]) == "" {
+		return nil, &ValidationError{Field: "object_key", Issue: "invalid_path", Message: "La clave del objeto no es válida"}
+	}
+
+	if s.accessAuthorizer == nil {
+		return nil, ErrAuthorizationUnavailable
+	}
+
+	var allowed bool
+	var err error
+	switch parts[0] {
+	case "profiles":
+		allowed, err = s.accessAuthorizer.CanAccessProfileMedia(ctx, userID, parts[1], "profile_photo", key, authorization)
+	case "banners":
+		allowed, err = s.accessAuthorizer.CanAccessProfileMedia(ctx, userID, parts[1], "banners", key, authorization)
+	case "posts":
+		allowed, err = s.accessAuthorizer.CanAccessPostMedia(ctx, userID, key, authorization)
+	default:
+		return nil, &ValidationError{Field: "object_key", Issue: "invalid_path", Message: "La clave del objeto no es válida"}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrAuthorizationUnavailable, err)
+	}
+	if !allowed {
+		return nil, ErrAccessDenied
+	}
+	if s.storageRepo == nil {
+		return nil, fmt.Errorf("%w: almacenamiento no inicializado", ErrStorageUnreachable)
+	}
+
+	exists, size, contentType, err := s.storageRepo.ObjectExists(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrStorageUnreachable, err)
+	}
+	if !exists {
+		return nil, ErrObjectNotFound
+	}
+	if size <= 0 || size > models.MaxImageSizeBytes {
+		return nil, &ValidationError{Field: "file_size", Issue: "size_exceeded", Message: "El archivo está vacío o supera el tamaño máximo permitido de 5 MB"}
+	}
+	if !isValidImageContentType(contentType) {
+		return nil, &ValidationError{Field: "content_type", Issue: "invalid_format", Message: "El contenido del archivo no es una imagen JPEG o PNG válida"}
+	}
+
+	const expiresIn = 900
+	downloadURL, err := s.storageRepo.GeneratePresignedDownloadURL(ctx, key, expiresIn*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("error al generar URL de descarga: %w", err)
+	}
+	return &models.PresignedDownloadResponse{
+		DownloadURL: downloadURL,
+		ObjectKey:   key,
+		ExpiresIn:   expiresIn,
+	}, nil
+}
+
 // VerifyMedia verifica la existencia física de un objeto en el almacenamiento (CU-03)
 func (s *mediaService) VerifyMedia(ctx context.Context, objectKey string) (*models.VerifyMediaResponse, error) {
 	key := strings.TrimSpace(objectKey)
@@ -170,6 +244,9 @@ func (s *mediaService) VerifyMedia(ctx context.Context, objectKey string) (*mode
 			Issue:   "required",
 			Message: "La clave del objeto es obligatoria para la verificación",
 		}
+	}
+	if s.storageRepo == nil {
+		return nil, fmt.Errorf("%w: almacenamiento no inicializado", ErrStorageUnreachable)
 	}
 
 	exists, size, contentType, err := s.storageRepo.ObjectExists(ctx, key)
@@ -207,6 +284,9 @@ func (s *mediaService) ResolveProfileImageURLs(ctx context.Context, objectKeys [
 			Issue:   "too_many",
 			Message: "El lote no puede superar 50 claves de imagen de perfil",
 		}
+	}
+	if s.storageRepo == nil {
+		return nil, fmt.Errorf("%w: almacenamiento no inicializado", ErrStorageUnreachable)
 	}
 
 	urls := make(map[string]string)

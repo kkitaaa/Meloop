@@ -133,6 +133,9 @@ func (r *fakePostRepo) SearchPostsWithFilters(ctx context.Context, filters repos
 
 func (r *fakePostRepo) AddLike(ctx context.Context, postID, userID string) error    { return nil }
 func (r *fakePostRepo) RemoveLike(ctx context.Context, postID, userID string) error { return nil }
+func (r *fakePostRepo) CanAccessMedia(context.Context, string, string, string, []string) (bool, error) {
+	return true, nil
+}
 
 func setupCreatePostRouter(repo *fakePostRepo, storage *fakeMediaStorage) *gin.Engine {
 	gin.SetMode(gin.TestMode)

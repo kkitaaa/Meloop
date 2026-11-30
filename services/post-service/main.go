@@ -175,7 +175,7 @@ func main() {
 	blockedUsers := services.NewSocialBlockedUsers(socialClient)
 	// Chat fue dado de baja; el endpoint de compartir responde como no disponible
 	// hasta que exista un servicio de reemplazo.
-	postService := services.NewPostService(postRepo, blockedUsers)
+	postService.SetBlockedUsersProvider(blockedUsers)
 	mediaServiceURL := os.Getenv("MEDIA_SERVICE_URL")
 	if mediaServiceURL == "" {
 		mediaServiceURL = "http://localhost:8085"

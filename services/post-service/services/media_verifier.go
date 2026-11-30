@@ -10,6 +10,10 @@ import (
 	"time"
 )
 
+type PostMediaVerifier interface {
+	VerifyMedia(ctx context.Context, key string) error
+}
+
 type HTTPPostMediaVerifier struct {
 	baseURL string
 	client  *http.Client

@@ -29,7 +29,10 @@ import (
 func TestFeedPersonalizationIntegration_PostgreSQL(t *testing.T) {
 	databaseURL := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
 	if databaseURL == "" {
-		databaseURL = "postgres://postgres:postgres@127.0.0.1:15422/meloop_test?sslmode=disable"
+		if os.Getenv("REQUIRE_TEST_DATABASE_URL") == "1" {
+			t.Fatal("TEST_DATABASE_URL is required for PostgreSQL integration tests")
+		}
+		t.Skip("set TEST_DATABASE_URL to run feed personalization integration tests against PostgreSQL")
 	}
 
 	if err := ensureTestDatabaseExists(databaseURL); err != nil {

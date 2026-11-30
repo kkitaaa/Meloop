@@ -64,6 +64,9 @@ func (s *stubPostRepo) SearchPostsWithFilters(_ context.Context, filters reposit
 }
 func (s *stubPostRepo) AddLike(context.Context, string, string) error    { return nil }
 func (s *stubPostRepo) RemoveLike(context.Context, string, string) error { return nil }
+func (s *stubPostRepo) CanAccessMedia(context.Context, string, string, string, []string) (bool, error) {
+	return true, nil
+}
 
 func setupSearchTestRouter(repo *stubPostRepo) *gin.Engine {
 	gin.SetMode(gin.TestMode)

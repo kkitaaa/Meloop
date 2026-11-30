@@ -1,5 +1,6 @@
 import logging
 import time
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
 from fastapi import FastAPI, Request, Response
@@ -16,10 +17,22 @@ from app.schemas.recommendation_schema import (
 from app.services.recommendation_service import RecommendationService
 
 logger = configure_logging()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    logger.info("service_started")
+    try:
+        yield
+    finally:
+        logger.info("service_stopped")
+
+
 app = FastAPI(
     title="Meloop ML Service",
     description="Servicio de machine learning para recomendaciones y análisis de contenido.",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 recommendation_service = RecommendationService()
@@ -90,16 +103,6 @@ async def request_logging(request: Request, call_next):
         return response
     finally:
         REQUEST_CONTEXT.reset(context_token)
-
-
-@app.on_event("startup")
-async def startup_event():
-    logger.info("service_started")
-
-
-@app.on_event("shutdown")
-async def shutdown_event():
-    logger.info("service_stopped")
 
 
 @app.get("/health", response_model=HealthResponse)

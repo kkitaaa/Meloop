@@ -26,6 +26,8 @@ type postRepositoryFake struct {
 	getAuthorErr   error
 	getSavedErr    error
 	deleteErr      error
+	mediaAllowed   bool
+	mediaErr       error
 	createArgs     []any
 	updateArgs     []any
 	authorArgs     []any
@@ -143,9 +145,14 @@ func (provider blockedUsersFake) BlockedWith(context.Context, string, []string) 
 }
 
 type freshBlockedUsersFake struct {
-	freshIDs []string
-	calls    int
+	cachedIDs []string
+	freshIDs  []string
+	calls     int
 }
+
+type mediaVerifierFake struct{}
+
+func (mediaVerifierFake) VerifyMedia(context.Context, string) error { return nil }
 
 func (provider *freshBlockedUsersFake) BlockedWith(context.Context, string, []string) ([]string, error) {
 	provider.calls++
@@ -313,7 +320,8 @@ func TestGetSavedPostsAddsLookaheadAndNormalizesPagination(t *testing.T) {
 func TestCanAccessMediaValidatesPathAndFreshBlocks(t *testing.T) {
 	repo := &postRepositoryFake{mediaAllowed: true}
 	blocked := &freshBlockedUsersFake{cachedIDs: []string{}, freshIDs: []string{"blocked-author"}}
-	service := NewPostService(repo, blocked)
+	service := NewPostService(repo)
+	service.SetBlockedUsersProvider(blocked)
 
 	allowed, err := service.CanAccessMedia(context.Background(), "reader-1", "posts/author-1/image.png")
 	require.NoError(t, err)

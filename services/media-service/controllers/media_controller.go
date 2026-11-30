@@ -29,7 +29,11 @@ type MediaController struct {
 }
 
 // NewMediaController crea una nueva instancia de MediaController
-func NewMediaController(mediaService services.MediaService, sessionVerifier SessionVerifier) *MediaController {
+func NewMediaController(mediaService services.MediaService, sessionVerifiers ...SessionVerifier) *MediaController {
+	var sessionVerifier SessionVerifier
+	if len(sessionVerifiers) > 0 {
+		sessionVerifier = sessionVerifiers[0]
+	}
 	return &MediaController{mediaService: mediaService, sessionVerifier: sessionVerifier}
 }
 
@@ -113,6 +117,63 @@ func (ctrl *MediaController) GeneratePresignedUpload(c *gin.Context) {
 	}
 
 	httpresponse.SuccessGin(c, http.StatusOK, resp)
+}
+
+// GeneratePresignedDownload solo entrega un enlace si el servicio confirma la autorización.
+func (ctrl *MediaController) GeneratePresignedDownload(c *gin.Context) {
+	userID := strings.TrimSpace(c.GetString(ContextUserIDKey))
+	if userID == "" {
+		httpresponse.UnauthorizedGin(c, "No se encontró sesión de usuario autenticada para solicitar URL de descarga")
+		return
+	}
+
+	objectKey := strings.TrimSpace(c.Query("key"))
+	if objectKey == "" {
+		objectKey = strings.TrimSpace(c.Query("object_key"))
+	}
+	if objectKey == "" {
+		httpresponse.BadRequestGin(c, "El parámetro 'key' u 'object_key' es obligatorio")
+		return
+	}
+
+	response, err := ctrl.mediaService.CreatePresignedDownload(
+		c.Request.Context(),
+		userID,
+		objectKey,
+		c.GetString(ContextAuthorizationKey),
+	)
+	if err != nil {
+		if errors.Is(err, services.ErrUnauthorized) {
+			httpresponse.UnauthorizedGin(c, "No se encontró sesión de usuario autenticada")
+			return
+		}
+		var valErr *services.ValidationError
+		if errors.As(err, &valErr) {
+			httpresponse.ErrorWithDetailsGin(c, http.StatusBadRequest, httpresponse.ErrValidation, valErr.Message,
+				map[string]string{"field": valErr.Field, "issue": valErr.Issue})
+			return
+		}
+		if errors.Is(err, services.ErrAccessDenied) {
+			httpresponse.ErrorGin(c, http.StatusForbidden, "MEDIA_ACCESS_DENIED", "No tienes permiso para acceder a este archivo")
+			return
+		}
+		if errors.Is(err, services.ErrAuthorizationUnavailable) {
+			httpresponse.ErrorGin(c, http.StatusServiceUnavailable, "MEDIA_AUTHORIZATION_UNAVAILABLE", "No se pudo verificar el acceso al archivo")
+			return
+		}
+		if errors.Is(err, services.ErrObjectNotFound) {
+			httpresponse.NotFoundGin(c, "El archivo multimedia no existe en el almacenamiento")
+			return
+		}
+		if errors.Is(err, services.ErrStorageUnreachable) {
+			httpresponse.ErrorGin(c, http.StatusBadGateway, httpresponse.ErrInternal, "No se pudo conectar con el almacenamiento MinIO/S3")
+			return
+		}
+		httpresponse.InternalErrorGin(c)
+		return
+	}
+
+	httpresponse.SuccessGin(c, http.StatusOK, response)
 }
 
 // VerifyMedia verifica si un objeto ya fue subido exitosamente a MinIO/S3 antes de persistirlo en el perfil (CU-03)
@@ -202,5 +263,5 @@ func (ctrl *MediaController) ResolveProfileImageURLs(c *gin.Context) {
 		return
 	}
 
-	httpresponse.SuccessGin(c, http.StatusOK, resp, models.ProfileImageURLsResponse{URLs: urls})
+	httpresponse.SuccessGin(c, http.StatusOK, models.ProfileImageURLsResponse{URLs: urls})
 }

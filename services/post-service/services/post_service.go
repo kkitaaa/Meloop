@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path"
 	"log"
 	"mime/multipart"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -21,6 +21,8 @@ import (
 var (
 	ErrInvalidPostInput     = errors.New("datos de publicación inválidos")
 	ErrInternalPostCreation = errors.New("no se pudo guardar la publicación")
+	ErrPostMediaNotOwned    = errors.New("el adjunto no pertenece al autor")
+	ErrPostMediaInvalid     = errors.New("el adjunto no se pudo validar")
 )
 
 const (
@@ -91,10 +93,7 @@ func NewPostService(repo PostRepository, minioClients ...*minio.Client) *PostSer
 	if len(minioClients) > 0 && minioClients[0] != nil {
 		storage = NewMinioMediaStorage(minioClients[0])
 	}
-	return &PostService{
-		repo:    repo,
-		storage: storage,
-	}
+	return &PostService{repo: repo, storage: storage}
 }
 
 func (s *PostService) SetBlockedUsersProvider(provider BlockedUsersProvider) {
@@ -165,21 +164,6 @@ func (s *PostService) compensateUploadedMedia(ownerID, mediaURL string) {
 		return
 	}
 
-	var url *string
-	if len(mediaURLs) > 0 && mediaURLs[0] != "" {
-		key := strings.TrimSpace(mediaURLs[0])
-		parts := strings.Split(key, "/")
-		if len(parts) != 3 || parts[0] != "posts" || parts[1] != authorID || parts[2] == "" ||
-			strings.Contains(key, "\\") || path.Clean(key) != key {
-			return nil, ErrPostMediaNotOwned
-		}
-		if s.mediaVerifier == nil {
-			return nil, errors.New("media-service no está disponible para verificar el adjunto")
-		}
-		if err := s.mediaVerifier.VerifyMedia(ctx, key); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrPostMediaInvalid, err)
-		}
-		url = &key
 	var lastErr error
 	for attempt := 1; attempt <= compensationMaxAttempts; attempt++ {
 		compCtx, cancel := context.WithTimeout(context.Background(), compensationAttemptTTL)
@@ -195,6 +179,54 @@ func (s *PostService) compensateUploadedMedia(ownerID, mediaURL string) {
 	}
 
 	log.Printf("[CreatePost] Error en compensación MinIO tras %d intentos (%s): %v", compensationMaxAttempts, mediaURL, lastErr)
+}
+
+func (s *PostService) validatePostMediaURL(ctx context.Context, authorID, rawMediaURL, minioHost string) (*string, error) {
+	mediaURL := strings.TrimSpace(rawMediaURL)
+	if mediaURL == "" {
+		return nil, nil
+	}
+
+	if strings.Contains(mediaURL, "://") {
+		validatedURL, err := ValidateClientMediaURL(mediaURL, authorID, minioHost)
+		if err != nil {
+			return nil, err
+		}
+		parsedURL, err := url.Parse(validatedURL)
+		if err != nil {
+			return nil, fmt.Errorf("%w: la URL multimedia no es válida", ErrInvalidPostInput)
+		}
+		if minioHost != "" && strings.EqualFold(parsedURL.Host, minioHost) {
+			key, ok := ExtractOwnedMinioObjectKey(validatedURL, authorID, minioHost)
+			if !ok {
+				return nil, fmt.Errorf("%w: %v", ErrInvalidPostInput, ErrUnauthorizedMediaAccess)
+			}
+			if err := s.verifyPostMedia(ctx, key); err != nil {
+				return nil, err
+			}
+		}
+		return &validatedURL, nil
+	}
+
+	parts := strings.Split(mediaURL, "/")
+	if len(parts) != 3 || parts[0] != "posts" || parts[1] != authorID || parts[2] == "" ||
+		strings.Contains(mediaURL, "\\") || path.Clean(mediaURL) != mediaURL {
+		return nil, ErrPostMediaNotOwned
+	}
+	if err := s.verifyPostMedia(ctx, mediaURL); err != nil {
+		return nil, err
+	}
+	return &mediaURL, nil
+}
+
+func (s *PostService) verifyPostMedia(ctx context.Context, objectKey string) error {
+	if s.mediaVerifier == nil {
+		return fmt.Errorf("%w: media-service no está disponible para verificar el adjunto", ErrPostMediaInvalid)
+	}
+	if err := s.mediaVerifier.VerifyMedia(ctx, objectKey); err != nil {
+		return fmt.Errorf("%w: %v", ErrPostMediaInvalid, err)
+	}
+	return nil
 }
 
 // CreatePost ejecuta: validar -> validar música -> subir a MinIO -> insertar en transacción -> compensar si falla (RF-16)
@@ -241,11 +273,11 @@ func (s *PostService) CreatePost(ctx context.Context, input CreatePostInput) (*r
 		if s.storage != nil {
 			minioHost = s.storage.EndpointHost()
 		}
-		validatedURL, err := ValidateClientMediaURL(input.MediaURLs[0], input.AuthorID, minioHost)
+		validatedURL, err := s.validatePostMediaURL(ctx, input.AuthorID, input.MediaURLs[0], minioHost)
 		if err != nil {
 			return nil, err
 		}
-		finalMediaURL = &validatedURL
+		finalMediaURL = validatedURL
 	}
 
 	// 4. Insertar en PostgreSQL dentro de una transacción

@@ -9,6 +9,9 @@ import (
 type Config struct {
 	Port                      string
 	DatabaseURL               string
+	AuthServiceURL            string
+	UserServiceURL            string
+	PostServiceURL            string
 	MinIOEndpoint             string
 	MinIOPublicEndpoint       string
 	MinIOAccessKey            string
@@ -91,6 +94,9 @@ func Load() *Config {
 	return &Config{
 		Port:                      port,
 		DatabaseURL:               dbURL,
+		AuthServiceURL:            authServiceURL,
+		UserServiceURL:            userServiceURL,
+		PostServiceURL:            postServiceURL,
 		MinIOEndpoint:             minioEndpoint,
 		MinIOPublicEndpoint:       minioPublicEndpoint,
 		MinIOAccessKey:            accessKey,
