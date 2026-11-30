@@ -207,9 +207,9 @@ class RecommendationService:
         ranked.sort(key=lambda item: (-item.score, item.item_id))
         return RecommendationResponse(
             user_id=request.user_id,
-            recommendations=[
-                item for item in ranked if str(item.item_id) not in excluded_ids
-            ][: request.limit],
+            recommendations=[item for item in ranked if str(item.item_id) not in excluded_ids][
+                : request.limit
+            ],
             model=self.model_name,
             model_version=self.model.version,
             interaction_count=len(request.interactions),

@@ -91,7 +91,6 @@ def test_predict_changes_after_new_like():
     assert updated.json()["recommendations"] != initial.json()["recommendations"]
 
 
-
 def test_predict_excludes_explicitly_rejected_ids():
     response = client.post(
         "/predict",
@@ -138,6 +137,7 @@ def test_music_recommendations_exclude_explicitly_rejected_catalog_items():
 
     assert response.status_code == 200
     assert [item["item_id"] for item in response.json()["recommendations"]] == [101]
+
 
 def test_predict_rejects_unknown_interaction_type():
     response = client.post(
