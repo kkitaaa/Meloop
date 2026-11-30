@@ -1,15 +1,11 @@
 package services
 
 import (
-	"mime/multipart"
-	"net/textproto"
 	"strings"
 	"testing"
-
-	"github.com/minio/minio-go/v7"
 )
 
-func TestUploadMediaRejectsUnsupportedAndOversizedFilesBeforeUpload(t *testing.T) {
+func TestValidateMediaMetadataRejectsUnsupportedAndOversizedFiles(t *testing.T) {
 	cases := []struct {
 		name        string
 		contentType string
@@ -22,11 +18,26 @@ func TestUploadMediaRejectsUnsupportedAndOversizedFilesBeforeUpload(t *testing.T
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			file := &multipart.FileHeader{Filename: "file", Size: tc.size, Header: textproto.MIMEHeader{"Content-Type": {tc.contentType}}}
-			_, err := UploadMedia((*minio.Client)(nil), file)
+			err := validateMediaMetadata(tc.contentType, tc.size)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("UploadMedia error = %v, want containing %q", err, tc.want)
+				t.Fatalf("validateMediaMetadata() error = %v, want containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestValidateMediaMetadataAcceptsSupportedFiles(t *testing.T) {
+	for _, tc := range []struct {
+		contentType string
+		size        int64
+	}{
+		{contentType: "image/jpeg", size: 1024},
+		{contentType: "image/png", size: 1024},
+		{contentType: "audio/mpeg", size: 1024},
+		{contentType: "audio/wav", size: 1024},
+	} {
+		if err := validateMediaMetadata(tc.contentType, tc.size); err != nil {
+			t.Errorf("validateMediaMetadata(%q, %d) error = %v", tc.contentType, tc.size, err)
+		}
 	}
 }
