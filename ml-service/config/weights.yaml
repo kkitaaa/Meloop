@@ -1,0 +1,5 @@
+weights:
+  genres: 0.35
+  artists: 0.35
+  songs: 0.15
+  interactions: 0.15

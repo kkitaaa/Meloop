@@ -24,11 +24,46 @@ type EventPublisher interface {
 type GamificationService interface {
 	ProcessExperience(ctx context.Context, userID string, amount int) (*models.ExperienceResult, error)
 	ProcessExperienceIdempotent(ctx context.Context, eventID, rewardType, userID string, amount int) (*models.ExperienceResult, error)
+	ProcessExperienceEvent(ctx context.Context, eventID, userID string, amount int) (*models.ExperienceResult, bool, error)
 	GetUserProgress(ctx context.Context, userID string) (*models.UserProgress, error)
 	ListRewards(ctx context.Context) ([]models.Reward, error)
 	CreateReward(ctx context.Context, reward *models.RewardCreateRequest) (*models.Reward, error)
 	UpdateReward(ctx context.Context, id string, reward *models.RewardUpdateRequest) (*models.Reward, error)
 	DeleteReward(ctx context.Context, id string) error
+}
+
+func (s *gamificationService) ProcessExperienceEvent(
+	ctx context.Context,
+	eventID string,
+	userID string,
+	amount int,
+) (*models.ExperienceResult, bool, error) {
+	eventID = strings.TrimSpace(eventID)
+	userID = strings.TrimSpace(userID)
+
+	if eventID == "" {
+		return nil, false, errors.New("event ID is required")
+	}
+
+	if userID == "" {
+		return nil, false, ErrInvalidUserID
+	}
+
+	if amount <= 0 {
+		return nil, false, ErrInvalidExperienceAmount
+	}
+
+	result, processed, err := s.repo.AddExperienceIdempotent(ctx, eventID, "default", userID, amount)
+	if err != nil {
+		return nil, false, err
+	}
+
+	// El evento ya fue procesado anteriormente.
+	if !processed {
+		return nil, false, nil
+	}
+
+	return result, true, nil
 }
 
 type gamificationService struct {

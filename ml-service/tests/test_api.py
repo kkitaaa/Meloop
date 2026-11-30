@@ -1,9 +1,42 @@
+import json
+import logging
+from io import StringIO
+
+import pytest
 from fastapi.testclient import TestClient
 
 from app import main as main_module
+from app.logging_config import JsonLogFormatter, RequestContextFilter
 from app.main import app
 
 client = TestClient(app)
+
+
+@pytest.fixture
+def json_log_output():
+    stream = StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonLogFormatter())
+    handler.addFilter(RequestContextFilter())
+    main_module.logger.addHandler(handler)
+
+    try:
+        yield stream
+    finally:
+        main_module.logger.removeHandler(handler)
+
+
+def _request_log(stream: StringIO) -> dict:
+    records = [json.loads(line) for line in stream.getvalue().splitlines()]
+    return next(
+        record
+        for record in records
+        if record["event"]
+        in {
+            "http_request",
+            "http_request_failed",
+        }
+    )
 
 
 def test_health_reports_live_process():
@@ -22,7 +55,7 @@ def test_ready_reports_loaded_model_and_data_pipeline():
         "service": "ml-service",
         "model_loaded": True,
         "data_pipeline_loaded": True,
-        "model_version": "1.0.0",
+        "model_version": "1.1.0",
     }
 
 
@@ -87,7 +120,7 @@ def test_friend_recommendations_rank_candidates_and_explain_matches():
 
     assert response.status_code == 200
     assert response.json()["recommendations"] == [
-        {"item_id": 7, "score": 0.7071, "reason": "Ambos escuchan a Rock"},
+        {"item_id": 7, "score": 1.0, "reason": "Ambos escuchan a Rock"},
         {
             "item_id": 8,
             "score": 0.0,
@@ -104,6 +137,7 @@ def test_friend_recommendations_return_empty_for_new_user():
 
     assert response.status_code == 200
     assert response.json()["recommendations"] == []
+    assert response.json()["meta"]["weights_used"]["genres"] == 0.35
 
 
 def test_music_recommendations_rank_catalog_with_pipeline_and_model():
@@ -124,9 +158,54 @@ def test_music_recommendations_rank_catalog_with_pipeline_and_model():
     assert response.status_code == 200
     body = response.json()
     assert body["model"] == "music_content_similarity"
-    assert body["model_version"] == "1.0.0"
+    assert body["model_version"] == "1.1.0"
     assert [item["item_id"] for item in body["recommendations"]] == [101, 102]
     assert body["recommendations"][0]["score"] == 1.0
+    assert body["meta"] == {
+        "weights_used": {
+            "genres": 0.35,
+            "artists": 0.35,
+            "songs": 0.15,
+            "interactions": 0.15,
+        },
+        "model_version": "1.1.0",
+    }
+
+
+def test_music_recommendations_keep_music_model_for_empty_profile():
+    response = client.post(
+        "/recommendations/music",
+        json={"user_id": 42, "catalog": [{"item_id": 101}]},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["recommendations"] == []
+    assert body["model"] == "music_content_similarity"
+    assert body["model_version"] == "1.1.0"
+
+
+def test_music_recommendations_explain_interactions_separately():
+    response = client.post(
+        "/recommendations/music",
+        json={
+            "user_id": 42,
+            "profile": {"genres": ["rock"]},
+            "interactions": [{"type": "like", "target_id": 7}],
+            "catalog": [
+                {
+                    "item_id": 101,
+                    "profile": {"genres": ["rock"]},
+                    "interactions": [{"type": "like", "target_id": 7}],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    reason = response.json()["recommendations"][0]["reason"]
+    assert reason == ("Coincide con tus preferencias: Rock. También comparten interacciones: like")
+    assert "Like:7" not in reason
 
 
 def test_music_recommendations_require_catalog():
@@ -136,3 +215,65 @@ def test_music_recommendations_require_catalog():
     )
 
     assert response.status_code == 422
+
+
+def test_request_logs_include_correlation_and_recommendation_metrics(json_log_output):
+    request_id = "ml-request-123"
+    response = client.post(
+        "/recommendations/music",
+        headers={"X-Request-ID": request_id},
+        json={
+            "user_id": 42,
+            "limit": 2,
+            "profile": {
+                "genres": ["rock"],
+                "artists": ["private@example.com"],
+            },
+            "catalog": [
+                {"item_id": 101, "profile": {"genres": ["rock"]}},
+                {"item_id": 102, "profile": {"genres": ["jazz"]}},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers["X-Request-ID"] == request_id
+
+    log_record = _request_log(json_log_output)
+    assert log_record["level"] == "INFO"
+    assert log_record["request_id"] == request_id
+    assert log_record["endpoint"] == "/recommendations/music"
+    assert log_record["status"] == 200
+    assert log_record["duration_ms"] >= 0
+    assert log_record["n_input_items"] == 2
+    assert log_record["n_results"] == 2
+    assert log_record["model_version"] == "1.1.0"
+    assert "private@example.com" not in json_log_output.getvalue()
+
+
+def test_request_id_is_generated_when_header_is_missing():
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.headers["X-Request-ID"]
+    assert len(response.headers["X-Request-ID"]) == 32
+
+
+def test_failed_request_logs_trace_without_exception_message(json_log_output, monkeypatch):
+    def fail_generation(_payload):
+        raise RuntimeError("private@example.com")
+
+    monkeypatch.setattr(main_module.recommendation_service, "generate", fail_generation)
+
+    error_client = TestClient(app, raise_server_exceptions=False)
+    response = error_client.post("/predict", json={"user_id": 42})
+
+    assert response.status_code == 500
+
+    log_record = _request_log(json_log_output)
+    assert log_record["level"] == "ERROR"
+    assert log_record["event"] == "http_request_failed"
+    assert log_record["status"] == 500
+    assert log_record["exception"]["type"] == "RuntimeError"
+    assert log_record["exception"]["traceback"]
+    assert "private@example.com" not in json_log_output.getvalue()

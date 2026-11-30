@@ -23,10 +23,15 @@ const (
 	queueName                = "gamification.events"
 	RoutingKeyLevelUp        = "level.up"
 	RoutingKeyRewardUnlocked = "reward.unlocked"
+	deadLetterExchange       = "meloop.gamification.dead"
+	deadLetterQueue          = "gamification.events.dead"
+	deadLetterRoutingKey     = "gamification.dead"
 )
 
 var consumerRoutingKeys = []string{
+	"like.created",
 	"post.liked",
+	"comment.liked",
 	"comment.created",
 }
 
@@ -51,6 +56,13 @@ func isPermanentEventError(err error) bool {
 // ExperienceProcessor es la interfaz utilizada por el consumidor para procesar XP
 type ExperienceProcessor interface {
 	ProcessExperience(ctx context.Context, userID string, amount int) (*models.ExperienceResult, error)
+
+	ProcessExperienceEvent(
+		ctx context.Context,
+		eventID string,
+		userID string,
+		amount int,
+	) (*models.ExperienceResult, bool, error)
 }
 
 // IdempotentExperienceProcessor extiende ExperienceProcessor con deduplicación por event_id y tipo de recompensa.
@@ -183,14 +195,55 @@ func StartConsumer(ctx context.Context, rabbitURL string, processor ExperiencePr
 		return fmt.Errorf("error declarando exchange: %w", err)
 	}
 
-	queue, err := ch.QueueDeclare(
-		queueName,
+	if err := ch.ExchangeDeclare(
+		deadLetterExchange,
+		"direct",
+		true,
+		false,
+		false,
+		false,
+		nil,
+	); err != nil {
+		return fmt.Errorf("error declarando dead-letter exchange: %w", err)
+	}
+
+	deadQueue, err := ch.QueueDeclare(
+		deadLetterQueue,
 		true,
 		false,
 		false,
 		false,
 		nil,
 	)
+	if err != nil {
+		return fmt.Errorf("error declarando dead-letter queue: %w", err)
+	}
+
+	if err := ch.QueueBind(
+		deadQueue.Name,
+		deadLetterRoutingKey,
+		deadLetterExchange,
+		false,
+		nil,
+	); err != nil {
+		return fmt.Errorf("error vinculando dead-letter queue: %w", err)
+	}
+
+	queue, err := ch.QueueDeclare(
+		queueName,
+		true,
+		false,
+		false,
+		false,
+		amqp.Table{
+			"x-dead-letter-exchange":    deadLetterExchange,
+			"x-dead-letter-routing-key": deadLetterRoutingKey,
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("error declarando cola: %w", err)
+	}
+
 	if err != nil {
 		return fmt.Errorf("error declarando cola: %w", err)
 	}
@@ -199,6 +252,10 @@ func StartConsumer(ctx context.Context, rabbitURL string, processor ExperiencePr
 		if err := ch.QueueBind(queue.Name, rk, exchange, false, nil); err != nil {
 			return fmt.Errorf("error vinculando cola para %s: %w", rk, err)
 		}
+	}
+
+	if err := ch.Qos(1, 0, false); err != nil {
+		return fmt.Errorf("error configurando prefetch del consumidor: %w", err)
 	}
 
 	messages, err := ch.Consume(
@@ -238,8 +295,10 @@ func StartConsumer(ctx context.Context, rabbitURL string, processor ExperiencePr
 				_ = msg.Nack(false, true)
 				continue
 			}
+			if err := msg.Ack(false); err != nil {
+				return fmt.Errorf("acknowledge experience event: %w", err)
+			}
 
-			_ = msg.Ack(false)
 		}
 	}
 }

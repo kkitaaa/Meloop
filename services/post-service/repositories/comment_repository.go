@@ -1,11 +1,14 @@
 package repositories
 
 import (
+	"context"
 	"errors"
 	"time"
 
 	"github.com/meloop/post-service/models"
+	"github.com/meloop/services/common/outbox"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
@@ -34,10 +37,7 @@ func NewPostgresCommentRepository(db *gorm.DB) *PostgresCommentRepository {
 }
 
 func (r *PostgresCommentRepository) Create(comment models.Comment) (models.Comment, error) {
-	if err := r.db.Create(&comment).Error; err != nil {
-		return models.Comment{}, err
-	}
-	return comment, nil
+	return r.CreateWithOutbox(comment, nil)
 }
 
 // CreateWithOutbox persiste el comentario y el evento en outbox_events dentro de la misma transacción SQL
@@ -105,6 +105,38 @@ func (r *PostgresCommentRepository) Delete(commentID, authorID string) error {
 		return ErrCommentNotFound
 	}
 	return nil
+}
+
+func (r *PostgresCommentRepository) ListPendingOutbox(ctx context.Context, limit int) ([]models.OutboxEvent, error) {
+	var events []models.OutboxEvent
+	err := r.db.WithContext(ctx).Where("productor = ? AND fecha_publicacion IS NULL AND proximo_intento <= ?", "post-service", time.Now().UTC()).Order("fecha_creacion ASC").Limit(limit).Find(&events).Error
+	return events, err
+}
+
+func (r *PostgresCommentRepository) MarkOutboxPublished(ctx context.Context, eventID string) error {
+	return r.db.WithContext(ctx).Model(&models.OutboxEvent{}).Where("productor = ? AND id_evento = ? AND fecha_publicacion IS NULL", "post-service", eventID).Updates(map[string]any{"fecha_publicacion": time.Now().UTC(), "ultimo_error": ""}).Error
+}
+
+func (r *PostgresCommentRepository) RecordOutboxFailure(ctx context.Context, eventID, message string) error {
+	if len(message) > 1000 {
+		message = message[:1000]
+	}
+	tx := r.db.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return tx.Error
+	}
+	defer tx.Rollback()
+	var event models.OutboxEvent
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("intentos").Where("productor = ? AND id_evento = ? AND fecha_publicacion IS NULL", "post-service", eventID).First(&event).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return err
+	}
+	if err := tx.Model(&models.OutboxEvent{}).Where("productor = ? AND id_evento = ?", "post-service", eventID).Updates(map[string]any{"intentos": event.Attempts + 1, "proximo_intento": time.Now().UTC().Add(outbox.RetryDelay(event.Attempts)), "ultimo_error": message}).Error; err != nil {
+		return err
+	}
+	return tx.Commit().Error
 }
 
 // GetThreadedComments obtiene comentarios principales con sus respuestas anidadas

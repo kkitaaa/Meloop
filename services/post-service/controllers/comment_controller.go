@@ -56,15 +56,18 @@ func buildCommentCreatedOutbox(created models.Comment, authorID, targetAuthorID,
 	}
 
 	return models.OutboxEvent{
+		EventID:       eventID,
+		Producer:      "post-service",
 		ID:            eventID,
 		AggregateType: "comment",
 		AggregateID:   created.ID,
 		EventType:     "comment.created",
 		RoutingKey:    "comment.created",
-		Payload:       string(payload),
+		Payload:       payload,
 		Status:        models.OutboxStatusPending,
 		Attempts:      0,
 		NextRetryAt:   now,
+		NextAttemptAt: now,
 	}, nil
 }
 

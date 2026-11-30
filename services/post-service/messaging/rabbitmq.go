@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/meloop/services/common/logging"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -17,12 +18,14 @@ const (
 )
 
 type PostInteractionEvent struct {
-	Event  string `json:"event"`
-	UserID string `json:"userId"`
-	PostID string `json:"postId"`
+	Event   string `json:"event"`
+	EventID string `json:"event_id"`
+	UserID  string `json:"userId"`
+	PostID  string `json:"postId"`
 }
 
 type CommentLikedEvent struct {
+	EventID   string `json:"event_id"`
 	Event     string `json:"event"`
 	UserID    string `json:"userId"`
 	CommentID string `json:"commentId"`
@@ -130,6 +133,10 @@ func PublishEventBytes(routingKey string, body []byte) error {
 	return publishWithConfirm(routingKey, body)
 }
 
+func PublishOutboxEvent(routingKey, eventID string, body []byte) error {
+	return publishWithConfirm(routingKey, body)
+}
+
 // NormalizeCommentCreatedEvent garantiza todos los alias requeridos por gamification-service
 func NormalizeCommentCreatedEvent(event CommentCreatedEvent) CommentCreatedEvent {
 	if event.Event == "" {
@@ -191,9 +198,10 @@ func PublishCommentCreated(event CommentCreatedEvent) error {
 func publishPostEvent(eventName, routingKey, userID, postID string) error {
 	logger := logging.New("post-service")
 	event := PostInteractionEvent{
-		Event:  eventName,
-		UserID: userID,
-		PostID: postID,
+		Event:   eventName,
+		EventID: uuid.NewString(),
+		UserID:  userID,
+		PostID:  postID,
 	}
 	body, err := json.Marshal(event)
 	if err != nil {

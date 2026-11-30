@@ -62,25 +62,25 @@ func (w *OutboxWorker) Start(ctx context.Context) {
 	}
 }
 
-func ensureOutboxEventID(outboxID, rawPayload string) []byte {
+func ensureOutboxEventID(outboxID string, rawPayload []byte) []byte {
 	id := strings.TrimSpace(outboxID)
 	if id == "" {
-		return []byte(rawPayload)
+		return rawPayload
 	}
 
 	var obj map[string]any
-	if err := json.Unmarshal([]byte(rawPayload), &obj); err != nil || obj == nil {
-		return []byte(rawPayload)
+	if err := json.Unmarshal(rawPayload, &obj); err != nil || obj == nil {
+		return rawPayload
 	}
 
 	if existing, ok := obj["event_id"].(string); ok && strings.TrimSpace(existing) != "" {
-		return []byte(rawPayload)
+		return rawPayload
 	}
 
 	obj["event_id"] = id
 	enriched, err := json.Marshal(obj)
 	if err != nil {
-		return []byte(rawPayload)
+		return rawPayload
 	}
 	return enriched
 }
