@@ -60,33 +60,69 @@ func ValidateMusicReferences(refs []models.MusicReference) error {
 }
 
 type PostRepository interface {
-	CreatePost(context.Context, string, string, *string) (*repositories.Post, error)
+	CreatePost(context.Context, repositories.CreatePostParams) (*repositories.Post, error)
 	UpdatePost(context.Context, string, string, string) error
-	DeletePost(context.Context, string, string) error
+	DeletePost(context.Context, string, string) (string, error)
 	GetPostByIDExcluding(context.Context, string, string, []string) (*repositories.Post, error)
-	GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error)
-	SearchPostsExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error)
-	ListSearchPostAuthorIDs(context.Context, string) ([]string, error)
-	ListSavedPostAuthorIDs(context.Context, string) ([]string, error)
-	AddLike(context.Context, string, string) error
 	GetPostAuthorID(context.Context, string) (string, error)
+	GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error)
+	SearchPostsWithFilters(context.Context, repositories.PostSearchFilters) ([]repositories.Post, error)
 	SavePost(context.Context, string, string) error
 	UnsavePost(context.Context, string, string) error
+	ListSavedPostAuthorIDs(context.Context, string) ([]string, error)
 	GetSavedPosts(context.Context, string, []string, int, int) ([]repositories.Post, error)
+	AddLike(context.Context, string, string) error
 	RemoveLike(context.Context, string, string) error
 }
 
 type PostService struct {
 	repo                PostRepository
+	storage             MediaStorage
 	blockedUsers        BlockedUsersProvider
 	friendshipValidator FriendshipValidator
 	postShareSender     PostShareSender
 }
 
-func NewPostService(repo PostRepository, blockedUsers ...BlockedUsersProvider) *PostService {
-	service := &PostService{repo: repo}
-	if len(blockedUsers) > 0 {
-		service.blockedUsers = blockedUsers[0]
+func NewPostService(repo PostRepository, minioClients ...*minio.Client) *PostService {
+	var storage MediaStorage
+	if len(minioClients) > 0 && minioClients[0] != nil {
+		storage = NewMinioMediaStorage(minioClients[0])
+	}
+	return &PostService{
+		repo:    repo,
+		storage: storage,
+	}
+}
+
+func (s *PostService) SetBlockedUsersProvider(provider BlockedUsersProvider) {
+	s.blockedUsers = provider
+}
+
+func (s *PostService) SetSharingDependencies(validator FriendshipValidator, sender PostShareSender) {
+	s.friendshipValidator = validator
+	s.postShareSender = sender
+}
+
+func NewPostServiceWithStorage(repo PostRepository, storage MediaStorage) *PostService {
+	return &PostService{
+		repo:    repo,
+		storage: storage,
+	}
+}
+
+func NewPostServiceWithSharing(
+	repo PostRepository,
+	blockedUsers BlockedUsersProvider,
+	friendshipValidator FriendshipValidator,
+	postShareSender PostShareSender,
+) *PostService {
+	service := NewPostService(repo)
+	service.blockedUsers = blockedUsers
+	service.friendshipValidator = friendshipValidator
+	service.postShareSender = postShareSender
+	return service
+}
+
 // ValidateClientMediaURL valida URLs enviadas en JSON: permite enlaces externos o claves propias de MinIO
 func ValidateClientMediaURL(rawURL string, authorID string, minioHost string) (string, error) {
 	trimmed := strings.TrimSpace(rawURL)
@@ -119,50 +155,6 @@ type CreatePostInput struct {
 	MusicReference *models.MusicReference
 }
 
-type PostService struct {
-	repo         repositories.PostRepository
-	storage      MediaStorage
-	blockedUsers BlockedUsersProvider
-}
-
-func NewPostService(repo repositories.PostRepository, minioClients ...*minio.Client) *PostService {
-	var storage MediaStorage
-	if len(minioClients) > 0 && minioClients[0] != nil {
-		storage = NewMinioMediaStorage(minioClients[0])
-	}
-	return &PostService{
-		repo:    repo,
-		storage: storage,
-	}
-}
-
-func (s *PostService) SetBlockedUsersProvider(provider BlockedUsersProvider) {
-	s.blockedUsers = provider
-}
-
-func NewPostServiceWithStorage(repo repositories.PostRepository, storage MediaStorage) *PostService {
-	return &PostService{
-		repo:    repo,
-		storage: storage,
-	}
-}
-
-func NewPostServiceWithSharing(
-	repo PostRepository,
-	blockedUsers BlockedUsersProvider,
-	friendshipValidator FriendshipValidator,
-	postShareSender PostShareSender,
-) *PostService {
-	service := NewPostService(repo, blockedUsers)
-	service.friendshipValidator = friendshipValidator
-	service.postShareSender = postShareSender
-	return service
-}
-
-// CreatePost valida y envía la nueva publicación al repositorio
-func (s *PostService) CreatePost(ctx context.Context, authorID string, content string, mediaURLs []string) (*repositories.Post, error) {
-	if content == "" {
-		return nil, errors.New("el contenido de la publicación no puede estar vacío")
 // compensateUploadedMedia elimina de MinIO el objeto recién subido usando un contexto independiente y acotado
 // con reintentos, para que una cancelación del cliente HTTP no deje archivos huérfanos.
 func (s *PostService) compensateUploadedMedia(ownerID, mediaURL string) {
