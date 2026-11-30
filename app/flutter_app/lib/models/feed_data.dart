@@ -75,6 +75,7 @@ class FeedPost {
         (json['within24Hours'] != null && json['within24Hours'] is! bool) ||
         (json['song'] != null && json['song'] is! String) ||
         (json['song_id'] != null && json['song_id'] is! String) ||
+        (json['music_id'] != null && json['music_id'] is! String) ||
         (json['spotify_track_id'] != null &&
             json['spotify_track_id'] is! String) ||
         (json['artist'] != null && json['artist'] is! String) ||
@@ -93,7 +94,9 @@ class FeedPost {
       time: time,
       content: json['content'] as String,
       song: json['song'] as String?,
-      songId: (json['song_id'] ?? json['spotify_track_id']) as String?,
+      songId:
+          (json['song_id'] ?? json['spotify_track_id'] ?? json['music_id'])
+              as String?,
       artist: json['artist'] as String?,
       audioUrl: json['audio_url'] as String?,
       audioName: json['audio_name'] as String?,
@@ -133,15 +136,21 @@ class FeedPage {
   final int page;
   final int pageSize;
   final bool hasMore;
+  final String? nextCursor;
 
   const FeedPage({
     required this.items,
     required this.page,
     required this.pageSize,
     required this.hasMore,
+    this.nextCursor,
   });
 
-  factory FeedPage.fromJson(Object? json) {
+  factory FeedPage.fromJson(
+    Object? json, {
+    int requestedPage = 1,
+    int requestedPageSize = 5,
+  }) {
     if (json is! Map<String, dynamic>) {
       throw const FormatException(
         'La respuesta del feed tiene datos inválidos.',
@@ -158,23 +167,35 @@ class FeedPage {
         page: page,
         pageSize: pageSize,
         hasMore: hasMore,
+        nextCursor: json['next_cursor'] as String?,
       );
     }
 
     final data = json['data'];
-    final limit = json['limit'];
-    if (data is! List || page is! int || limit is! int || limit <= 0) {
+    final responsePage = page is int ? page : requestedPage;
+    final limitValue = json['limit'];
+    final limit = limitValue is int ? limitValue : requestedPageSize;
+    final rawCursor = json['next_cursor'];
+    if (data is! List ||
+        responsePage < 1 ||
+        limit <= 0 ||
+        (rawCursor != null && rawCursor is! String)) {
       throw const FormatException(
-        'La respuesta del feed tiene datos inválidos.',
+        'La respuesta del feed tiene datos inv?lidos.',
       );
     }
 
     final feedItems = data.map(FeedPost.fromJson).toList();
     return FeedPage(
       items: feedItems,
-      page: page,
+      page: responsePage,
       pageSize: limit,
-      hasMore: feedItems.length >= limit,
+      hasMore: rawCursor is String
+          ? rawCursor.isNotEmpty
+          : feedItems.length >= limit,
+      nextCursor: rawCursor is String && rawCursor.isNotEmpty
+          ? rawCursor
+          : null,
     );
   }
 }

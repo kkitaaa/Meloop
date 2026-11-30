@@ -82,6 +82,7 @@ class FeedScreenState extends State<FeedScreen> {
   String _selectedCategory = 'recent';
   int _requestGeneration = 0;
   int _currentPage = 1;
+  String? _nextFeedCursor;
   bool _hasError = false;
   String? _feedError;
   int _errorCode = 0;
@@ -123,6 +124,7 @@ class FeedScreenState extends State<FeedScreen> {
       _hasError = false;
       _feedError = null;
       _hasMore = true;
+      _nextFeedCursor = null;
     });
 
     try {
@@ -143,6 +145,7 @@ class FeedScreenState extends State<FeedScreen> {
         _isInitialLoading = false;
         _currentPage = page.page;
         _hasMore = page.hasMore;
+        _nextFeedCursor = page.nextCursor;
       });
       if (_scrollController.hasClients) {
         _scrollController.jumpTo(0);
@@ -168,6 +171,7 @@ class FeedScreenState extends State<FeedScreen> {
         category: _selectedCategory,
         page: _currentPage + 1,
         pageSize: _pageSize,
+        cursor: _nextFeedCursor,
       );
       final page = response.data;
       if (page == null) {
@@ -178,6 +182,7 @@ class FeedScreenState extends State<FeedScreen> {
         _posts.addAll(page.items.map((post) => post.toPostCardData()));
         _currentPage = page.page;
         _hasMore = page.hasMore;
+        _nextFeedCursor = page.nextCursor;
         _isLoadingMore = false;
       });
     } on ApiException catch (error) {

@@ -13,6 +13,14 @@ import (
 
 func AuthRequired(verifier services.FeedIdentityVerifier) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// OptionalAuthMiddleware valida el token antes del limitador anti-spam y guarda aquí
+		// una identidad confiable; evita repetir la misma consulta a auth-service.
+		if userID := strings.TrimSpace(c.GetString("userID")); services.ValidateFeedUserID(userID) {
+			c.Set(authz.ContextUserIDKey, userID)
+			c.Next()
+			return
+		}
+
 		parts := strings.Fields(strings.TrimSpace(c.GetHeader("Authorization")))
 		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || parts[1] == "" {
 			httpresponse.UnauthorizedGin(c, "Token de sesión no proporcionado")

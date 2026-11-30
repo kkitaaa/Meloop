@@ -5,217 +5,100 @@ import (
 	"errors"
 	"reflect"
 	"testing"
-	"time"
-
-	"github.com/redis/go-redis/v9"
 )
 
-type blockedUsersCacheFake struct {
-	values  map[string]string
-	expires map[string]time.Time
-	ttl     time.Duration
-	getErr  error
-	setErr  error
-}
-
-func (c *blockedUsersCacheFake) Get(_ context.Context, key string) (string, error) {
-	if c.getErr != nil {
-		return "", c.getErr
-	}
-	if expiresAt := c.expires[key]; !expiresAt.IsZero() && !time.Now().Before(expiresAt) {
-		delete(c.values, key)
-		delete(c.expires, key)
-		return "", redis.Nil
-	}
-	value, ok := c.values[key]
-	if !ok {
-		return "", redis.Nil
-	}
-	return value, nil
-}
-
-func (c *blockedUsersCacheFake) Set(_ context.Context, key, value string, ttl time.Duration) error {
-	if c.setErr != nil {
-		return c.setErr
-	}
-	if c.values == nil {
-		c.values = make(map[string]string)
-	}
-	c.values[key] = value
-	if c.expires == nil {
-		c.expires = make(map[string]time.Time)
-	}
-	c.expires[key] = time.Now().Add(ttl)
-	c.ttl = ttl
-	return nil
-}
-
-type blockedUsersSourceFake struct {
-	ids   []string
-	calls int
-	err   error
-}
-
-func (s *blockedUsersSourceFake) ListUserIDs(context.Context) ([]string, error) {
-	s.calls++
-	return s.ids, s.err
-}
-
 type blockedCandidatesFake struct {
-	blocked []string
-	calls   int
-	userID  string
-	input   []string
-	err     error
+	blocked   []string
+	responses [][]string
+	calls     int
+	userID    string
+	input     []string
+	err       error
 }
 
 func (s *blockedCandidatesFake) GetBlockedCandidateIDs(_ context.Context, userID string, candidates []string) ([]string, error) {
 	s.calls++
 	s.userID = userID
 	s.input = append([]string(nil), candidates...)
-	return s.blocked, s.err
+	if s.err != nil {
+		return nil, s.err
+	}
+	if s.responses != nil {
+		response := s.responses[s.calls-1]
+		return response, nil
+	}
+	return s.blocked, nil
 }
 
-func TestBlockedWithUsesSocialServiceAndCachesForOneMinute(t *testing.T) {
-	cache := &blockedUsersCacheFake{}
-	users := &blockedUsersSourceFake{ids: []string{"user-a", "user-b", "viewer"}}
-	social := &blockedCandidatesFake{blocked: []string{"user-a", "user-b"}}
-	provider := newRedisBlockedUsers(cache, users, social)
+func TestBlockedWithQueriesOnlyRequestedCandidates(t *testing.T) {
+	social := &blockedCandidatesFake{blocked: []string{"author-a"}}
+	provider := NewSocialBlockedUsers(social)
 
-	for call := 0; call < 2; call++ {
-		blocked, err := provider.BlockedWith(context.Background(), "viewer")
+	blocked, err := provider.BlockedWith(context.Background(), "viewer", []string{"author-a", "author-b", "author-a", ""})
+	if err != nil {
+		t.Fatalf("BlockedWith: %v", err)
+	}
+	if !reflect.DeepEqual(blocked, []string{"author-a"}) {
+		t.Fatalf("blocked users = %v, want [author-a]", blocked)
+	}
+	if social.calls != 1 || social.userID != "viewer" ||
+		!reflect.DeepEqual(social.input, []string{"author-a", "author-b"}) {
+		t.Fatalf("social request calls=%d user=%q candidates=%v", social.calls, social.userID, social.input)
+	}
+}
+
+func TestBlockedWithReadsCandidateStateWithoutCache(t *testing.T) {
+	social := &blockedCandidatesFake{
+		responses: [][]string{
+			{},
+			{"author"},
+			{},
+		},
+	}
+	provider := NewSocialBlockedUsers(social)
+
+	for call, want := range [][]string{{}, {"author"}, {}} {
+		blocked, err := provider.BlockedWith(context.Background(), "viewer", []string{"author"})
 		if err != nil {
 			t.Fatalf("BlockedWith call %d: %v", call+1, err)
 		}
-		if !reflect.DeepEqual(blocked, []string{"user-a", "user-b"}) {
-			t.Fatalf("blocked users = %v, want [user-a user-b]", blocked)
+		if !reflect.DeepEqual(blocked, want) {
+			t.Fatalf("BlockedWith call %d = %v, want %v", call+1, blocked, want)
 		}
 	}
-	if social.calls != 1 || users.calls != 1 {
-		t.Fatalf("social calls = %d and user-list calls = %d, want one each", social.calls, users.calls)
-	}
-	if social.userID != "viewer" || !reflect.DeepEqual(social.input, users.ids) {
-		t.Fatalf("social request user=%q candidates=%v", social.userID, social.input)
-	}
-	if cache.ttl != 60*time.Second {
-		t.Fatalf("cache TTL = %s, want 60s", cache.ttl)
+	if social.calls != 3 {
+		t.Fatalf("social calls = %d, want one fresh lookup per call", social.calls)
 	}
 }
 
 func TestBlockedWithPropagatesSocialErrors(t *testing.T) {
-	socialErr := errors.New("social-service unavailable")
-	social := &blockedCandidatesFake{err: socialErr}
-	provider := newRedisBlockedUsers(
-		&blockedUsersCacheFake{},
-		&blockedUsersSourceFake{ids: []string{"author"}},
-		social,
-	)
-	if _, err := provider.BlockedWith(context.Background(), "viewer"); !errors.Is(err, socialErr) {
-		t.Fatalf("BlockedWith error = %v, want Social Service error", err)
-	}
-	if social.calls != 1 {
-		t.Fatalf("social calls = %d, want 1", social.calls)
+	provider := NewSocialBlockedUsers(&blockedCandidatesFake{err: errors.New("social-service unavailable")})
+	if _, err := provider.BlockedWith(context.Background(), "viewer", []string{"author"}); err == nil {
+		t.Fatal("expected blocked-user lookup error")
 	}
 }
 
-func TestBlockedWithPropagatesUserListErrors(t *testing.T) {
-	sourceErr := errors.New("user service unavailable")
-	users := &blockedUsersSourceFake{err: sourceErr}
-	social := &blockedCandidatesFake{}
-	provider := newRedisBlockedUsers(&blockedUsersCacheFake{}, users, social)
+func TestBlockedWithLoadsAllBlockedUsersWhenCandidatesAreEmpty(t *testing.T) {
+	social := &blockedCandidatesFake{blocked: []string{"blocked-author"}}
+	provider := NewSocialBlockedUsers(social)
 
-	if _, err := provider.BlockedWith(context.Background(), "viewer"); !errors.Is(err, sourceErr) {
-		t.Fatalf("BlockedWith error = %v, want user-list error", err)
-	}
-	if social.calls != 0 {
-		t.Fatalf("social calls = %d, want 0 after user-list failure", social.calls)
-	}
-}
-
-func TestBlockedWithFallsBackToSocialWhenRedisIsUnavailable(t *testing.T) {
-	social := &blockedCandidatesFake{blocked: []string{"author"}}
-	provider := newRedisBlockedUsers(
-		&blockedUsersCacheFake{getErr: errors.New("redis unavailable"), setErr: errors.New("redis unavailable")},
-		&blockedUsersSourceFake{ids: []string{"author", "viewer"}},
-		social,
-	)
-
-	blocked, err := provider.BlockedWith(context.Background(), "viewer")
+	blocked, err := provider.BlockedWith(context.Background(), "viewer", nil)
 	if err != nil {
-		t.Fatalf("BlockedWith should work without Redis: %v", err)
+		t.Fatalf("BlockedWith without candidates: %v", err)
 	}
-	if !reflect.DeepEqual(blocked, []string{"author"}) {
-		t.Fatalf("blocked users = %v, want [author]", blocked)
-	}
-	if social.calls != 1 {
-		t.Fatalf("social calls = %d, want 1", social.calls)
+	if !reflect.DeepEqual(blocked, []string{"blocked-author"}) || social.calls != 1 {
+		t.Fatalf("blocked=%v, social calls=%d; want all blocked users and one request", blocked, social.calls)
 	}
 }
 
-func TestBlockedWithFreshBypassesStaleCacheBeforeInteractions(t *testing.T) {
-	userID := "viewer"
-	key := blockedUsersCacheKey(userID)
-	cache := &blockedUsersCacheFake{values: map[string]string{key: `[]`}}
-	users := &blockedUsersSourceFake{ids: []string{"author", userID}}
-	social := &blockedCandidatesFake{blocked: []string{"author"}}
-	provider := newRedisBlockedUsers(cache, users, social)
+func TestEnsureCanInteractWithUserRejectsBidirectionalBlockCandidate(t *testing.T) {
+	social := &blockedCandidatesFake{blocked: []string{"target"}}
+	service := &PostService{blockedUsers: NewSocialBlockedUsers(social)}
 
-	blocked, err := provider.BlockedWithFresh(context.Background(), userID)
-	if err != nil {
-		t.Fatalf("BlockedWithFresh: %v", err)
+	if err := service.EnsureCanInteractWithUser(context.Background(), "requester", "target"); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("interaction error = %v, want ErrBlocked", err)
 	}
-	if !reflect.DeepEqual(blocked, []string{"author"}) {
-		t.Fatalf("fresh blocked users = %v, want [author]", blocked)
-	}
-	if social.calls != 1 || users.calls != 1 {
-		t.Fatalf("social calls = %d and user-list calls = %d, want one each", social.calls, users.calls)
-	}
-	if cache.values[key] != `["author"]` {
-		t.Fatalf("cached blocked users = %q, want refreshed result", cache.values[key])
-	}
-}
-
-func TestBlockedWithRefreshesExpiredCacheAndIncludesMutualBlocks(t *testing.T) {
-	userID := "viewer"
-	key := blockedUsersCacheKey(userID)
-	cache := &blockedUsersCacheFake{
-		values: map[string]string{key: `["old-block"]`},
-		expires: map[string]time.Time{
-			key: time.Now().Add(-time.Second),
-		},
-	}
-	users := &blockedUsersSourceFake{ids: []string{"blocked-viewer", "blocks-viewer", userID}}
-	social := &blockedCandidatesFake{blocked: []string{"blocked-viewer", "blocks-viewer"}}
-	provider := newRedisBlockedUsers(cache, users, social)
-
-	blocked, err := provider.BlockedWith(context.Background(), userID)
-	if err != nil {
-		t.Fatalf("BlockedWith with expired cache: %v", err)
-	}
-	if !reflect.DeepEqual(blocked, []string{"blocked-viewer", "blocks-viewer"}) {
-		t.Fatalf("blocked users = %v, want both sides of mutual block exclusion", blocked)
-	}
-	if users.calls != 1 || social.calls != 1 {
-		t.Fatalf("user-list calls = %d and social calls = %d, want one each after cache expiry", users.calls, social.calls)
-	}
-	if cache.values[key] != `["blocked-viewer","blocks-viewer"]` {
-		t.Fatalf("refreshed cache = %q", cache.values[key])
-	}
-}
-
-func TestBlockedWithReplacesMalformedCacheEntry(t *testing.T) {
-	key := blockedUsersCacheKey("viewer")
-	cache := &blockedUsersCacheFake{values: map[string]string{key: "invalid json"}}
-	provider := newRedisBlockedUsers(cache, &blockedUsersSourceFake{ids: []string{"author"}}, &blockedCandidatesFake{blocked: []string{"author"}})
-
-	blocked, err := provider.BlockedWith(context.Background(), "viewer")
-	if err != nil {
-		t.Fatalf("BlockedWith with malformed cache: %v", err)
-	}
-	if !reflect.DeepEqual(blocked, []string{"author"}) {
-		t.Fatalf("blocked users = %v, want [author]", blocked)
-	}
-	if cache.values[key] == "invalid json" {
-		t.Fatal("expected malformed cache entry to be replaced")
+	if social.userID != "requester" || !reflect.DeepEqual(social.input, []string{"target"}) {
+		t.Fatalf("social request user=%q candidates=%v", social.userID, social.input)
 	}
 }

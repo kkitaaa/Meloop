@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -9,14 +10,45 @@ import (
 	"github.com/meloop/music-service/models"
 	"github.com/meloop/music-service/repositories"
 	"github.com/meloop/music-service/services"
+	"github.com/meloop/music-service/spotify"
 )
 
 type MusicController struct {
-	musicService *services.MusicService
+	musicService  *services.MusicService
+	searchService *services.MusicSearchService
+	logger        *slog.Logger
 }
 
-func NewMusicController(musicService *services.MusicService) *MusicController {
-	return &MusicController{musicService: musicService}
+func NewMusicController(musicService *services.MusicService, searchService *services.MusicSearchService, logger *slog.Logger) *MusicController {
+	return &MusicController{musicService: musicService, searchService: searchService, logger: logger}
+}
+
+// SearchMusic searches Spotify-backed music using the provider search endpoint.
+func (ctrl *MusicController) SearchMusic(c *gin.Context) {
+	if ctrl.searchService == nil {
+		c.JSON(http.StatusServiceUnavailable, models.ErrorResponse{Error: "MUSIC_PROVIDER_UNAVAILABLE", Message: "La búsqueda musical no está disponible"})
+		return
+	}
+	resp, err := ctrl.searchService.Search(c.Request.Context(), c.Query("q"), c.Query("type"), c.Query("limit"), c.Query("offset"))
+	if err != nil {
+		var valErr *services.ValidationError
+		if errors.As(err, &valErr) {
+			c.JSON(http.StatusBadRequest, models.ErrorResponse{Error: "INVALID_PARAMETER", Message: valErr.Message})
+			return
+		}
+		var rateErr *spotify.RateLimitError
+		if errors.As(err, &rateErr) {
+			c.Header("Retry-After", rateErr.RetryAfter)
+			c.JSON(http.StatusServiceUnavailable, models.ErrorResponse{Error: "MUSIC_RATE_LIMITED", Message: "Límite de consultas al proveedor musical alcanzado, intenta nuevamente más tarde"})
+			return
+		}
+		if ctrl.logger != nil {
+			ctrl.logger.Warn("music_search_provider_error", "error", err.Error())
+		}
+		c.JSON(http.StatusServiceUnavailable, models.ErrorResponse{Error: "MUSIC_PROVIDER_UNAVAILABLE", Message: "No se pudo completar la búsqueda musical en este momento"})
+		return
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 func parseMusicPagination(c *gin.Context) (int, int, bool) {
@@ -60,7 +92,10 @@ func (ctrl *MusicController) Search(c *gin.Context) {
 		Offset:      offset,
 	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		if ctrl.logger != nil {
+			ctrl.logger.Error("music_catalog_search_failed", "error", err.Error())
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo buscar en el catálogo musical"})
 		return
 	}
 
@@ -90,7 +125,10 @@ func (ctrl *MusicController) GetSongByID(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		if ctrl.logger != nil {
+			ctrl.logger.Error("music_song_detail_failed", "error", err.Error())
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo consultar la canción"})
 		return
 	}
 
@@ -99,6 +137,7 @@ func (ctrl *MusicController) GetSongByID(c *gin.Context) {
 
 // CreateSong registra o actualiza una canción en el catálogo
 func (ctrl *MusicController) CreateSong(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 	var req models.CreateSongRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "datos de canción inválidos"})
@@ -111,7 +150,10 @@ func (ctrl *MusicController) CreateSong(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		if ctrl.logger != nil {
+			ctrl.logger.Error("music_song_create_failed", "error", err.Error())
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo guardar la canción"})
 		return
 	}
 

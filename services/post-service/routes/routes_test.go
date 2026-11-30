@@ -105,6 +105,16 @@ func TestAdditionalRouteRegistrarsRequireAuthentication(t *testing.T) {
 		router := gin.New()
 		SetupInteractionRoutes(router, nil, authMiddleware)
 		assertAllRoutesRequireAuthentication(t, router)
+		assertHasRoute(t, router, http.MethodGet, "/v1/me/saved")
+		assertHasRoute(t, router, http.MethodPost, "/v1/me/saved")
+		assertHasRoute(t, router, http.MethodDelete, "/v1/me/saved/:id")
+		assertHasRoute(t, router, http.MethodPost, "/v1/posts/:id/save")
+		assertHasRoute(t, router, http.MethodDelete, "/v1/posts/:id/save")
+		assertHasRoute(t, router, http.MethodPost, "/v1/posts/:id/share")
+		assertHasRoute(t, router, http.MethodPost, "/api/v1/posts/:id/save")
+		assertHasRoute(t, router, http.MethodDelete, "/api/v1/posts/:id/save")
+		assertHasRoute(t, router, http.MethodPost, "/api/v1/posts/:id/share")
+		assertHasRoute(t, router, http.MethodGet, "/api/v1/users/me/saved")
 	})
 
 	t.Run("internal content route", func(t *testing.T) {
@@ -117,6 +127,25 @@ func TestAdditionalRouteRegistrarsRequireAuthentication(t *testing.T) {
 			t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusUnauthorized, recorder.Body.String())
 		}
 	})
+}
+
+func assertHasNoRoute(t *testing.T, router *gin.Engine, method, path string) {
+	t.Helper()
+	for _, route := range router.Routes() {
+		if route.Method == method && route.Path == path {
+			t.Fatalf("unexpected duplicate route %s %s", method, path)
+		}
+	}
+}
+
+func assertHasRoute(t *testing.T, router *gin.Engine, method, path string) {
+	t.Helper()
+	for _, route := range router.Routes() {
+		if route.Method == method && route.Path == path {
+			return
+		}
+	}
+	t.Fatalf("route %s %s was not registered", method, path)
 }
 
 func assertAllRoutesRequireAuthentication(t *testing.T, router *gin.Engine) {

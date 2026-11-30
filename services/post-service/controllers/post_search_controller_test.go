@@ -19,13 +19,30 @@ type stubPostRepo struct {
 	err         error
 }
 
-func (s *stubPostRepo) CreatePost(context.Context, string, string, *string) (*repositories.Post, error) {
+func (s *stubPostRepo) CreatePost(context.Context, repositories.CreatePostParams) (*repositories.Post, error) {
 	return nil, nil
 }
-func (s *stubPostRepo) UpdatePost(context.Context, string, string, string) error { return nil }
-func (s *stubPostRepo) DeletePost(context.Context, string, string) error         { return nil }
+func (s *stubPostRepo) UpdatePost(context.Context, string, string, string) error   { return nil }
+func (s *stubPostRepo) DeletePost(context.Context, string, string) (string, error) { return "", nil }
 func (s *stubPostRepo) GetPostByID(context.Context, string, string) (*repositories.Post, error) {
 	return nil, nil
+}
+func (s *stubPostRepo) GetPostByIDExcluding(context.Context, string, string, []string) (*repositories.Post, error) {
+	return nil, nil
+}
+func (s *stubPostRepo) GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) {
+	return nil, nil
+}
+func (s *stubPostRepo) SavePost(context.Context, string, string) error   { return nil }
+func (s *stubPostRepo) UnsavePost(context.Context, string, string) error { return nil }
+func (s *stubPostRepo) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
+	return []string{}, nil
+}
+func (s *stubPostRepo) GetSavedPosts(context.Context, string, []string, int, int) ([]repositories.Post, error) {
+	return []repositories.Post{}, nil
+}
+func (s *stubPostRepo) GetPostAuthorID(context.Context, string) (string, error) {
+	return "", repositories.ErrPostNotFound
 }
 func (s *stubPostRepo) GetPostsByAuthor(context.Context, string, string, int, int) ([]repositories.Post, error) {
 	return nil, nil
@@ -57,7 +74,7 @@ func setupSearchTestRouter(repo *stubPostRepo) *gin.Engine {
 		}
 		c.Next()
 	})
-	ctrl := NewPostController(services.NewPostService(repo))
+	ctrl := NewPostController(services.NewPostServiceWithStorage(repo, nil))
 	router.GET("/api/v1/posts/search", ctrl.Search)
 	return router
 }
