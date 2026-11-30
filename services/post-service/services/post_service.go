@@ -9,6 +9,7 @@ import (
 
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
+	"github.com/minio/minio-go/v7"
 )
 
 var ErrInvalidSearchCategory = errors.New("categoría de búsqueda inválida; valores permitidos: all, music, media, text")
@@ -20,11 +21,9 @@ var spotifyIDRegex = regexp.MustCompile(`^[a-zA-Z0-9]{22}$`)
 type PostRepository interface {
 	CreatePost(ctx context.Context, authorID string, content string, urlMultimedia *string) (*repositories.Post, error)
 	UpdatePost(ctx context.Context, postID string, authorID string, newContent string) error
-	DeletePost(ctx context.Context, postID string, authorID string) error
 	GetPostByID(ctx context.Context, postID string, requesterID string) (*repositories.Post, error)
 	GetPostsByAuthor(ctx context.Context, authorID string, requesterID string, limit int, offset int) ([]repositories.Post, error)
 	SearchPosts(ctx context.Context, searchTerm string, requesterID string, limit int, offset int) ([]repositories.Post, error)
-	SearchPostsWithFilters(ctx context.Context, filters repositories.PostSearchFilters) ([]repositories.Post, error)
 	AddLike(ctx context.Context, postID string, userID string) error
 	RemoveLike(ctx context.Context, postID string, userID string) error
 }
@@ -56,11 +55,23 @@ func ValidateMusicReferences(refs []models.MusicReference) error {
 }
 
 type PostService struct {
-	repo PostRepository
+	repo        PostRepository
+	minioClient *minio.Client
 }
 
-func NewPostService(repo PostRepository) *PostService {
-	return &PostService{repo: repo}
+type postDeleteRepository interface {
+	DeletePost(context.Context, string, string) (string, error)
+}
+type filteredPostSearchRepository interface {
+	SearchPostsWithFilters(context.Context, repositories.PostSearchFilters) ([]repositories.Post, error)
+}
+
+func NewPostService(repo PostRepository, minioClient ...*minio.Client) *PostService {
+	service := &PostService{repo: repo}
+	if len(minioClient) > 0 {
+		service.minioClient = minioClient[0]
+	}
+	return service
 }
 
 // CreatePost valida y envía la nueva publicación al repositorio
@@ -71,6 +82,9 @@ func (s *PostService) CreatePost(ctx context.Context, authorID string, content s
 
 	var url *string
 	if len(mediaURLs) > 0 && mediaURLs[0] != "" {
+		if err := ValidateMediaURL(s.minioClient, authorID, mediaURLs[0]); err != nil {
+			return nil, err
+		}
 		url = &mediaURLs[0]
 	}
 
@@ -86,9 +100,17 @@ func (s *PostService) EditPost(ctx context.Context, postID string, authorID stri
 	return s.repo.UpdatePost(ctx, postID, authorID, newContent)
 }
 
-// DeletePost procesa la solicitud de eliminación (RF-18)
+// DeletePost elimina la publicación y encola la limpieza multimedia en la misma transacción (RF-18).
 func (s *PostService) DeletePost(ctx context.Context, postID string, authorID string) error {
-	return s.repo.DeletePost(ctx, postID, authorID)
+	deleter, ok := s.repo.(postDeleteRepository)
+	if !ok {
+		return errors.New("el repositorio no admite eliminar publicaciones")
+	}
+	_, err := deleter.DeletePost(ctx, postID, authorID)
+	if err != nil {
+		return err
+	}
+	return nil
 }
 
 func (s *PostService) GetPost(ctx context.Context, postID string, requesterID string) (*repositories.Post, error) {
@@ -130,7 +152,10 @@ func (s *PostService) SearchPostsWithFilters(ctx context.Context, filters reposi
 		return nil, ErrInvalidSearchCategory
 	}
 
-	return s.repo.SearchPostsWithFilters(ctx, filters)
+	if filtered, ok := s.repo.(filteredPostSearchRepository); ok {
+		return filtered.SearchPostsWithFilters(ctx, filters)
+	}
+	return s.repo.SearchPosts(ctx, filters.Query, filters.RequesterID, filters.Limit, filters.Offset)
 }
 
 // RF-20: Agregar Me gusta

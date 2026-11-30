@@ -57,7 +57,8 @@ func TestPostCreationAndLikePersistOutboxEvents(t *testing.T) {
 	})
 
 	repository := NewPostRepository(sqlDB)
-	post, err := repository.CreatePost(context.Background(), userID, "outbox integration", nil)
+	mediaURL := "http://minio:9000/meloop-media/posts/test-object.png"
+	post, err := repository.CreatePost(context.Background(), userID, "outbox integration", &mediaURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,5 +78,16 @@ func TestPostCreationAndLikePersistOutboxEvents(t *testing.T) {
 		if eventID == "" || storedRoute != route {
 			t.Fatalf("stored outbox event = (%q, %q), want nonempty ID and route %q", eventID, storedRoute, route)
 		}
+	}
+
+	if _, err := repository.DeletePost(context.Background(), post.ID, userID); err != nil {
+		t.Fatal(err)
+	}
+	var cleanupEvent models.OutboxEvent
+	if err := db.Where("productor = ? AND payload->>'post_id' = ?", "post-media-cleanup", post.ID).First(&cleanupEvent).Error; err != nil {
+		t.Fatalf("find media cleanup task: %v", err)
+	}
+	if cleanupEvent.RoutingKey != "post.media.cleanup" || cleanupEvent.PublishedAt != nil {
+		t.Fatalf("unexpected media cleanup task state: %+v", cleanupEvent)
 	}
 }

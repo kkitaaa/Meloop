@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -18,38 +19,33 @@ func NewPostController(postService *services.PostService) *PostController {
 	return &PostController{postService: postService}
 }
 
-// Estructura para recibir los datos de la nueva publicación
 type CreatePostRequest struct {
 	Content   string   `json:"content" binding:"required"`
-	MediaURLs []string `json:"media_urls"` // Opcional, si manejas imágenes
-	MusicID   string   `json:"music_id"`   // Agregado para usar el nuevo campo
+	MediaURLs []string `json:"media_urls"`
+	MusicID   string   `json:"music_id"`
 }
 
-// Estructura para recibir el nuevo contenido en formato JSON (Edición)
 type UpdatePostRequest struct {
 	Content string `json:"content" binding:"required"`
 }
 
 // CreatePost maneja la petición POST para crear una publicación y guardarla en BD
 func (ctrl *PostController) CreatePost(c *gin.Context) {
-	// 1. Obtener el ID del autor desde el token/contexto
 	authorID := c.GetString("userID")
 	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
 		return
 	}
 
-	// 2. Validar el cuerpo de la petición (JSON)
 	var req CreatePostRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "datos inválidos o incompletos"})
 		return
 	}
 
-	// 3. ENVIAR A GUARDAR
 	post, err := ctrl.postService.CreatePost(c.Request.Context(), authorID, req.Content, req.MediaURLs)
 	if err != nil {
-		println("ERROR AL GUARDAR POST:", err.Error())
+		log.Printf("ERROR AL GUARDAR POST: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo guardar la publicación en la base de datos"})
 		return
 	}
@@ -62,7 +58,6 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 func (ctrl *PostController) UpdatePost(c *gin.Context) {
 	postID := c.Param("id")
 
-	// IMPORTANTE: Obtenemos el ID del usuario directamente del contexto de Gin
 	authorID := c.GetString("userID")
 	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
@@ -81,7 +76,7 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		if errors.Is(err, repositories.ErrPostNotOwned) || errors.Is(err, repositories.ErrPostNotFoundOrUnauthorized) {
+		if errors.Is(err, repositories.ErrUnauthorized) || errors.Is(err, repositories.ErrPostNotOwned) || errors.Is(err, repositories.ErrPostNotFoundOrUnauthorized) {
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
@@ -96,7 +91,6 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 func (ctrl *PostController) DeletePost(c *gin.Context) {
 	postID := c.Param("id")
 
-	// Validación de seguridad obligatoria
 	authorID := c.GetString("userID")
 	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
@@ -109,7 +103,7 @@ func (ctrl *PostController) DeletePost(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		if errors.Is(err, repositories.ErrPostNotOwned) || errors.Is(err, repositories.ErrPostNotFoundOrUnauthorized) {
+		if errors.Is(err, repositories.ErrUnauthorized) || errors.Is(err, repositories.ErrPostNotOwned) || errors.Is(err, repositories.ErrPostNotFoundOrUnauthorized) {
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
@@ -120,29 +114,29 @@ func (ctrl *PostController) DeletePost(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "publicación eliminada correctamente"})
 }
 
-// helper para extraer limit y offset de la URL de forma segura
 func getPaginationParams(c *gin.Context) (int, int) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 	return limit, offset
 }
 
-// GetPostByID devuelve un único post validando bloqueos
 func (ctrl *PostController) GetPostByID(c *gin.Context) {
 	postID := c.Param("id")
 	requesterID := c.GetString("userID")
 
 	post, err := ctrl.postService.GetPost(c.Request.Context(), postID, requesterID)
 	if err != nil {
-		println("ERROR REAL DE BD (GetPostByID):", err.Error())
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		if errors.Is(err, repositories.ErrPostNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, post)
 }
 
-// GetPostsByAuthor devuelve los posts de un usuario específico (paginado)
 func (ctrl *PostController) GetPostsByAuthor(c *gin.Context) {
 	authorID := c.Param("authorId")
 	requesterID := c.GetString("userID")
@@ -150,7 +144,6 @@ func (ctrl *PostController) GetPostsByAuthor(c *gin.Context) {
 
 	posts, err := ctrl.postService.GetAuthorPosts(c.Request.Context(), authorID, requesterID, limit, offset)
 	if err != nil {
-		println("ERROR REAL DE BD (GetPostsByAuthor):", err.Error())
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -187,7 +180,6 @@ func (ctrl *PostController) Search(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		println("ERROR REAL DE BD (Search):", err.Error())
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
