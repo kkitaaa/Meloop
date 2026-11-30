@@ -36,7 +36,7 @@ func recommendationFeedbackCollectionHandler(service *services.RecommendationSer
   payload.Feedback=strings.ToLower(strings.TrimSpace(payload.Feedback))
   payload.ItemID=strings.TrimSpace(payload.ItemID)
   if (payload.ItemType!="artist"&&payload.ItemType!="song"&&payload.ItemType!="user")||payload.Feedback!="not_interested"||payload.ItemID==""||len(payload.ItemID)>64||strings.ContainsRune(payload.ItemID,0) {
-   writeJSON(w,http.StatusBadRequest,map[string]string{"error":"recommendation_type or item_id is invalid"}); return
+   writeJSON(w,http.StatusBadRequest,map[string]string{"error":"item_type, feedback or item_id is invalid"}); return
   }
   feedback,err:=service.RecordRecommendationFeedback(r.Context(),userID,payload.ItemType,payload.ItemID,payload.Feedback)
   if err!=nil { writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"could not save recommendation feedback"}); return }
