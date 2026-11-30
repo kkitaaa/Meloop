@@ -14,7 +14,7 @@ func TestRegisteredRoutesRequireAuthenticationExceptHealth(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	authMiddleware := controllers.AuthRequired(nil)
-	SetupRoutes(router, authMiddleware, nil, nil, nil, nil, nil, nil, nil)
+	SetupRoutes(router, authMiddleware, nil, nil, nil, nil, nil, nil)
 
 	routes := router.Routes()
 	if len(routes) < 2 {

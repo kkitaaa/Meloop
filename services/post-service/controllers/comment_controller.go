@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -74,7 +75,7 @@ func buildCommentCreatedOutbox(created models.Comment, authorID, targetAuthorID,
 // CreateComment persiste el comentario y su evento outbox en una transacción atómica
 func (controller *CommentController) CreateComment(c *gin.Context) {
 	postID := c.Param("id")
-	authorID := c.GetString("userID")
+	authorID := strings.TrimSpace(c.GetString("userID"))
 
 	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
@@ -118,7 +119,7 @@ func (controller *CommentController) CreateComment(c *gin.Context) {
 func (controller *CommentController) CreateReply(c *gin.Context) {
 	postID := c.Param("id")
 	commentID := c.Param("commentId")
-	authorID := c.GetString("userID")
+	authorID := strings.TrimSpace(c.GetString("userID"))
 
 	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
@@ -162,7 +163,7 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 func (controller *CommentController) DeleteComment(c *gin.Context) {
 	postID := c.Param("id")
 	commentID := c.Param("commentId")
-	authorID := c.GetString("userID")
+	authorID := strings.TrimSpace(c.GetString("userID"))
 	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
 		return
