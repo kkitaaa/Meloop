@@ -496,6 +496,7 @@ func (r *SQLPostRepository) SearchPosts(ctx context.Context, searchTerm string, 
 		Limit:       limit,
 		Offset:      offset,
 	})
+}
 
 // SearchPostsWithFilters busca publicaciones por texto, canción, categoría o autor
 // filtrando por privacidad del autor y bloqueos bidireccionales (RF-50, CU-10, RF-13, RF-52).
@@ -816,46 +817,6 @@ func (r *SQLPostRepository) GetSavedPosts(ctx context.Context, userID string, ex
 	return posts, nil
 }
 
-// CreatePost inserta una nueva publicación en la base de datos
-func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID string, content string, urlMultimedia *string) (*Post, error) {
-	// Generamos un ID simple basado en el timestamp actual (puedes cambiarlo a UUID si tu BD lo usa)
-	newID := uuid.NewString()
-
-	query := `
-		INSERT INTO publicacion (id_publicacion, id_usuario, texto, url_multimedia, fecha_creacion)
-		VALUES ($1, $2, $3, $4, NOW())
-		RETURNING id_publicacion, id_usuario, texto, url_multimedia, fecha_creacion
-	`
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("begin post transaction: %w", err)
-	}
-	defer tx.Rollback()
-	var post Post
-	err = tx.QueryRowContext(ctx, query, newID, authorID, content, urlMultimedia).Scan(
-		&post.ID, &post.AuthorID, &post.Content, &post.UrlMultimedia, &post.CreatedAt,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("error insertando publicación: %w", err)
-	}
-	eventID := uuid.NewString()
-	body, err := json.Marshal(struct {
-		EventID   string `json:"event_id"`
-		UserID    string `json:"user_id"`
-		PostID    string `json:"post_id"`
-		CreatedAt string `json:"fecha"`
-	}{eventID, authorID, post.ID, post.CreatedAt.UTC().Format(time.RFC3339Nano)})
-	if err != nil {
-		return nil, fmt.Errorf("marshal post.created outbox event: %w", err)
-	}
-	if err := insertSQLOutbox(ctx, tx, "post.created", eventID, body); err != nil {
-		return nil, fmt.Errorf("insert post.created outbox event: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit post and outbox event: %w", err)
-	}
-	return &post, nil
-}
 
 // AddLike inserta una interacción de tipo 'like' validando que no exista previamente (RF-20)
 func (r *SQLPostRepository) AddLike(ctx context.Context, postID string, userID string) error {
