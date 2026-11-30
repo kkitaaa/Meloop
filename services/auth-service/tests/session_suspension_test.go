@@ -18,7 +18,7 @@ func TestValidateDeniesSuspensionAfterLogin(t *testing.T) {
 	require.NoError(t, err)
 	user := &models.Usuario{IDUsuario: "u1", Username: "ana", Correo: "ana@example.com", ContrasenaHash: string(hash)}
 	app.UserRepo.Users[user.Username] = user
-	login, err := app.AuthService.Login(context.Background(), &models.LoginRequest{Email: user.Correo, Password: password})
+	login, err := app.AuthService.Login(context.Background(), &models.LoginRequest{Email: user.Correo, Password: password}, "203.0.113.120")
 	require.NoError(t, err)
 	headers := map[string]string{"Authorization": "Bearer " + login.SessionToken}
 
