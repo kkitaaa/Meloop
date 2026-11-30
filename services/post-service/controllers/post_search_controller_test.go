@@ -19,14 +19,11 @@ type stubPostRepo struct {
 	err         error
 }
 
-func (s *stubPostRepo) CreatePost(context.Context, string, string, *string) (*repositories.Post, error) {
+func (s *stubPostRepo) CreatePost(context.Context, repositories.CreatePostParams) (*repositories.Post, error) {
 	return nil, nil
 }
-func (s *stubPostRepo) CreatePostWithMusic(context.Context, string, string, *string, *string) (*repositories.Post, error) {
-	return nil, nil
-}
-func (s *stubPostRepo) UpdatePost(context.Context, string, string, string) error { return nil }
-func (s *stubPostRepo) DeletePost(context.Context, string, string) error         { return nil }
+func (s *stubPostRepo) UpdatePost(context.Context, string, string, string) error   { return nil }
+func (s *stubPostRepo) DeletePost(context.Context, string, string) (string, error) { return "", nil }
 func (s *stubPostRepo) GetPostByID(context.Context, string, string) (*repositories.Post, error) {
 	return nil, nil
 }
@@ -60,7 +57,7 @@ func setupSearchTestRouter(repo *stubPostRepo) *gin.Engine {
 		}
 		c.Next()
 	})
-	ctrl := NewPostController(services.NewPostService(repo))
+	ctrl := NewPostController(services.NewPostServiceWithStorage(repo, nil))
 	router.GET("/api/v1/posts/search", ctrl.Search)
 	return router
 }

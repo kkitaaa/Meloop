@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"mime/multipart"
 	"net/url"
 	"regexp"
 	"strings"
@@ -15,8 +17,14 @@ import (
 )
 
 var (
-	ErrInvalidMusic       = errors.New("referencia musical inválida")
-	ErrInvalidPostContent = errors.New("el contenido de la publicación no puede estar vacío")
+	ErrInvalidPostInput     = errors.New("datos de publicación inválidos")
+	ErrInternalPostCreation = errors.New("no se pudo guardar la publicación")
+)
+
+const (
+	compensationMaxAttempts = 3
+	compensationAttemptTTL  = 5 * time.Second
+	compensationRetryDelay  = 150 * time.Millisecond
 )
 
 var ErrInvalidSearchCategory = errors.New("categoría de búsqueda inválida; valores permitidos: all, music, media, text")
@@ -24,189 +32,198 @@ var ErrInvalidSearchCategory = errors.New("categoría de búsqueda inválida; va
 // spotifyIDRegex valida que el ID sea alfanumérico y de exactamente 22 caracteres
 var spotifyIDRegex = regexp.MustCompile(`^[a-zA-Z0-9]{22}$`)
 
-// MediaCleaner permite revertir archivos subidos cuando falla la persistencia de la publicación (PST-01)
-type MediaCleaner interface {
-	DeleteByURLs(ctx context.Context, urls []string) error
-}
-
-// MinIOMediaCleaner implementa MediaCleaner eliminando objetos en MinIO a partir de sus URLs públicas
-type MinIOMediaCleaner struct {
-	client *minio.Client
-}
-
-func NewMinIOMediaCleaner(client *minio.Client) *MinIOMediaCleaner {
-	if client == nil {
-		return nil
-	}
-	return &MinIOMediaCleaner{client: client}
-}
-
-func (m *MinIOMediaCleaner) DeleteByURLs(ctx context.Context, urls []string) error {
-	if m == nil || m.client == nil {
-		return nil
-	}
-	for _, rawURL := range urls {
-		parsed, err := url.Parse(strings.TrimSpace(rawURL))
-		if err != nil {
-			continue
-		}
-		trimmedPath := strings.TrimPrefix(parsed.Path, "/")
-		prefix := bucketName + "/"
-		if !strings.HasPrefix(trimmedPath, prefix) {
-			continue
-		}
-		objectName := strings.TrimPrefix(trimmedPath, prefix)
-		if objectName == "" {
-			continue
-		}
-		if err := m.client.RemoveObject(ctx, bucketName, objectName, minio.RemoveObjectOptions{}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// PostRepository abstrae la persistencia de publicaciones
-type PostRepository interface {
-	CreatePost(ctx context.Context, authorID string, content string, urlMultimedia *string) (*repositories.Post, error)
-	UpdatePost(ctx context.Context, postID string, authorID string, newContent string) error
-	DeletePost(ctx context.Context, postID string, authorID string) error
-	GetPostByID(ctx context.Context, postID string, requesterID string) (*repositories.Post, error)
-	GetPostsByAuthor(ctx context.Context, authorID string, requesterID string, limit int, offset int) ([]repositories.Post, error)
-	SearchPosts(ctx context.Context, searchTerm string, requesterID string, limit int, offset int) ([]repositories.Post, error)
-	SearchPostsWithFilters(ctx context.Context, filters repositories.PostSearchFilters) ([]repositories.Post, error)
-	CreatePostWithMusic(ctx context.Context, authorID, content string, urlMultimedia, musicID *string) (*repositories.Post, error)
-	AddLike(ctx context.Context, postID string, userID string) error
-	RemoveLike(ctx context.Context, postID string, userID string) error
-}
-
-// ValidateMusicReferences encapsula la lógica de negocio para validar los metadatos musicales
+// ValidateMusicReferences encapsula la lógica de negocio para validar los metadatos musicales (RN-04, MU-07)
 func ValidateMusicReferences(refs []models.MusicReference) error {
 	for _, ref := range refs {
 		if ref.ReferenceType != models.TrackReference &&
 			ref.ReferenceType != models.ArtistReference &&
 			ref.ReferenceType != models.AlbumReference {
-			return fmt.Errorf("%w: tipo de referencia inválido: %s", ErrInvalidMusic, ref.ReferenceType)
+			return fmt.Errorf("tipo de referencia inválido: %s", ref.ReferenceType)
 		}
 
 		if ref.Provider != "spotify" && ref.Provider != "youtube" {
-			return fmt.Errorf("%w: proveedor no soportado: %s", ErrInvalidMusic, ref.Provider)
+			return fmt.Errorf("proveedor no soportado: %s", ref.Provider)
 		}
 
 		if strings.TrimSpace(ref.ReferenceID) == "" {
-			return fmt.Errorf("%w: el reference_id no puede estar vacío", ErrInvalidMusic)
+			return errors.New("el reference_id no puede estar vacío")
 		}
 
 		if ref.Provider == "spotify" {
 			if !spotifyIDRegex.MatchString(ref.ReferenceID) {
-				return fmt.Errorf("%w: formato de spotify_id inválido: %s", ErrInvalidMusic, ref.ReferenceID)
+				return fmt.Errorf("formato de spotify_id inválido: %s", ref.ReferenceID)
 			}
 		}
 	}
 	return nil
 }
 
+// ValidateClientMediaURL valida URLs enviadas en JSON: permite enlaces externos o claves propias de MinIO
+func ValidateClientMediaURL(rawURL string, authorID string, minioHost string) (string, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	parsed, err := url.ParseRequestURI(trimmed)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Host) == "" {
+		return "", fmt.Errorf("%w: la URL multimedia no es válida", ErrInvalidPostInput)
+	}
+
+	cleanHost := strings.TrimSpace(minioHost)
+	if cleanHost != "" && strings.EqualFold(parsed.Host, cleanHost) {
+		if _, ok := ExtractOwnedMinioObjectKey(trimmed, authorID, cleanHost); !ok {
+			return "", fmt.Errorf("%w: %v", ErrInvalidPostInput, ErrUnauthorizedMediaAccess)
+		}
+		return trimmed, nil
+	}
+
+	if cleanHost == "" && strings.Contains(parsed.Path, "/"+bucketName+"/") {
+		return "", fmt.Errorf("%w: %v", ErrInvalidPostInput, ErrUnauthorizedMediaAccess)
+	}
+
+	return trimmed, nil
+}
+
+// CreatePostInput representa la entrada validada desde el controlador
+type CreatePostInput struct {
+	AuthorID       string
+	Content        string
+	MediaFile      *multipart.FileHeader
+	MediaURLs      []string
+	MusicReference *models.MusicReference
+}
+
 type PostService struct {
-	repo         PostRepository
-	mediaCleaner MediaCleaner
+	repo    repositories.PostRepository
+	storage MediaStorage
 }
 
-func NewPostService(repo PostRepository) *PostService {
-	return &PostService{repo: repo}
-}
-
-// SetMediaCleaner configura el limpiador de archivos adjuntos para rollback en fallos de creación (PST-01)
-func (s *PostService) SetMediaCleaner(cleaner MediaCleaner) {
-	s.mediaCleaner = cleaner
-}
-
-// SetNowFunc configura un reloj controlado para pruebas de ventana de edición (PST-09)
-func (s *PostService) SetNowFunc(fn func() time.Time) {
-	if repo, ok := s.repo.(*repositories.SQLPostRepository); ok && repo != nil {
-		repo.SetNowFunc(fn)
+func NewPostService(repo repositories.PostRepository, minioClient *minio.Client) *PostService {
+	var storage MediaStorage
+	if minioClient != nil {
+		storage = NewMinioMediaStorage(minioClient)
+	}
+	return &PostService{
+		repo:    repo,
+		storage: storage,
 	}
 }
 
-func (s *PostService) cleanupMedia(ctx context.Context, mediaURLs []string) {
-	if s.mediaCleaner == nil || len(mediaURLs) == 0 {
+func NewPostServiceWithStorage(repo repositories.PostRepository, storage MediaStorage) *PostService {
+	return &PostService{
+		repo:    repo,
+		storage: storage,
+	}
+}
+
+// compensateUploadedMedia elimina de MinIO el objeto recién subido usando un contexto independiente y acotado
+// con reintentos, para que una cancelación del cliente HTTP no deje archivos huérfanos.
+func (s *PostService) compensateUploadedMedia(ownerID, mediaURL string) {
+	if mediaURL == "" || s.storage == nil {
 		return
 	}
-	var nonEmpty []string
-	for _, u := range mediaURLs {
-		if strings.TrimSpace(u) != "" {
-			nonEmpty = append(nonEmpty, strings.TrimSpace(u))
+
+	var lastErr error
+	for attempt := 1; attempt <= compensationMaxAttempts; attempt++ {
+		compCtx, cancel := context.WithTimeout(context.Background(), compensationAttemptTTL)
+		err := s.storage.Delete(compCtx, ownerID, mediaURL)
+		cancel()
+		if err == nil {
+			return
+		}
+		lastErr = err
+		if attempt < compensationMaxAttempts {
+			time.Sleep(time.Duration(attempt) * compensationRetryDelay)
 		}
 	}
-	if len(nonEmpty) > 0 {
-		_ = s.mediaCleaner.DeleteByURLs(ctx, nonEmpty)
-	}
+
+	log.Printf("[CreatePost] Error en compensación MinIO tras %d intentos (%s): %v", compensationMaxAttempts, mediaURL, lastErr)
 }
 
-// CreatePost valida y envía la nueva publicación al repositorio
-func (s *PostService) CreatePost(ctx context.Context, authorID string, content string, mediaURLs []string) (*repositories.Post, error) {
-	return s.CreatePostWithOptions(ctx, authorID, content, mediaURLs, "", nil)
-}
+// CreatePost ejecuta: validar -> validar música -> subir a MinIO -> insertar en transacción -> compensar si falla (RF-16)
+func (s *PostService) CreatePost(ctx context.Context, input CreatePostInput) (*repositories.Post, error) {
+	// 1. Validar contenido / adjuntos
+	content := strings.TrimSpace(input.Content)
+	hasMediaURL := len(input.MediaURLs) > 0 && strings.TrimSpace(input.MediaURLs[0]) != ""
+	hasMediaFile := input.MediaFile != nil
+	hasMusic := input.MusicReference != nil && strings.TrimSpace(input.MusicReference.ReferenceID) != ""
 
-// CreatePostWithOptions valida contenido, adjuntos y referencias musicales, eliminando adjuntos si falla la inserción (PST-01)
-func (s *PostService) CreatePostWithOptions(
-	ctx context.Context,
-	authorID string,
-	content string,
-	mediaURLs []string,
-	musicID string,
-	musicRefs []models.MusicReference,
-) (*repositories.Post, error) {
-	if strings.TrimSpace(content) == "" {
-		s.cleanupMedia(ctx, mediaURLs)
-		return nil, ErrInvalidPostContent
+	if content == "" && !hasMediaURL && !hasMediaFile && !hasMusic {
+		return nil, fmt.Errorf("%w: la publicación debe contener texto, multimedia o una referencia musical", ErrInvalidPostInput)
 	}
 
-	if len(musicRefs) > 0 {
-		if err := ValidateMusicReferences(musicRefs); err != nil {
-			s.cleanupMedia(ctx, mediaURLs)
+	// 2. Validar referencia musical (RN-04, MU-07) antes de subir archivos o abrir transacción
+	if input.MusicReference != nil {
+		if err := ValidateMusicReferences([]models.MusicReference{*input.MusicReference}); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidPostInput, err)
+		}
+	}
+
+	// 3. Subir archivo a MinIO si viene en la petición o validar URL enviada por el cliente
+	var finalMediaURL *string
+	var uploadedInThisRequest string
+
+	if hasMediaFile {
+		if s.storage == nil {
+			log.Printf("[CreatePost] Almacenamiento multimedia no configurado")
+			return nil, ErrInternalPostCreation
+		}
+		uploadedURL, err := s.storage.Upload(ctx, input.AuthorID, input.MediaFile)
+		if err != nil {
+			errMsg := err.Error()
+			if strings.Contains(errMsg, "formato no soportado") || strings.Contains(errMsg, "supera el tamaño") {
+				return nil, fmt.Errorf("%w: %v", ErrInvalidPostInput, err)
+			}
+			log.Printf("[CreatePost] Error subiendo archivo a MinIO: %v", err)
+			return nil, ErrInternalPostCreation
+		}
+		uploadedInThisRequest = uploadedURL
+		finalMediaURL = &uploadedURL
+	} else if hasMediaURL {
+		minioHost := ""
+		if s.storage != nil {
+			minioHost = s.storage.EndpointHost()
+		}
+		validatedURL, err := ValidateClientMediaURL(input.MediaURLs[0], input.AuthorID, minioHost)
+		if err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(musicID) == "" {
-			musicID = strings.TrimSpace(musicRefs[0].ReferenceID)
-		}
+		finalMediaURL = &validatedURL
 	}
 
-	var urlPtr *string
-	if len(mediaURLs) > 0 && strings.TrimSpace(mediaURLs[0]) != "" {
-		firstURL := strings.TrimSpace(mediaURLs[0])
-		urlPtr = &firstURL
-	}
-
-	var musicIDPtr *string
-	if strings.TrimSpace(musicID) != "" {
-		trimmedMusicID := strings.TrimSpace(musicID)
-		musicIDPtr = &trimmedMusicID
-	}
-
-	post, err := s.repo.CreatePostWithMusic(ctx, authorID, content, urlPtr, musicIDPtr)
+	// 4. Insertar en PostgreSQL dentro de una transacción
+	post, err := s.repo.CreatePost(ctx, repositories.CreatePostParams{
+		AuthorID:      input.AuthorID,
+		Content:       content,
+		UrlMultimedia: finalMediaURL,
+		Music:         input.MusicReference,
+	})
 	if err != nil {
-		s.cleanupMedia(ctx, mediaURLs)
-		if errors.Is(err, repositories.ErrInvalidMusicReference) {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidMusic, err)
+		log.Printf("[CreatePost] Falló inserción transaccional en PostgreSQL: %v", err)
+
+		// 5. Compensación con contexto independiente y reintentos para no dejar huérfanos en MinIO
+		if uploadedInThisRequest != "" {
+			s.compensateUploadedMedia(input.AuthorID, uploadedInThisRequest)
 		}
-		return nil, err
+
+		return nil, ErrInternalPostCreation
 	}
 
 	return post, nil
 }
 
-// EditPost valida los datos antes de enviarlos a la base de datos (PST-09 / RF-17)
+// EditPost valida los datos antes de enviarlos a la base de datos (RF-17)
 func (s *PostService) EditPost(ctx context.Context, postID string, authorID string, newContent string) error {
 	if strings.TrimSpace(newContent) == "" {
-		return ErrInvalidPostContent
+		return errors.New("el contenido de la publicación no puede estar vacío")
 	}
-
 	return s.repo.UpdatePost(ctx, postID, authorID, newContent)
 }
 
-// DeletePost procesa la solicitud de eliminación (RF-18)
+// DeletePost elimina la publicación y limpia su archivo en MinIO solo si pertenece al autor (RF-18)
 func (s *PostService) DeletePost(ctx context.Context, postID string, authorID string) error {
-	return s.repo.DeletePost(ctx, postID, authorID)
+	_, err := s.repo.DeletePost(ctx, postID, authorID)
+	if err != nil {
+		return err
+	}
+	return nil
 }
 
 func (s *PostService) GetPost(ctx context.Context, postID string, requesterID string) (*repositories.Post, error) {

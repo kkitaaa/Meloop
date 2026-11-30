@@ -43,14 +43,17 @@ kind load docker-image meloop-api-gateway:dev meloop-auth-service:dev meloop-rec
 ## Desplegar y comprobar
 
 El Namespace debe estar activo antes de crear los recursos que viven en él.
-Créalo primero y espera a que Kubernetes lo registre. Auth, búsqueda de publicaciones y catálogo musical requieren una base PostgreSQL/Supabase existente con las migraciones del repositorio; no se versionan credenciales. Carga la URL desde tu gestor de secretos antes de desplegar:
+Créalo primero y espera a que Kubernetes lo registre. Auth, búsqueda de publicaciones y catálogo musical requieren una base PostgreSQL/Supabase existente con las migraciones del repositorio; no se versionan credenciales. Carga la URL y `SOCIAL_SERVICE_INTERNAL_TOKEN` desde tu gestor de secretos antes de desplegar; usa el mismo token en social-service:
 
 ```powershell
 kubectl apply -f .\k8s\namespace.yaml
 kubectl wait --for=jsonpath='{.status.phase}'=Active namespace/meloop --timeout=60s
 $env:DATABASE_URL = "<URL_DE_CONEXION>"
-kubectl create secret generic meloop-secrets -n meloop --from-literal=DATABASE_URL="$env:DATABASE_URL" --dry-run=client -o yaml | kubectl apply -f -
+if (-not $env:SOCIAL_SERVICE_INTERNAL_TOKEN) { throw 'Carga SOCIAL_SERVICE_INTERNAL_TOKEN desde tu gestor de secretos.' }
+kubectl create secret generic meloop-secrets -n meloop --from-literal=DATABASE_URL="$env:DATABASE_URL" --from-literal=SOCIAL_SERVICE_INTERNAL_TOKEN="$env:SOCIAL_SERVICE_INTERNAL_TOKEN" --dry-run=client -o yaml | kubectl apply -f -
 Remove-Item Env:DATABASE_URL
+Remove-Item Env:SOCIAL_SERVICE_INTERNAL_TOKEN
+
 $manifests = @(
   '.\k8s\configmap.yaml',
   '.\k8s\redis-service.yaml',
