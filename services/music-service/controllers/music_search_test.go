@@ -71,7 +71,7 @@ func setupSearchRouter(t *testing.T, searchHandler http.HandlerFunc) (*gin.Engin
 	sc := spotify.NewSearchClientWithConfig(tp, searchSrv.URL, nil)
 	cache := newMemoryCache()
 	svc := services.NewMusicSearchService(sc, cache, nil)
-	ctrl := controllers.NewMusicController(svc, nil)
+	ctrl := controllers.NewMusicController(nil, svc, nil)
 
 	r := gin.New()
 	routes.RegisterMusicRoutes(r, ctrl, true)

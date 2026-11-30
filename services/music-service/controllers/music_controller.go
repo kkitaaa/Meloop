@@ -19,21 +19,8 @@ type MusicController struct {
 	logger        *slog.Logger
 }
 
-// NewMusicController accepts the catalog service and, when supplied, the Spotify search service.
-func NewMusicController(catalog any, dependencies ...any) *MusicController {
-	ctrl := &MusicController{}
-	dependencies = append([]any{catalog}, dependencies...)
-	for _, dependency := range dependencies {
-		switch value := dependency.(type) {
-		case *services.MusicService:
-			ctrl.musicService = value
-		case *services.MusicSearchService:
-			ctrl.searchService = value
-		case *slog.Logger:
-			ctrl.logger = value
-		}
-	}
-	return ctrl
+func NewMusicController(musicService *services.MusicService, searchService *services.MusicSearchService, logger *slog.Logger) *MusicController {
+	return &MusicController{musicService: musicService, searchService: searchService, logger: logger}
 }
 
 // SearchMusic searches Spotify-backed music using the provider search endpoint.
@@ -105,7 +92,10 @@ func (ctrl *MusicController) Search(c *gin.Context) {
 		Offset:      offset,
 	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		if ctrl.logger != nil {
+			ctrl.logger.Error("music_catalog_search_failed", "error", err.Error())
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo buscar en el catálogo musical"})
 		return
 	}
 
@@ -135,7 +125,10 @@ func (ctrl *MusicController) GetSongByID(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		if ctrl.logger != nil {
+			ctrl.logger.Error("music_song_detail_failed", "error", err.Error())
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo consultar la canción"})
 		return
 	}
 
@@ -144,6 +137,7 @@ func (ctrl *MusicController) GetSongByID(c *gin.Context) {
 
 // CreateSong registra o actualiza una canción en el catálogo
 func (ctrl *MusicController) CreateSong(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 	var req models.CreateSongRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "datos de canción inválidos"})
@@ -156,7 +150,10 @@ func (ctrl *MusicController) CreateSong(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		if ctrl.logger != nil {
+			ctrl.logger.Error("music_song_create_failed", "error", err.Error())
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo guardar la canción"})
 		return
 	}
 

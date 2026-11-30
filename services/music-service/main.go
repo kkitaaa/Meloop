@@ -120,12 +120,12 @@ func main() {
 	musicRepo := repositories.NewPostgresMusicRepository(db)
 	musicService := services.NewMusicService(musicRepo)
 	redisClient := config.NewRedisClient(logger)
+	defer redisClient.Close()
 	searchCache := services.NewRedisSearchCache(redisClient)
 	searchClient := spotify.NewSearchClient(tokenProvider)
 	searchService := services.NewMusicSearchService(searchClient, searchCache, logger)
 	musicController := controllers.NewMusicController(musicService, searchService, logger)
 	routes.SetupRoutes(router, musicController)
-	router.GET("/v1/music/spotify/search", musicController.SearchMusic)
 
 	port := strings.TrimSpace(os.Getenv("PORT"))
 	if port == "" {
@@ -133,7 +133,16 @@ func main() {
 	}
 
 	logger.Info("service_started", "port", port)
-	if err := router.Run(":" + port); err != nil {
+	server := &http.Server{
+		Addr:              ":" + port,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		logger.Error("service_stopped_with_error", "error", err.Error())
 		os.Exit(1)
 	}

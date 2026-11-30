@@ -137,7 +137,7 @@ func (c *SearchClient) Search(ctx context.Context, query, searchType string, lim
 
 	// Si el token expiró anticipadamente en Spotify (401), forzar renovación y reintentar 1 vez
 	if statusCode == http.StatusUnauthorized {
-		refreshedToken, refreshErr := c.tokenProvider.ForceRefresh(ctx)
+		refreshedToken, refreshErr := c.tokenProvider.RefreshAfterUnauthorized(ctx, token)
 		if refreshErr != nil {
 			return nil, &UpstreamError{StatusCode: http.StatusUnauthorized, Message: "fallo renovando autorización con Spotify"}
 		}

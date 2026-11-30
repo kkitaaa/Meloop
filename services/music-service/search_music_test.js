@@ -10,7 +10,7 @@ export const options = {
     },
 };
 
-const BASE_URL = __ENV.BASE_URL || 'http://localhost:8083/v1/music/search';
+const BASE_URL = __ENV.BASE_URL || 'http://localhost:8091/v1/music/search';
 
 export default function () {
     // 1. Búsqueda de "Rosalía" (track)
