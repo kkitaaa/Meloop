@@ -175,10 +175,10 @@ func main() {
 	authTimeout := feedTimeout("AUTH_SERVICE_TIMEOUT", 5*time.Second)
 	socialClient := services.NewSocialFeedClient(socialServiceURL, socialTimeout)
 	blockedUsers := services.NewSocialBlockedUsers(socialClient)
-	postService := services.NewPostService(postRepo, blockedUsers)
+	postService.SetBlockedUsersProvider(blockedUsers)
 	likeController := controllers.NewLikeController(likeService, postService)
 	commentController := controllers.NewCommentController(commentService, postService, blockedUsers)
-	postController := controllers.NewPostController(postService)
+	postController = controllers.NewPostController(postService)
 	feedService := services.NewFeedService(
 		repositories.NewPostgresFeedRepository(db, postgresTimeout),
 		repositories.NewRedisFeedSnapshotStore(redisClient, redisTimeout),
