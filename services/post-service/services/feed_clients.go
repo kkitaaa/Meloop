@@ -13,24 +13,33 @@ import (
 )
 
 type SocialFeedClient struct {
-	baseURL string
-	client  *http.Client
+	baseURL       string
+	internalToken string
+	client        *http.Client
 }
 
 func NewSocialFeedClient(baseURL string, timeouts ...time.Duration) *SocialFeedClient {
+	return NewSocialFeedClientWithToken(baseURL, "", timeouts...)
+}
+
+func NewSocialFeedClientWithToken(baseURL, internalToken string, timeouts ...time.Duration) *SocialFeedClient {
 	timeout := 100 * time.Millisecond
 	if len(timeouts) > 0 && timeouts[0] > 0 {
 		timeout = timeouts[0]
 	}
 	return &SocialFeedClient{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		client:  &http.Client{Timeout: timeout},
+		baseURL:       strings.TrimRight(baseURL, "/"),
+		internalToken: strings.TrimSpace(internalToken),
+		client:        &http.Client{Timeout: timeout},
 	}
 }
 
 func (client *SocialFeedClient) ExcludeBlocked(ctx context.Context, userID string, authorIDs []string) ([]string, error) {
 	if len(authorIDs) == 0 {
 		return []string{}, nil
+	}
+	if client.internalToken == "" {
+		return nil, errors.New("social-service internal token is not configured")
 	}
 
 	payload, err := json.Marshal(struct {
@@ -45,6 +54,7 @@ func (client *SocialFeedClient) ExcludeBlocked(ctx context.Context, userID strin
 		return nil, fmt.Errorf("create block-exclusion request: %w", err)
 	}
 	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+client.internalToken)
 	response, err := client.client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("call social-service block exclusion: %w", err)
