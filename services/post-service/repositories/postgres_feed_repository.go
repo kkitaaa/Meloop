@@ -121,12 +121,12 @@ func (r *PostgresFeedRepository) ListCandidates(ctx context.Context, userID stri
 					AND NOT EXISTS (SELECT 1 FROM interaccion old_interaction WHERE old_interaction.id_usuario = p.id_usuario)
 				)
 			)
-		ORDER BY (%s) DESC, p.fecha_creacion DESC, p.id_publicacion
+		ORDER BY CASE WHEN (%s) THEN 1 ELSE 0 END DESC, p.fecha_creacion DESC, p.id_publicacion
 		LIMIT ?
 	`
 
 	recommendedClause := "FALSE"
-	recommendedOrder := "p.fecha_creacion"
+	recommendedOrder := "FALSE"
 	args := []any{userID, userID, userID, userID}
 	if len(recommendedIDs) > 0 {
 		idPlaceholders := strings.TrimSuffix(strings.Repeat("?,", len(recommendedIDs)), ",")

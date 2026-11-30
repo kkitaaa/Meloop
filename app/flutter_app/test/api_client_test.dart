@@ -448,6 +448,7 @@ void main() {
           email: 'ana@example.test',
         ),
       );
+      var feedRequestCount = 0;
       final client = ApiClient(
         session: session,
         httpClient: MockClient((request) async {
@@ -456,14 +457,25 @@ void main() {
             request.url.path,
             ApiConfig.feedEndpointFor(ApiConfig.environment),
           );
-          expect(request.url.queryParameters, {
-            if (isDevelopment) 'category': 'friends',
-            if (isDevelopment) 'page': '2',
-            if (isDevelopment) 'pageSize': '5',
-            if (!isDevelopment) 'limit': '5',
-            if (!isDevelopment) 'mode': 'personalized',
-            if (!isDevelopment) 'cursor': 'opaque-cursor',
-          });
+          if (isDevelopment) {
+            expect(request.url.queryParameters, {
+              'page': '2',
+              'category': 'friends',
+              'pageSize': '5',
+            });
+          } else {
+            feedRequestCount++;
+            expect(
+              request.url.queryParameters,
+              feedRequestCount == 1
+                  ? {'limit': '5', 'mode': 'personalized'}
+                  : {
+                      'limit': '5',
+                      'mode': 'personalized',
+                      'cursor': 'feed-cursor-1',
+                    },
+            );
+          }
           if (!isDevelopment) {
             expect(request.headers['authorization'], 'Bearer feed-token');
             expect(request.headers['x-user-id'], 'feed-user');
@@ -481,21 +493,23 @@ void main() {
                 },
                 'error': null,
               } else ...{
-                'page': 2,
                 'limit': 5,
-                'data': [_backendFeedPost('feed-post-6')],
-                'next_cursor': null,
+                'data': [
+                  _backendFeedPost(
+                    feedRequestCount == 1 ? 'feed-post-5' : 'feed-post-6',
+                  ),
+                ],
+                'next_cursor': feedRequestCount == 1 ? 'feed-cursor-1' : '',
               },
             },
           );
         }),
       );
 
-      final response = await client.getFeedPage(
-        category: 'friends',
-        page: 2,
-        cursor: 'opaque-cursor',
-      );
+      if (!isDevelopment) {
+        await client.getFeedPage(category: 'friends', page: 1);
+      }
+      final response = await client.getFeedPage(category: 'friends', page: 2);
 
       expect(response.data?.items.single.id, isDevelopment ? 6 : 'feed-post-6');
       expect(response.data?.hasMore, isFalse);

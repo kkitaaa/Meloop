@@ -55,7 +55,7 @@ func setupMusicTestRouter(repo *stubMusicRepo) *gin.Engine {
 		}
 		c.Next()
 	})
-	ctrl := NewMusicController(services.NewMusicService(repo))
+	ctrl := NewMusicController(services.NewMusicService(repo), nil, nil)
 	router.GET("/api/v1/music/search", ctrl.Search)
 	router.GET("/api/v1/music/:id", ctrl.GetSongByID)
 	router.POST("/api/v1/music", ctrl.CreateSong)

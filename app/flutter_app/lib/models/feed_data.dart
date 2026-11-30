@@ -146,7 +146,11 @@ class FeedPage {
     this.nextCursor,
   });
 
-  factory FeedPage.fromJson(Object? json) {
+  factory FeedPage.fromJson(
+    Object? json, {
+    int requestedPage = 1,
+    int requestedPageSize = 5,
+  }) {
     if (json is! Map<String, dynamic>) {
       throw const FormatException(
         'La respuesta del feed tiene datos inválidos.',
@@ -163,29 +167,34 @@ class FeedPage {
         page: page,
         pageSize: pageSize,
         hasMore: hasMore,
+        nextCursor: json['next_cursor'] as String?,
       );
     }
 
     final data = json['data'];
-    final limit = json['limit'];
+    final responsePage = page is int ? page : requestedPage;
+    final limitValue = json['limit'];
+    final limit = limitValue is int ? limitValue : requestedPageSize;
+    final rawCursor = json['next_cursor'];
     if (data is! List ||
-        limit is! int ||
+        responsePage < 1 ||
         limit <= 0 ||
-        (page != null && page is! int)) {
+        (rawCursor != null && rawCursor is! String)) {
       throw const FormatException(
-        'La respuesta del feed tiene datos inválidos.',
+        'La respuesta del feed tiene datos inv?lidos.',
       );
     }
 
     final feedItems = data.map(FeedPost.fromJson).toList();
-    final nextCursor = json['next_cursor'];
     return FeedPage(
       items: feedItems,
-      page: page is int ? page : 1,
+      page: responsePage,
       pageSize: limit,
-      hasMore: nextCursor is String && nextCursor.isNotEmpty,
-      nextCursor: nextCursor is String && nextCursor.isNotEmpty
-          ? nextCursor
+      hasMore: rawCursor is String
+          ? rawCursor.isNotEmpty
+          : feedItems.length >= limit,
+      nextCursor: rawCursor is String && rawCursor.isNotEmpty
+          ? rawCursor
           : null,
     );
   }

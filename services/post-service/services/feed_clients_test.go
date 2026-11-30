@@ -15,6 +15,9 @@ func TestSocialFeedClientUsesCentralBlockExclusionEndpoint(t *testing.T) {
 		if request.Method != http.MethodPost || request.URL.Path != "/internal/blocks/exclude" {
 			t.Errorf("request = %s %s, want POST /internal/blocks/exclude", request.Method, request.URL.Path)
 		}
+		if got, want := request.Header.Get("Authorization"), "Bearer shared-internal-token"; got != want {
+			t.Errorf("Authorization = %q, want %q", got, want)
+		}
 		var payload struct {
 			UserID       string   `json:"user_id"`
 			CandidateIDs []string `json:"candidate_ids"`
@@ -30,13 +33,21 @@ func TestSocialFeedClientUsesCentralBlockExclusionEndpoint(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := &SocialFeedClient{baseURL: server.URL, client: server.Client()}
+	client := NewSocialFeedClientWithToken(server.URL, "shared-internal-token")
+	client.client = server.Client()
 	allowed, err := client.ExcludeBlocked(context.Background(), "viewer", []string{"author-a", "author-b"})
 	if err != nil {
 		t.Fatalf("exclude blocked authors: %v", err)
 	}
 	if !reflect.DeepEqual(allowed, []string{"author-a"}) {
 		t.Fatalf("allowed authors = %v, want [author-a]", allowed)
+	}
+}
+
+func TestSocialFeedClientRejectsMissingInternalToken(t *testing.T) {
+	client := NewSocialFeedClient("http://127.0.0.1:1")
+	if _, err := client.ExcludeBlocked(context.Background(), "viewer", []string{"author-a"}); err == nil {
+		t.Fatal("expected an error when the social-service internal token is missing")
 	}
 }
 

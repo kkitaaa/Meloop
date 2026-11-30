@@ -43,7 +43,6 @@ void main() {
         expect(request.headers['x-user-id'], 'staging-user');
         return http.Response(
           jsonEncode({
-            'page': 1,
             'limit': 5,
             'mode': 'personalized',
             'next_cursor': '',
