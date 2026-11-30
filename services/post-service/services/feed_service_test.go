@@ -240,7 +240,7 @@ func TestGetFeedFallsBackToPostgresWhenSocialServiceFails(t *testing.T) {
 		blocked: map[string]bool{"author-blocked": true},
 	}
 	service := NewFeedService(
-		&feedRepositoryFake{},
+		repo,
 		&feedSnapshotStoreFake{},
 		feedBlockFilterFake{err: errors.New("social-service unavailable")},
 		nil,
