@@ -31,7 +31,7 @@ func TestTokenProvider_InitialFetchAndReuse(t *testing.T) {
 			t.Errorf("body inesperado: %s", string(body))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(\`{"access_token":"token-inicial-123","token_type":"Bearer","expires_in":3600}\`))
+		_, _ = w.Write([]byte(`{"access_token":"token-inicial-123","token_type":"Bearer","expires_in":3600}`))
 	}))
 	defer server.Close()
 
@@ -61,7 +61,7 @@ func TestTokenProvider_AutoRefreshAt80Percent(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := atomic.AddInt32(&calls, 1)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, \`{"access_token":"token-v%d","token_type":"Bearer","expires_in":1000}\`, n)
+		_, _ = fmt.Fprintf(w, `{"access_token":"token-v%d","token_type":"Bearer","expires_in":1000}`, n)
 	}))
 	defer server.Close()
 
@@ -98,16 +98,16 @@ func TestTokenProvider_DoRefreshesAndRetriesAfterSpotify401(t *testing.T) {
 		case "/api/token":
 			n := atomic.AddInt32(&tokenCalls, 1)
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, \`{"access_token":"token-v%d","token_type":"Bearer","expires_in":3600}\`, n)
+			_, _ = fmt.Fprintf(w, `{"access_token":"token-v%d","token_type":"Bearer","expires_in":3600}`, n)
 		case "/v1/me":
 			atomic.AddInt32(&apiCalls, 1)
 			switch r.Header.Get("Authorization") {
 			case "Bearer token-v1":
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(\`{"error":"invalid_token"}\`))
+				_, _ = w.Write([]byte(`{"error":"invalid_token"}`))
 			case "Bearer token-v2":
 				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(\`{"id":"spotify-user"}\`))
+				_, _ = w.Write([]byte(`{"id":"spotify-user"}`))
 			default:
 				t.Errorf("Authorization inesperada: %q", r.Header.Get("Authorization"))
 				w.WriteHeader(http.StatusUnauthorized)
@@ -149,7 +149,7 @@ func TestTokenProvider_ConcurrentRefreshDeduplication(t *testing.T) {
 		atomic.AddInt32(&calls, 1)
 		time.Sleep(40 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(\`{"access_token":"token-concurrente","token_type":"Bearer","expires_in":3600}\`))
+		_, _ = w.Write([]byte(`{"access_token":"token-concurrente","token_type":"Bearer","expires_in":3600}`))
 	}))
 	defer server.Close()
 
@@ -187,7 +187,7 @@ func TestTokenProvider_RefreshAfterUnauthorizedReusesConcurrentRefresh(t *testin
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := atomic.AddInt32(&calls, 1)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, \`{"access_token":"token-%d","token_type":"Bearer","expires_in":3600}\`, n)
+		_, _ = fmt.Fprintf(w, `{"access_token":"token-%d","token_type":"Bearer","expires_in":3600}`, n)
 	}))
 	defer server.Close()
 
@@ -230,7 +230,7 @@ func TestTokenProvider_InvalidCredentialsAndSpotifyDownFallback(t *testing.T) {
 
 	authFailure := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(\`{"error":"invalid_client"}\`))
+		_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
 	}))
 	defer authFailure.Close()
 
@@ -251,7 +251,7 @@ func TestTokenProvider_InvalidCredentialsAndSpotifyDownFallback(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(\`{"access_token":"token-respaldo","token_type":"Bearer","expires_in":1000}\`))
+		_, _ = w.Write([]byte(`{"access_token":"token-respaldo","token_type":"Bearer","expires_in":1000}`))
 	}))
 	defer flakyServer.Close()
 
@@ -282,7 +282,7 @@ func TestTokenProvider_InvalidCredentialsAndSpotifyDownFallback(t *testing.T) {
 func TestTokenProvider_RejectsMalformedTokenResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(\`{"access_token":"token-sin-expiracion","expires_in":0}\`))
+		_, _ = w.Write([]byte(`{"access_token":"token-sin-expiracion","expires_in":0}`))
 	}))
 	defer server.Close()
 
