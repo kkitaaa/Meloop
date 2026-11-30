@@ -210,6 +210,7 @@ func UploadMediaForOwner(ctx context.Context, minioClient *minio.Client, ownerID
 		if contentType == "audio/wav" && detectedType != "audio/wave" && detectedType != "audio/wav" {
 			return "", "", errors.New("el contenido del archivo no es WAV")
 		}
+	}
 
 	if _, err := src.Seek(0, io.SeekStart); err != nil {
 		return "", "", err
