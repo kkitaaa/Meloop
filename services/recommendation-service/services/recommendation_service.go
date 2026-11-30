@@ -65,15 +65,19 @@ func (service *RecommendationService) SetFeedbackRepository(repository repositor
 	if ttl > 0 { service.feedbackTTL = ttl }
 }
 
-func (service *RecommendationService) RecordRecommendationFeedback(ctx context.Context, userID, recommendationType, itemID string) (models.RecommendationFeedback, error) {
+func (service *RecommendationService) RecordRecommendationFeedback(ctx context.Context, userID, itemType, itemID, feedbackValue string) (models.RecommendationFeedback, error) {
 	userID = strings.TrimSpace(userID)
 	itemID = strings.TrimSpace(itemID)
-	recommendationType = strings.ToLower(strings.TrimSpace(recommendationType))
+	itemType = strings.ToLower(strings.TrimSpace(itemType))
+	feedbackValue = strings.ToLower(strings.TrimSpace(feedbackValue))
 	if userID == "" || len(userID) > 64 || strings.ContainsRune(userID, '\x00') {
 		return models.RecommendationFeedback{}, fmt.Errorf("invalid authenticated user id")
 	}
-	if recommendationType != "music" && recommendationType != "user" {
-		return models.RecommendationFeedback{}, fmt.Errorf("unsupported recommendation type %q", recommendationType)
+	if itemType != "artist" && itemType != "song" && itemType != "user" {
+		return models.RecommendationFeedback{}, fmt.Errorf("unsupported feedback item type %q", itemType)
+	}
+	if feedbackValue != "not_interested" {
+		return models.RecommendationFeedback{}, fmt.Errorf("unsupported feedback value %q", feedbackValue)
 	}
 	if itemID == "" || len(itemID) > 64 || strings.ContainsRune(itemID, '\x00') {
 		return models.RecommendationFeedback{}, fmt.Errorf("invalid recommendation item id")
@@ -81,7 +85,7 @@ func (service *RecommendationService) RecordRecommendationFeedback(ctx context.C
 	if service.feedback == nil {
 		return models.RecommendationFeedback{}, fmt.Errorf("recommendation feedback repository is not configured")
 	}
-	feedback, err := service.feedback.CreateOrRefresh(ctx, userID, recommendationType, itemID, service.feedbackTTL)
+	feedback, err := service.feedback.CreateOrRefresh(ctx, userID, itemType, itemID, feedbackValue, service.feedbackTTL)
 	if err != nil { return models.RecommendationFeedback{}, fmt.Errorf("persist recommendation feedback: %w", err) }
 	if err := service.MarkRecommendationsStale(ctx, userID); err != nil {
 		return models.RecommendationFeedback{}, fmt.Errorf("invalidate recommendations after feedback: %w", err)
@@ -136,7 +140,7 @@ func (service *RecommendationService) GetByTypeForUser(ctx context.Context, user
 	}
 	feedbackFingerprint := make([]string, 0, len(activeFeedback))
 	for _, item := range activeFeedback {
-		feedbackFingerprint = append(feedbackFingerprint, item.RecommendationType+"\x00"+item.ItemID)
+		feedbackFingerprint = append(feedbackFingerprint, item.ItemType+"\x00"+item.ItemID+"\x00"+item.Feedback)
 	}
 	preferences := profilePreferences(profile, state.preferences)
 	filteredInteractions := filterInteractions(interactions, recommendationType)
@@ -192,6 +196,7 @@ func (service *RecommendationService) GetByTypeForUser(ctx context.Context, user
 	response, err := service.mlClient.Predict(ctx, models.RecommendationRequest{
 		UserID: userID, Limit: recommendationCacheLimit, Type: recommendationType,
 		Preferences: preferences, Profile: profile, Interactions: filteredInteractions,
+		ExcludedIDs: recommendationExcludedIDs(recommendationType, activeFeedback),
 	})
 	if err != nil {
 		slog.Warn("recommendation_ml_failed", "user_id", ownerID, "type", recommendationType, "error", err)
@@ -335,14 +340,24 @@ func (service *RecommendationService) filterRecommendations(ctx context.Context,
 	return service.filterFriendRecommendations(ctx, userID, ownerID, recommendationType, response, limit)
 }
 
+func recommendationExcludedIDs(recommendationType string, feedback []models.RecommendationFeedback) []string {
+	ids := make([]string, 0, len(feedback))
+	for _, item := range feedback {
+		if recommendationType == "friends" && item.ItemType != "user" { continue }
+		if recommendationType == "music" && item.ItemType == "user" { continue }
+		ids = append(ids, item.ItemID)
+	}
+	return ids
+}
+
 func excludeRecommendationFeedback(response models.RecommendationResponse, recommendationType string, feedback []models.RecommendationFeedback) models.RecommendationResponse {
 	if len(feedback) == 0 || len(response.Recommendations) == 0 { return response }
 	rejected := make(map[string]struct{}, len(feedback))
-	for _, item := range feedback { rejected[item.RecommendationType+"\x00"+item.ItemID] = struct{}{} }
+	for _, item := range feedback { rejected[item.ItemType+"\x00"+item.ItemID] = struct{}{} }
 	filtered := make([]models.RecommendationItem, 0, len(response.Recommendations))
 	for _, item := range response.Recommendations {
 		category := recommendationType
-		if category == "friends" { category = "user" } else if category == "all" {
+		if category == "friends" { category = "user" } else if category == "music" { category = strings.ToLower(item.Type); if category != "artist" && category != "song" { category = "song" } } else if category == "all" {
 			switch strings.ToLower(item.Type) {
 			case "user", "friend", "friends": category = "user"
 			default: category = "music"
