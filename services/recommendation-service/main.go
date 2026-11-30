@@ -70,6 +70,7 @@ func main() {
 	mux.HandleFunc("/health", healthHandler)
 	mux.HandleFunc("/ready", readinessHandler(mlClient))
 	mux.HandleFunc("/recommendations/", recommendationHandler(recommendationService))
+	mux.HandleFunc("/v1/recommendations/", recommendationHandler(recommendationService))
 	mux.HandleFunc("/v1/recommendations/feedback", recommendationFeedbackCollectionHandler(recommendationService))
 	mux.HandleFunc("/v1/recommendations/feedback/", recommendationFeedbackItemHandler(recommendationService))
 	mux.HandleFunc("/interactions", interactionHandler(recommendationService))
@@ -157,6 +158,7 @@ func recommendationHandler(service *services.RecommendationService) http.Handler
 }
 
 func parseRecommendationPath(path string) (int, string, error) {
+	path = strings.TrimPrefix(path, "/v1")
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if len(parts) == 2 && parts[0] == "recommendations" {
 		userID, err := strconv.Atoi(parts[1])
