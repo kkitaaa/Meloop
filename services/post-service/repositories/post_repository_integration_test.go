@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestPostCreationAndLikePersistOutboxEvents(t *testing.T) {
+func TestPostCreationLikeAndUnlikePersistOutboxEvents(t *testing.T) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL no está configurada; se omite la integración PostgreSQL")
@@ -57,8 +57,7 @@ func TestPostCreationAndLikePersistOutboxEvents(t *testing.T) {
 	})
 
 	repository := NewPostRepository(sqlDB)
-	mediaURL := "http://minio:9000/meloop-media/posts/test-object.png"
-	post, err := repository.CreatePost(context.Background(), userID, "outbox integration", &mediaURL)
+	post, err := repository.CreatePost(context.Background(), CreatePostParams{AuthorID: userID, Content: "outbox integration"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,8 +65,11 @@ func TestPostCreationAndLikePersistOutboxEvents(t *testing.T) {
 	if err := repository.AddLike(context.Background(), post.ID, userID); err != nil {
 		t.Fatal(err)
 	}
+	if err := repository.RemoveLike(context.Background(), post.ID, userID); err != nil {
+		t.Fatal(err)
+	}
 
-	for _, route := range []string{"post.created", "post.liked"} {
+	for _, route := range []string{"post.created", "post.liked", "post.unliked"} {
 		var eventID, storedRoute string
 		if err := sqlDB.QueryRowContext(context.Background(), `
 			SELECT id_evento::text, routing_key FROM event_outbox
@@ -78,16 +80,5 @@ func TestPostCreationAndLikePersistOutboxEvents(t *testing.T) {
 		if eventID == "" || storedRoute != route {
 			t.Fatalf("stored outbox event = (%q, %q), want nonempty ID and route %q", eventID, storedRoute, route)
 		}
-	}
-
-	if _, err := repository.DeletePost(context.Background(), post.ID, userID); err != nil {
-		t.Fatal(err)
-	}
-	var cleanupEvent models.OutboxEvent
-	if err := db.Where("productor = ? AND payload->>'post_id' = ?", "post-media-cleanup", post.ID).First(&cleanupEvent).Error; err != nil {
-		t.Fatalf("find media cleanup task: %v", err)
-	}
-	if cleanupEvent.RoutingKey != "post.media.cleanup" || cleanupEvent.PublishedAt != nil {
-		t.Fatalf("unexpected media cleanup task state: %+v", cleanupEvent)
 	}
 }

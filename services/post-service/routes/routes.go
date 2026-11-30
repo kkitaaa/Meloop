@@ -26,19 +26,33 @@ func SetupRoutes(
 	protected.Use(authMiddleware)
 	protected.POST("/posts/:postId/likes", likeController.AddLike)
 	protected.DELETE("/posts/:postId/likes", likeController.RemoveLike)
-	protected.POST("/api/v1/posts", postController.CreatePost)
-	protected.POST("/api/v1/posts/media", controllers.UploadFile(minioClient))
-	protected.PUT("/api/v1/posts/:id", postController.UpdatePost)
-	protected.DELETE("/api/v1/posts/:id", postController.DeletePost)
-	protected.POST("/api/v1/posts/:id/comments", commentController.CreateComment)
-	protected.GET("/api/v1/posts/:id/comments", commentController.GetComments)
-	protected.POST("/api/v1/posts/:id/comments/:commentId/replies", commentController.CreateReply)
-	protected.DELETE("/api/v1/posts/:id/comments/:commentId", commentController.DeleteComment)
+
+	api := protected.Group("/api/v1/posts")
+	{
+		// 1. Creación de publicaciones y carga de medios (requieren sesión Bearer)
+		api.POST("", postController.CreatePost)
+		api.POST("/media", controllers.UploadFile(minioClient))
+
+		// 2. Búsquedas y filtros (deben ir antes de /:id para no confundirse)
+		api.GET("/search", postController.Search)
+		api.GET("/author/:authorId", postController.GetPostsByAuthor)
+
+		// 3. Operaciones sobre una publicación específica (CRUD)
+		api.GET("/:id", postController.GetPostByID)
+		api.PUT("/:id", postController.UpdatePost)
+		api.DELETE("/:id", postController.DeletePost)
+
+		// 4. Comentarios y respuestas
+		api.POST("/:id/comments", commentController.CreateComment)
+		api.GET("/:id/comments", commentController.GetComments)
+		api.POST("/:id/comments/:commentId/replies", commentController.CreateReply)
+		api.DELETE("/:id/comments/:commentId", commentController.DeleteComment)
+	}
+
 	protected.GET("/v1/feed", feedController.GetMainFeed)
 	protected.POST("/v1/posts/:id/like", likeController.AddLike)
 	protected.DELETE("/v1/posts/:id/like", likeController.RemoveLike)
 
-	SetupPostRoutes(protected.Group("/api/v1"), postController, authMiddleware)
 	setupInteractionRoutes(protected, interactionController)
 }
 

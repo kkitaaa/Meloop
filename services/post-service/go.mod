@@ -2,6 +2,8 @@ module github.com/meloop/post-service
 
 go 1.26.6
 
+toolchain go1.27.4
+
 require (
 	github.com/gin-gonic/gin v1.12.0
 	github.com/google/uuid v1.6.0
