@@ -582,10 +582,10 @@ idempotencia.
 ### Chat y Moderation
 
 Los directorios `services/chat-service` y `services/moderation-service` contienen
-actualmente un `main.go` mínimo que registra que el proceso inició y termina.
+actualmente un `main.go` m?nimo que registra que el proceso inici? y termina.
 No levantan servidor HTTP ni tienen pruebas de servicio configuradas; por tanto,
-no hay puerto ni endpoint que probar todavía.
-Puedes comprobar que cada módulo compila con:
+no hay puerto ni endpoint que probar todav?a. Puedes comprobar que cada m?dulo
+compila con:
 
 ```powershell
 Set-Location services\chat-service
@@ -594,6 +594,26 @@ go test ./...
 go run .
 ```
 
+Repite cambiando `chat-service` por `moderation-service`.
+`go run .` finalizar? enseguida; esto es el comportamiento actual del c?digo,
+no un servicio que quede escuchando.
+
+### Chat y Moderation
+
+Los directorios `services/chat-service` y `services/moderation-service` contienen
+actualmente un `main.go` mínimo que registra que el proceso inició y termina.
+No levantan servidor HTTP ni tienen pruebas de servicio configuradas; por tanto,
+no hay puerto ni endpoint que probar todavía.
+Puedes comprobar que cada módulo compila con:
+
+```powershell
+Set-Location services\moderation-service
+go mod download
+go test ./...
+go run .
+```
+
+Repite cambiando `moderation-service` por `music-service`.
 Repite cambiando `chat-service` por `moderation-service`.
 `go run .` finalizará enseguida; esto es el comportamiento actual del código,
 no un servicio que quede escuchando.
@@ -844,6 +864,8 @@ infraestructura, también detiene Redis, RabbitMQ y MinIO.
 | Social | `8086` | Sí | API Go; DB y RabbitMQ |
 | Recommendation | `8087` | Sí | API Go; Redis y ML |
 | Gamification | No verificado | No | Actualmente no compila; ver el bloqueo en su sección |
+| Moderation, Music | — | No | Esqueletos; no escuchan HTTP |
+| Notification | — | No | Worker; no escucha HTTP |
 | Music | `8091` | Sí | API Go; requiere PostgreSQL, Spotify opcional |
 | Chat, Moderation | — | No | Esqueletos; no escuchan HTTP |
 | Notification | — | Sí | Worker; no escucha HTTP |

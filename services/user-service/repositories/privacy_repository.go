@@ -34,7 +34,7 @@ func (r *postgresPrivacyRepository) GetByUserID(ctx context.Context, userID stri
 	var conf models.ConfiguracionPrivacidad
 	query := `
 		SELECT id_privacidad, id_usuario::text, visibilidad_perfil, visibilidad_publicaciones,
-		       visibilidad_interacciones, visibilidad_amigos, permitir_mensajes, permitir_solicitudes_amistad
+		       visibilidad_interacciones, visibilidad_amigos, permitir_solicitudes_amistad
 		FROM CONFIGURACION_PRIVACIDAD
 		WHERE id_usuario = $1
 	`
@@ -45,7 +45,6 @@ func (r *postgresPrivacyRepository) GetByUserID(ctx context.Context, userID stri
 		&conf.VisibilidadPublicaciones,
 		&conf.VisibilidadInteracciones,
 		&conf.VisibilidadAmigos,
-		&conf.RecepcionMensajes,
 		&conf.RecepcionSolicitudesAmistad,
 	)
 	if err != nil {
@@ -73,14 +72,13 @@ func (r *postgresPrivacyRepository) CreateDefault(ctx context.Context, userID st
 			visibilidad_publicaciones,
 			visibilidad_interacciones,
 			visibilidad_amigos,
-			permitir_mensajes,
 			permitir_solicitudes_amistad
 		)
-		VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7)
+		VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6)
 		ON CONFLICT (id_usuario) DO UPDATE
 		SET id_usuario = EXCLUDED.id_usuario
 		RETURNING id_privacidad, id_usuario::text, visibilidad_perfil, visibilidad_publicaciones,
-		          visibilidad_interacciones, visibilidad_amigos, permitir_mensajes, permitir_solicitudes_amistad
+		          visibilidad_interacciones, visibilidad_amigos, permitir_solicitudes_amistad
 	`
 	err := r.pool.QueryRow(
 		ctx,
@@ -91,7 +89,6 @@ func (r *postgresPrivacyRepository) CreateDefault(ctx context.Context, userID st
 		models.VisibilidadPublico,
 		models.VisibilidadPublico,
 		models.RecepcionTodos,
-		models.RecepcionTodos,
 	).Scan(
 		&conf.IDPrivacidad,
 		&conf.IDUsuario,
@@ -99,7 +96,6 @@ func (r *postgresPrivacyRepository) CreateDefault(ctx context.Context, userID st
 		&conf.VisibilidadPublicaciones,
 		&conf.VisibilidadInteracciones,
 		&conf.VisibilidadAmigos,
-		&conf.RecepcionMensajes,
 		&conf.RecepcionSolicitudesAmistad,
 	)
 	if err != nil {
@@ -121,11 +117,10 @@ func (r *postgresPrivacyRepository) Update(ctx context.Context, config *models.C
 		    visibilidad_publicaciones = $2,
 		    visibilidad_interacciones = $3,
 		    visibilidad_amigos = $4,
-		    permitir_mensajes = $5,
-		    permitir_solicitudes_amistad = $6
-		WHERE id_usuario = $7
+		    permitir_solicitudes_amistad = $5
+		WHERE id_usuario = $6
 		RETURNING id_privacidad, id_usuario::text, visibilidad_perfil, visibilidad_publicaciones,
-		          visibilidad_interacciones, visibilidad_amigos, permitir_mensajes, permitir_solicitudes_amistad
+		          visibilidad_interacciones, visibilidad_amigos, permitir_solicitudes_amistad
 	`
 	err := r.pool.QueryRow(
 		ctx,
@@ -134,7 +129,6 @@ func (r *postgresPrivacyRepository) Update(ctx context.Context, config *models.C
 		config.VisibilidadPublicaciones,
 		config.VisibilidadInteracciones,
 		config.VisibilidadAmigos,
-		config.RecepcionMensajes,
 		config.RecepcionSolicitudesAmistad,
 		config.IDUsuario,
 	).Scan(
@@ -144,7 +138,6 @@ func (r *postgresPrivacyRepository) Update(ctx context.Context, config *models.C
 		&conf.VisibilidadPublicaciones,
 		&conf.VisibilidadInteracciones,
 		&conf.VisibilidadAmigos,
-		&conf.RecepcionMensajes,
 		&conf.RecepcionSolicitudesAmistad,
 	)
 	if err != nil {
@@ -158,12 +151,11 @@ func (r *postgresPrivacyRepository) Update(ctx context.Context, config *models.C
 					visibilidad_publicaciones,
 					visibilidad_interacciones,
 					visibilidad_amigos,
-					permitir_mensajes,
 					permitir_solicitudes_amistad
 				)
-				VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7)
+				VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6)
 				RETURNING id_privacidad, id_usuario::text, visibilidad_perfil, visibilidad_publicaciones,
-				          visibilidad_interacciones, visibilidad_amigos, permitir_mensajes, permitir_solicitudes_amistad
+				          visibilidad_interacciones, visibilidad_amigos, permitir_solicitudes_amistad
 			`
 			insErr := r.pool.QueryRow(
 				ctx,
@@ -173,7 +165,6 @@ func (r *postgresPrivacyRepository) Update(ctx context.Context, config *models.C
 				config.VisibilidadPublicaciones,
 				config.VisibilidadInteracciones,
 				config.VisibilidadAmigos,
-				config.RecepcionMensajes,
 				config.RecepcionSolicitudesAmistad,
 			).Scan(
 				&conf.IDPrivacidad,
@@ -182,7 +173,6 @@ func (r *postgresPrivacyRepository) Update(ctx context.Context, config *models.C
 				&conf.VisibilidadPublicaciones,
 				&conf.VisibilidadInteracciones,
 				&conf.VisibilidadAmigos,
-				&conf.RecepcionMensajes,
 				&conf.RecepcionSolicitudesAmistad,
 			)
 			if insErr != nil {

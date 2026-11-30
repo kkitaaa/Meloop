@@ -116,6 +116,17 @@ func TestAdditionalRouteRegistrarsRequireAuthentication(t *testing.T) {
 		assertHasRoute(t, router, http.MethodPost, "/api/v1/posts/:id/share")
 		assertHasRoute(t, router, http.MethodGet, "/api/v1/users/me/saved")
 	})
+
+	t.Run("internal content route", func(t *testing.T) {
+		router := gin.New()
+		SetupInternalContentRoutes(router, nil, "service-secret")
+		request := httptest.NewRequest(http.MethodGet, "/internal/v1/content/post/post-1?viewer_id=user-1", nil)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusUnauthorized, recorder.Body.String())
+		}
+	})
 }
 
 func assertHasNoRoute(t *testing.T, router *gin.Engine, method, path string) {

@@ -14,7 +14,6 @@ PostgreSQL será utilizado como sistema principal de persistencia para la inform
 | `post-service`           | Publicaciones, comentarios y reacciones  |
 | `music-service`          | Información del catálogo musical         |
 | `media-service`          | Metadatos de imágenes, audios y archivos |
-| `chat-service`           | Conversaciones e historial de mensajes   |
 | `gamification-service`   | Progreso, niveles y recompensas          |
 | `recommendation-service` | Recomendaciones de música y usuarios     |
 | `moderation-service`     | Reportes y estados de moderación         |
@@ -26,13 +25,9 @@ El `api-gateway` no posee datos propios y, por lo tanto, no utiliza PostgreSQL c
 
 Redis será utilizado para información temporal, caché y estados que requieran acceso frecuente.
 
-En la arquitectura inicial se contempla principalmente su utilización en `chat-service` para:
+Redis puede utilizarse para información temporal, caché y estados de acceso frecuente.
 
-* Estado temporal.
-* Usuarios conectados.
-* Conexiones activas.
-
-`auth-service` puede utilizar Redis posteriormente para la gestión de sesiones si resulta necesario.
+`auth-service` puede utilizar Redis para la gestión de sesiones.
 
 El resto de los servicios no requiere Redis inicialmente.
 
@@ -48,7 +43,6 @@ Entre los eventos definidos inicialmente se encuentran:
 | `comment.created`  | `post-service`         | `gamification-service`, `notification-service` |
 | `friend.requested` | `social-service`       | `notification-service`                         |
 | `friend.accepted`  | `social-service`       | `notification-service`                         |
-| `message.sent`     | `chat-service`         | `notification-service`                         |
 | `report.created`   | `moderation-service`   | `notification-service`                         |
 | `user.level_up`    | `gamification-service` | `notification-service`                         |
 

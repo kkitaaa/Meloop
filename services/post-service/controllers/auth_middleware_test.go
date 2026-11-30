@@ -36,6 +36,7 @@ func TestAuthRequiredValidatesTokenAndSetsUserID(t *testing.T) {
 
 	request := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	request.Header.Set("Authorization", "Bearer valid-token")
+	request.Header.Set("X-User-ID", "attacker-controlled-user")
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 

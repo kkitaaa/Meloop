@@ -53,6 +53,12 @@ spec:
                 secretKeyRef:
                   name: post-service-secrets
                   key: RABBITMQ_URL
+            - name: POST_SERVICE_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: post-service-secrets
+                  key: POST_SERVICE_INTERNAL_TOKEN
+                  optional: true
             - name: MINIO_ACCESS_KEY
               valueFrom:
                 secretKeyRef:

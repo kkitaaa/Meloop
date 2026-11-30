@@ -15,7 +15,6 @@ Los microservicios definidos para el sistema son:
 * `post-service`
 * `music-service`
 * `media-service`
-* `chat-service`
 * `gamification-service`
 * `recommendation-service`
 * `moderation-service`
@@ -24,6 +23,16 @@ Los microservicios definidos para el sistema son:
 Además, el sistema cuenta con un servicio independiente de Machine Learning:
 
 * `ml-service`
+
+El módulo backend de Chat se retiró. RabbitMQ y Redis se mantienen porque
+continúan siendo infraestructura compartida por otros servicios. Las
+instalaciones nuevas ya no crean ni siembran las estructuras exclusivas de
+Chat. User Service ya no ofrece la preferencia `recepcion_mensajes` ni el tipo
+de notificación `MENSAJE`. Las bases existentes conservan `MENSAJE_CHAT`,
+`permitir_mensajes` y las preferencias/notificaciones históricas `MENSAJE` para
+preservar sus datos; no se agrega una migración destructiva y ningún servicio
+actual depende de esas estructuras. La aplicación Flutter no forma parte de
+este cambio y debe retirar sus controles de Chat y preferencias asociadas.
 
 ---
 
@@ -39,7 +48,6 @@ Actuar como punto único de entrada al backend y enrutar las solicitudes hacia l
 * Enrutar las solicitudes hacia los microservicios correspondientes.
 * Centralizar el acceso a los servicios backend.
 * Gestionar la comunicación HTTP/REST con los microservicios.
-* Participar como punto de entrada para las conexiones WebSocket del chat.
 
 ### Datos propios
 
@@ -50,12 +58,10 @@ No posee datos propios.
 **Entrada:**
 
 * HTTP/REST desde Flutter.
-* WebSockets cuando corresponda al chat.
 
 **Salida:**
 
 * HTTP/REST hacia los microservicios.
-* Conexión WebSocket hacia `chat-service`.
 
 ### No debe manejar
 
@@ -191,7 +197,6 @@ Gestionar las relaciones sociales entre usuarios.
 * Perfiles.
 * Autenticación.
 * Publicaciones.
-* Chat.
 
 ---
 
@@ -337,74 +342,7 @@ No se considera necesario inicialmente.
 
 ---
 
-# 9. Chat Service
-
-### Propósito
-
-Gestionar el chat privado y la comunicación en tiempo real entre usuarios.
-
-### Responsabilidades
-
-* Gestionar conversaciones.
-* Gestionar mensajes.
-* Gestionar conexiones WebSocket.
-* Mantener la comunicación en tiempo real.
-* Gestionar información relacionada con usuarios conectados.
-
-### Datos propios
-
-* Conversaciones.
-* Historial de mensajes.
-
-### Comunicación
-
-**HTTP/REST:**
-
-Para operaciones tradicionales relacionadas con el chat.
-
-**WebSockets:**
-
-Para comunicación en tiempo real.
-
-La conexión WebSocket seguirá el siguiente flujo:
-
-```text
-Flutter
-   │
-   │ WebSocket
-   ▼
-API Gateway
-   │
-   ▼
-chat-service
-```
-
-### Persistencia
-
-* PostgreSQL para conversaciones e historial de mensajes.
-
-### Redis
-
-Se utilizará para:
-
-* Estado temporal.
-* Usuarios online.
-* Conexiones activas.
-
-### RabbitMQ
-
-Puede publicar eventos relacionados con mensajes.
-
-### No debe manejar
-
-* Amistades.
-* Perfiles.
-* Publicaciones.
-* Notificaciones.
-
----
-
-# 10. Gamification Service
+# 9. Gamification Service
 
 ### Propósito
 
@@ -471,7 +409,7 @@ notification-service
 
 ---
 
-# 11. Recommendation Service
+# 10. Recommendation Service
 
 ### Propósito
 
@@ -556,7 +494,7 @@ El algoritmo y procesamiento específico de Machine Learning no pertenecen a est
 
 ---
 
-# 12. Moderation Service
+# 11. Moderation Service
 
 ### Propósito
 
@@ -610,7 +548,7 @@ Puede comunicarse con:
 
 ---
 
-# 13. Notification Service
+# 12. Notification Service
 
 ### Propósito
 
@@ -651,7 +589,6 @@ post.liked
 comment.created
 friend.requested
 friend.accepted
-message.sent
 report.created
 user.level_up
 ```
@@ -677,7 +614,7 @@ notification-service
 
 ---
 
-# 14. ML Service
+# 13. ML Service
 
 ### Propósito
 
@@ -746,7 +683,7 @@ Las reglas generales de negocio y la orquestación de recomendaciones pertenecen
 
 ---
 
-# 15. Resumen de responsabilidades
+# 14. Resumen de responsabilidades
 
 | Servicio                 | Responsabilidad principal         | Persistencia / almacenamiento |
 | ------------------------ | --------------------------------- | ----------------------------- |
@@ -757,7 +694,6 @@ Las reglas generales de negocio y la orquestación de recomendaciones pertenecen
 | `post-service`           | Publicaciones e interacciones     | PostgreSQL                    |
 | `music-service`          | Catálogo musical                  | PostgreSQL                    |
 | `media-service`          | Archivos multimedia               | PostgreSQL + MinIO/S3         |
-| `chat-service`           | Conversaciones y tiempo real      | PostgreSQL + Redis            |
 | `gamification-service`   | XP, niveles y recompensas         | PostgreSQL                    |
 | `recommendation-service` | Orquestación de recomendaciones   | PostgreSQL                    |
 | `moderation-service`     | Reportes y moderación             | PostgreSQL                    |
@@ -766,7 +702,7 @@ Las reglas generales de negocio y la orquestación de recomendaciones pertenecen
 
 ---
 
-# 16. Principio de separación de responsabilidades
+# 15. Principio de separación de responsabilidades
 
 Cada servicio debe mantener el control de su propio dominio.
 
@@ -806,9 +742,9 @@ De esta manera, un servicio puede reaccionar a eventos de otro sin asumir la res
 
 ---
 
-# 17. Roles y autorización
+# 16. Roles y autorización
 
-## 17.1 Roles canónicos y fuente de autoridad
+## 16.1 Roles canónicos y fuente de autoridad
 
 Los roles canónicos son `usuario`, `moderador` y `admin`, definidos en
 `services/common/authz/roles.go`. Los alias reconocidos se normalizan así:
@@ -830,7 +766,7 @@ La fuente de autoridad es `USUARIO.rol` en PostgreSQL. La migración
 lo normaliza y lo devuelve en `data.role`. Ni las cabeceras enviadas por el
 cliente ni los datos del token son fuente de autoridad.
 
-## 17.2 Matriz de permisos
+## 16.2 Matriz de permisos
 
 | Servicio | Endpoint | `usuario` | `moderador` | `admin` |
 | -------- | -------- | :-------: | :---------: | :-----: |
@@ -851,7 +787,7 @@ Reglas adicionales:
 - Los cambios de rol se aplican a la sesión activa: la siguiente autorización
   consulta el rol vigente en PostgreSQL.
 
-## 17.3 Uso del middleware reutilizable
+## 16.3 Uso del middleware reutilizable
 
 - `services/common/authz` define `NormalizeRole`, `RequireRoles` y las claves de
   contexto `user_id` y `user_role`. `RequireRoles` decide únicamente con el rol
@@ -869,7 +805,7 @@ Reglas adicionales:
 - El acceso directo a los servicios queda protegido por los mismos middlewares;
   el Gateway no es el único punto de control.
 
-## 17.4 Procedimiento de pruebas
+## 16.4 Procedimiento de pruebas
 
 1. Crear una base PostgreSQL local aislada y aplicar todas las migraciones de
    `supabase/migrations` en orden.
@@ -893,7 +829,7 @@ Reglas adicionales:
 
 8. Retirar contenedores, procesos y la base temporal al finalizar.
 
-## 17.5 Limitaciones conocidas
+## 16.5 Limitaciones conocidas
 
 - No existe aprovisionamiento automático de administradores; debe hacerse con
   SQL controlado sobre una cuenta de prueba. No se guardan credenciales de

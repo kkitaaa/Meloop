@@ -954,7 +954,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [SOLICITUD_AMISTAD, SOLICITUD_AMISTAD_ACEPTADA, LIKE, COMENTARIO, RESPUESTA, MENSAJE, SUBIDA_NIVEL, RECOMPENSA_DESBLOQUEADA, ACCION_MODERACION]
+            enum: [SOLICITUD_AMISTAD, SOLICITUD_AMISTAD_ACEPTADA, LIKE, COMENTARIO, RESPUESTA, SUBIDA_NIVEL, RECOMPENSA_DESBLOQUEADA, ACCION_MODERACION]
       requestBody:
         required: true
         content:
@@ -2728,7 +2728,7 @@ components:
       properties:
         tipo_notificacion:
           type: string
-          enum: [SOLICITUD_AMISTAD, SOLICITUD_AMISTAD_ACEPTADA, LIKE, COMENTARIO, RESPUESTA, MENSAJE, SUBIDA_NIVEL, RECOMPENSA_DESBLOQUEADA, ACCION_MODERACION]
+          enum: [SOLICITUD_AMISTAD, SOLICITUD_AMISTAD_ACEPTADA, LIKE, COMENTARIO, RESPUESTA, SUBIDA_NIVEL, RECOMPENSA_DESBLOQUEADA, ACCION_MODERACION]
         habilitada:
           type: boolean
     UserModerationRequest:

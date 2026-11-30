@@ -28,6 +28,7 @@ Notification preferences remain managed through `GET` and `PATCH /users/me/notif
 
 ## Supported events
 
+The consumer binds `post.liked`, `comment.created`, `comment.commented`, `comment.replied`, `friend.requested`, `friend.accepted`, `report.created`, `moderation.action`, `user.level_up`, and `reward.unlocked`.
 The consumer binds the following routing keys from the durable `meloop.events` topic exchange:
 
 - Social and content: `post.liked`, `comment.liked`, `like.created`, `comment.created`, `comment.commented`, `comment.replied`, `friend.requested`, `friend.accepted`, and `message.sent`.

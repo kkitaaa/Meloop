@@ -39,16 +39,7 @@ func (*createPostConnection) Prepare(string) (driver.Stmt, error) {
 
 func (*createPostConnection) Close() error { return nil }
 func (*createPostConnection) Begin() (driver.Tx, error) {
-	return &createPostTransaction{}, nil
-}
-
-type createPostTransaction struct{}
-
-func (*createPostTransaction) Commit() error   { return nil }
-func (*createPostTransaction) Rollback() error { return nil }
-
-func (*createPostConnection) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
-	return driver.RowsAffected(1), nil
+	return nil, errors.New("transactions are not used in this test")
 }
 
 func (connection *createPostConnection) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
@@ -63,7 +54,7 @@ type createPostRows struct {
 }
 
 func (*createPostRows) Columns() []string {
-	return []string{"id_publicacion", "id_usuario", "id_cancion", "texto", "url_multimedia", "fecha_creacion"}
+	return []string{"id_publicacion", "id_usuario", "texto", "id_cancion", "url_multimedia", "fecha_creacion"}
 }
 
 func (*createPostRows) Close() error { return nil }
@@ -73,7 +64,7 @@ func (rows *createPostRows) Next(values []driver.Value) error {
 		return io.EOF
 	}
 	rows.done = true
-	copy(values, []driver.Value{rows.id, "author-1", nil, "post content", "https://cdn.example/post.png", time.Now()})
+	copy(values, []driver.Value{rows.id, "author-1", "post content", "song-1", "https://cdn.example/post.png", time.Now()})
 	return nil
 }
 
@@ -83,9 +74,8 @@ func TestCreatePostInsertsAndScansCreatedPost(t *testing.T) {
 	defer db.Close()
 
 	mediaURL := "https://cdn.example/post.png"
-	post, err := NewPostRepository(db).CreatePost(context.Background(), CreatePostParams{
-		AuthorID: "author-1", Content: "post content", UrlMultimedia: &mediaURL,
-	})
+	musicID := "song-1"
+	post, err := NewPostRepository(db).CreatePost(context.Background(), "author-1", "post content", &musicID, &mediaURL)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, post.ID)
@@ -95,10 +85,11 @@ func TestCreatePostInsertsAndScansCreatedPost(t *testing.T) {
 	require.Len(t, connector.args, 5)
 	require.Equal(t, post.ID, connector.args[0].Value)
 	require.Equal(t, "author-1", connector.args[1].Value)
-	require.Nil(t, connector.args[2].Value)
-	require.Equal(t, "post content", connector.args[3].Value)
+	require.Equal(t, "post content", connector.args[2].Value)
+	require.Equal(t, musicID, connector.args[3].Value)
 	require.Equal(t, mediaURL, connector.args[4].Value)
 	require.Equal(t, "author-1", post.AuthorID)
 	require.Equal(t, "post content", post.Content)
+	require.Equal(t, &musicID, post.MusicID)
 	require.Equal(t, mediaURL, *post.UrlMultimedia)
 }

@@ -352,8 +352,9 @@ func TestProcessUsesExplicitRecipientAndPreservesSystemEvent(t *testing.T) {
 func TestProcessRejectsMalformedAndUnsupportedEvents(t *testing.T) {
 	processor := NewProcessor(&fakeRepository{})
 	for name, body := range map[string][]byte{
-		"malformed":   []byte(`{`),
-		"unsupported": []byte(`{"event":"post.deleted"}`),
+		"malformed":                []byte(`{`),
+		"unsupported":              []byte(`{"event":"post.deleted"}`),
+		"unsupported legacy event": []byte(`{"event":"message.sent","senderId":"sender","receiverId":"receiver"}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := processor.Process(context.Background(), "", "", body)

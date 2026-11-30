@@ -10,6 +10,8 @@ import (
 	"github.com/minio/minio-go/v7"
 )
 
+const maxPostRequestBytes = 25 << 20
+
 // UploadFile sube un archivo multimedia vinculado al usuario autenticado
 func UploadFile(minioClient *minio.Client) gin.HandlerFunc {
 	return func(c *gin.Context) {
