@@ -228,6 +228,12 @@ func (s *PostAndFeedSuite) SetupSuite() {
 
 	blockedUsers := suiteDatabaseBlockedUsers{db: sqlDB}
 
+	s.postRepo = repositories.NewPostRepository(sqlDB)
+	s.postService = services.NewPostService(s.postRepo)
+	s.postService.SetBlockedUsersProvider(blockedUsers)
+	s.postService.SetSharingDependencies(suiteFriendshipValidator{}, suitePostShareSender{})
+	postController := controllers.NewPostController(s.postService)
+
 	s.likeRepo = repositories.NewPostgresLikeRepository(db)
 	s.likeService = services.NewLikeService(s.likeRepo)
 	likeController := controllers.NewLikeController(s.likeService, s.postService)
@@ -239,12 +245,6 @@ func (s *PostAndFeedSuite) SetupSuite() {
 	s.commentLikeRepo = repositories.NewPostgresCommentLikeRepository(db)
 	commentLikeService := services.NewCommentLikeService(s.commentLikeRepo)
 	commentLikeController := controllers.NewCommentLikeController(commentLikeService)
-
-	s.postRepo = repositories.NewPostRepository(sqlDB)
-	s.postService = services.NewPostService(s.postRepo)
-	s.postService.SetBlockedUsersProvider(blockedUsers)
-	s.postService.SetSharingDependencies(suiteFriendshipValidator{}, suitePostShareSender{})
-	postController := controllers.NewPostController(s.postService)
 
 	feedRepo := repositories.NewPostgresFeedRepository(db)
 	feedService := services.NewFeedService(feedRepo, nil, blockedUsers, nil)
