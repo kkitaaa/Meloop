@@ -3,12 +3,14 @@ package config
 import "os"
 
 type Config struct {
-	DatabaseURL          string
-	RabbitMQURL          string
-	RedisURL             string
-	InternalServiceToken string
-	Port                 string
-	AuthServiceURL       string
+	DatabaseURL               string
+	RabbitMQURL               string
+	RedisURL                  string
+	InternalServiceToken      string
+	Port                      string
+	AuthServiceURL            string
+	MediaServiceURL           string
+	MediaServiceInternalToken string
 }
 
 func Load() *Config {
@@ -34,17 +36,24 @@ func Load() *Config {
 
 	internalServiceToken := os.Getenv("SOCIAL_SERVICE_INTERNAL_TOKEN")
 
+	mediaServiceURL := os.Getenv("MEDIA_SERVICE_URL")
+	if mediaServiceURL == "" {
+		mediaServiceURL = "http://localhost:8085"
+	}
+
 	port := os.Getenv("SOCIAL_SERVICE_PORT")
 	if port == "" {
 		port = "8086"
 	}
 
 	return &Config{
-		DatabaseURL:          databaseURL,
-		RedisURL:             redisURL,
-		RabbitMQURL:          rabbitMQURL,
-		InternalServiceToken: internalServiceToken,
-		Port:                 port,
-		AuthServiceURL:       authServiceURL,
+		DatabaseURL:               databaseURL,
+		RedisURL:                  redisURL,
+		RabbitMQURL:               rabbitMQURL,
+		InternalServiceToken:      internalServiceToken,
+		Port:                      port,
+		AuthServiceURL:            authServiceURL,
+		MediaServiceURL:           mediaServiceURL,
+		MediaServiceInternalToken: os.Getenv("MEDIA_SERVICE_INTERNAL_TOKEN"),
 	}
 }

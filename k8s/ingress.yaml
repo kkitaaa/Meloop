@@ -1,3 +1,8 @@
+# El Gateway solo confía en X-Forwarded-For cuando el peer está en TRUSTED_PROXIES
+# (configmap.yaml, por defecto solo loopback). Antes de desplegar hay que verificar
+# la CIDR real de los pods del Ingress y configurarla en el Deployment del Gateway;
+# sin esa configuración el límite por IP usa la IP peer del Ingress. El Gateway
+# firma X-Client-IP con INTERNAL_GATEWAY_TOKEN (Secret), y Auth Service la valida.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

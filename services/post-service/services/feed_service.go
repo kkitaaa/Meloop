@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/meloop/post-service/config"
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 	"github.com/redis/go-redis/v9"
@@ -29,6 +30,7 @@ const (
 var (
 	ErrFeedSnapshotExpired     = errors.New("el cursor del feed expiró; inicia una nueva consulta")
 	ErrFeedSnapshotUnavailable = errors.New("la instantánea del feed no está disponible temporalmente")
+	ErrInvalidFeedMode         = errors.New("modo de feed inválido: usa 'personalized' o 'recent'")
 	ErrInvalidFeedCursor       = errors.New("el cursor del feed no es válido")
 	ErrInvalidFeedLimit        = errors.New("limit debe ser un entero entre 1 y 50")
 	ErrInvalidFeedIdentity     = errors.New("la identidad del feed no es válida o no coincide con la sesión")
@@ -56,6 +58,7 @@ type FeedPage struct {
 type feedCursor struct {
 	SnapshotID string `json:"snapshot_id"`
 	Offset     int    `json:"offset"`
+	Mode       string `json:"mode,omitempty"`
 }
 
 type localFeedSnapshot struct {
@@ -64,12 +67,14 @@ type localFeedSnapshot struct {
 }
 
 type FeedService struct {
-	repo            repositories.FeedRepository
-	snapshots       repositories.FeedSnapshotStore
-	blockedUsers    BlockedUsersProvider
-	recommendations FeedRecommendationProvider
-	localMu         sync.Mutex
-	localSnapshots  map[string]localFeedSnapshot
+	repo             repositories.FeedRepository
+	snapshots        repositories.FeedSnapshotStore
+	blockedUsers     BlockedUsersProvider
+	recommendations  FeedRecommendationProvider
+	weights          config.FeedWeights
+	candidatePoolMax int
+	localMu          sync.Mutex
+	localSnapshots   map[string]localFeedSnapshot
 }
 
 func NewFeedService(
@@ -79,17 +84,54 @@ func NewFeedService(
 	recommendations FeedRecommendationProvider,
 ) *FeedService {
 	return &FeedService{
-		repo:            repo,
-		snapshots:       snapshots,
-		blockedUsers:    blockedUsers,
-		recommendations: recommendations,
-		localSnapshots:  make(map[string]localFeedSnapshot),
+		repo:             repo,
+		snapshots:        snapshots,
+		blockedUsers:     blockedUsers,
+		recommendations:  recommendations,
+		localSnapshots:   make(map[string]localFeedSnapshot),
+		weights:          config.FeedWeights{Recency: 0.35, Popularity: 0.25, MusicAffinity: 0.25, SocialAffinity: 0.15},
+		candidatePoolMax: maxFeedCandidates,
 	}
 }
 
+func (s *FeedService) SetCandidatePoolMax(limit int) {
+	if limit > 0 && limit <= maxFeedCandidates {
+		s.candidatePoolMax = limit
+	}
+}
+
+func (s *FeedService) SetWeights(weights config.FeedWeights) {
+	values := []float64{weights.Recency, weights.Popularity, weights.MusicAffinity, weights.SocialAffinity}
+	for _, value := range values {
+		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+			return
+		}
+	}
+	total := weights.Recency + weights.Popularity + weights.MusicAffinity + weights.SocialAffinity
+	if total <= 0 || math.IsInf(total, 0) || math.IsNaN(total) {
+		return
+	}
+	weights.Recency /= total
+	weights.Popularity /= total
+	weights.MusicAffinity /= total
+	weights.SocialAffinity /= total
+	s.weights = weights
+}
+
 func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cursor string) (FeedPage, error) {
+	return s.GetFeedWithMode(ctx, userID, limit, cursor, models.FeedModePersonalized)
+}
+
+func (s *FeedService) GetFeedWithMode(ctx context.Context, userID string, limit int, cursor, mode string) (FeedPage, error) {
 	if limit < 1 || limit > maxFeedPageSize {
 		return FeedPage{}, ErrInvalidFeedLimit
+	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode == "" {
+		mode = models.FeedModePersonalized
+	}
+	if mode != models.FeedModePersonalized && mode != models.FeedModeRecent {
+		return FeedPage{}, ErrInvalidFeedMode
 	}
 	if userID == "" {
 		return FeedPage{}, errors.New("el usuario es obligatorio")
@@ -101,7 +143,7 @@ func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cur
 	var err error
 	offset := 0
 	if cursor == "" {
-		snapshot, err = s.createSnapshot(ctx, userID)
+		snapshot, err = s.createSnapshot(ctx, userID, mode)
 		if err != nil {
 			return FeedPage{}, err
 		}
@@ -110,11 +152,11 @@ func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cur
 		if err != nil {
 			return FeedPage{}, err
 		}
-		snapshot, err = s.getSnapshot(ctx, userID, decoded.SnapshotID)
+		snapshot, err = s.getSnapshot(ctx, userID, mode)
 		if err != nil {
 			return FeedPage{}, err
 		}
-		if snapshot.ID != decoded.SnapshotID {
+		if snapshot.ID != decoded.SnapshotID || decoded.Mode != mode {
 			return FeedPage{}, ErrFeedSnapshotExpired
 		}
 		offset = decoded.Offset
@@ -140,19 +182,11 @@ func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cur
 	if err != nil {
 		return FeedPage{}, err
 	}
-	blocked := blockedUserSet(blockedAuthorIDs)
-	filteredPosts := make([]repositories.Post, 0, len(posts))
-	for _, post := range posts {
-		if _, isBlocked := blocked[post.AuthorID]; !isBlocked {
-			filteredPosts = append(filteredPosts, post)
-		}
-	}
-
-	posts, nextOffset := selectFeedPage(snapshot.PostIDs, offset, limit, filteredPosts)
+	posts, nextOffset := selectFeedPage(snapshot.PostIDs, offset, limit, posts)
 
 	page := FeedPage{Posts: posts}
 	if nextOffset < len(snapshot.PostIDs) {
-		page.NextCursor, err = encodeFeedCursor(feedCursor{SnapshotID: snapshot.ID, Offset: nextOffset})
+		page.NextCursor, err = encodeFeedCursor(feedCursor{SnapshotID: snapshot.ID, Offset: nextOffset, Mode: mode})
 		if err != nil {
 			return FeedPage{}, fmt.Errorf("codificar cursor del feed: %w", err)
 		}
@@ -160,20 +194,19 @@ func (s *FeedService) GetFeed(ctx context.Context, userID string, limit int, cur
 	return page, nil
 }
 
-func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models.FeedSnapshot, error) {
-	var recommendations []FeedRecommendation
+func (s *FeedService) createSnapshot(ctx context.Context, userID, mode string) (models.FeedSnapshot, error) {
 	recommendationScores := make(map[string]float64)
 	recommendedIDs := []string{}
-	if s.recommendations != nil {
-		items, err := s.recommendations.GetPostRecommendations(ctx, userID, maxFeedCandidates)
+
+	if mode == models.FeedModePersonalized && s.recommendations != nil {
+		items, err := s.recommendations.GetPostRecommendations(ctx, userID, s.candidatePoolMax)
 		if err != nil {
 			slog.Warn("feed_recommendations_unavailable", "user_id", userID, "error", err)
 		} else {
-			if len(items) > maxFeedCandidates {
-				items = items[:maxFeedCandidates]
+			if len(items) > s.candidatePoolMax {
+				items = items[:s.candidatePoolMax]
 			}
-			recommendations = items
-			for _, item := range recommendations {
+			for _, item := range items {
 				if item.PostID == "" {
 					continue
 				}
@@ -191,33 +224,83 @@ func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models
 
 	blockedAuthorIDs, err := s.blockedUsers.BlockedWith(ctx, userID, nil)
 	if err != nil {
-		return models.FeedSnapshot{}, fmt.Errorf("get blocked feed candidates: %w", err)
+		return models.FeedSnapshot{}, fmt.Errorf("get blocked feed authors: %w", err)
 	}
-	candidates, err := s.repo.ListCandidates(ctx, userID, recommendedIDs, blockedAuthorIDs, maxFeedCandidates)
+
+	candidates, err := s.repo.ListCandidates(ctx, userID, recommendedIDs, blockedAuthorIDs, s.candidatePoolMax)
 	if err != nil {
 		return models.FeedSnapshot{}, err
 	}
-	blocked := blockedUserSet(blockedAuthorIDs)
-	filteredCandidates := make([]repositories.FeedCandidate, 0, len(candidates))
-	for _, candidate := range candidates {
-		if _, isBlocked := blocked[candidate.AuthorID]; !isBlocked {
-			filteredCandidates = append(filteredCandidates, candidate)
+
+	if mode == models.FeedModeRecent {
+		sort.SliceStable(candidates, func(i, j int) bool {
+			if !candidates[i].CreatedAt.Equal(candidates[j].CreatedAt) {
+				return candidates[i].CreatedAt.After(candidates[j].CreatedAt)
+			}
+			return candidates[i].ID < candidates[j].ID
+		})
+	} else {
+		preferences := models.UserMusicPreferences{}
+		interactionScores := map[string]float64{}
+		if personalizationRepo, ok := s.repo.(repositories.FeedPersonalizationRepository); ok {
+			authorIDs := make([]string, 0, len(candidates))
+			for _, candidate := range candidates {
+				authorIDs = append(authorIDs, candidate.AuthorID)
+			}
+
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				value, err := personalizationRepo.GetUserMusicPreferences(ctx, userID)
+				if err != nil {
+					slog.Warn("feed_music_preferences_unavailable", "user_id", userID, "error", err)
+					return
+				}
+				preferences = value
+			}()
+			go func() {
+				defer wg.Done()
+				value, err := personalizationRepo.GetAuthorInteractionScores(ctx, userID, authorIDs)
+				if err != nil {
+					slog.Warn("feed_social_affinity_unavailable", "user_id", userID, "error", err)
+					return
+				}
+				interactionScores = value
+			}()
+			wg.Wait()
 		}
+
+		maxPopularity := 0.0
+		maxSocial := 0.0
+		for _, candidate := range candidates {
+			popularity := math.Log1p(float64(candidate.LikesCount + 2*candidate.CommentsCount))
+			if popularity > maxPopularity {
+				maxPopularity = popularity
+			}
+		}
+		for _, score := range interactionScores {
+			value := math.Log1p(score)
+			if value > maxSocial {
+				maxSocial = value
+			}
+		}
+
+		sort.SliceStable(candidates, func(i, j int) bool {
+			left := personalizedFeedScore(candidates[i], recommendationScores[candidates[i].ID], preferences, interactionScores, maxPopularity, maxSocial, s.weights)
+			right := personalizedFeedScore(candidates[j], recommendationScores[candidates[j].ID], preferences, interactionScores, maxPopularity, maxSocial, s.weights)
+			if left != right {
+				return left > right
+			}
+			if !candidates[i].CreatedAt.Equal(candidates[j].CreatedAt) {
+				return candidates[i].CreatedAt.After(candidates[j].CreatedAt)
+			}
+			return candidates[i].ID < candidates[j].ID
+		})
 	}
-	candidates = filteredCandidates
-	sort.SliceStable(candidates, func(i, j int) bool {
-		left := feedScore(candidates[i], recommendationScores[candidates[i].ID])
-		right := feedScore(candidates[j], recommendationScores[candidates[j].ID])
-		if left != right {
-			return left > right
-		}
-		if !candidates[i].CreatedAt.Equal(candidates[j].CreatedAt) {
-			return candidates[i].CreatedAt.After(candidates[j].CreatedAt)
-		}
-		return candidates[i].ID < candidates[j].ID
-	})
-	if len(candidates) > maxFeedCandidates {
-		candidates = candidates[:maxFeedCandidates]
+
+	if len(candidates) > s.candidatePoolMax {
+		candidates = candidates[:s.candidatePoolMax]
 	}
 
 	postIDs := make([]string, 0, len(candidates))
@@ -234,25 +317,22 @@ func (s *FeedService) createSnapshot(ctx context.Context, userID string) (models
 	}
 
 	snapshot := models.FeedSnapshot{ID: uuid.NewString(), PostIDs: postIDs}
-	key := feedSnapshotKey(userID, snapshot.ID)
+	key := feedSnapshotKey(userID, mode)
 	s.rememberSnapshot(key, snapshot)
 	if s.snapshots != nil {
 		if err := s.snapshots.Set(ctx, key, snapshot, feedSnapshotTTL); err != nil {
 			slog.Warn("feed_snapshot_redis_write_failed", "user_id", userID, "error", err)
-			return models.FeedSnapshot{}, fmt.Errorf("%w: no se pudo guardar la paginación compartida", ErrFeedSnapshotUnavailable)
+			// Redis is best-effort; the snapshot is already available in the local cache.
 		}
 	}
 	return snapshot, nil
 }
 
-func (s *FeedService) getSnapshot(ctx context.Context, userID, snapshotID string) (models.FeedSnapshot, error) {
-	key := feedSnapshotKey(userID, snapshotID)
+func (s *FeedService) getSnapshot(ctx context.Context, userID, mode string) (models.FeedSnapshot, error) {
+	key := feedSnapshotKey(userID, mode)
 	if s.snapshots != nil {
 		snapshot, err := s.snapshots.Get(ctx, key)
 		if err == nil {
-			if snapshot.ID != snapshotID {
-				return models.FeedSnapshot{}, ErrFeedSnapshotExpired
-			}
 			s.rememberSnapshot(key, snapshot)
 			return snapshot, nil
 		}
@@ -309,7 +389,7 @@ func (s *FeedService) localSnapshot(key string) (models.FeedSnapshot, bool) {
 	return cached.snapshot, true
 }
 
-func feedScore(candidate repositories.FeedCandidate, recommendationScore float64) float64 {
+func personalizedFeedScore(candidate repositories.FeedCandidate, recommendationScore float64, preferences models.UserMusicPreferences, socialScores map[string]float64, maxPopularity, maxSocial float64, weights config.FeedWeights) float64 {
 	ageHours := time.Since(candidate.CreatedAt).Hours()
 	if ageHours < 0 {
 		ageHours = 0
@@ -318,8 +398,59 @@ func feedScore(candidate repositories.FeedCandidate, recommendationScore float64
 		ageHours = 7 * 24
 	}
 	recency := 1 - ageHours/(7*24)
-	engagement := math.Log1p(float64(candidate.LikesCount + 2*candidate.CommentsCount))
-	return recency + engagement + recommendationScore
+	popularity := math.Log1p(float64(candidate.LikesCount + 2*candidate.CommentsCount))
+	if maxPopularity > 0 {
+		popularity /= maxPopularity
+	}
+	musicAffinity := 0.0
+	if candidate.MusicID != nil && containsFold(preferences.Songs, *candidate.MusicID) || containsFold(preferences.Songs, candidate.MusicSpotifyID) {
+		musicAffinity = 1
+	} else if containsFold(preferences.Artists, candidate.MusicArtist) || containsPhrase(preferences.Genres, candidate.MusicArtist+" "+candidate.Content) {
+		musicAffinity = 1
+	}
+	recommendationAffinity := clamp01(recommendationScore)
+	if musicAffinity < recommendationAffinity {
+		musicAffinity = recommendationAffinity
+	}
+	socialAffinity := math.Log1p(socialScores[candidate.AuthorID])
+	if maxSocial > 0 {
+		socialAffinity /= maxSocial
+	}
+	return weights.Recency*recency + weights.Popularity*popularity + weights.MusicAffinity*musicAffinity + weights.SocialAffinity*socialAffinity + recommendationAffinity*0.5
+}
+
+func containsFold(values []string, value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false
+	}
+	for _, item := range values {
+		if strings.EqualFold(strings.TrimSpace(item), value) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsPhrase(values []string, text string) bool {
+	text = strings.ToLower(text)
+	for _, value := range values {
+		value = strings.ToLower(strings.TrimSpace(value))
+		if len(value) >= 2 && strings.Contains(text, value) {
+			return true
+		}
+	}
+	return false
+}
+
+func clamp01(value float64) float64 {
+	if value < 0 {
+		return 0
+	}
+	if value > 1 {
+		return 1
+	}
+	return value
 }
 
 func selectFeedPage(
@@ -346,11 +477,8 @@ func selectFeedPage(
 	return ordered, nextOffset
 }
 
-func feedSnapshotKey(userID string, snapshotIDs ...string) string {
-	if len(snapshotIDs) == 0 {
-		return "feed:" + userID
-	}
-	return "feed:" + userID + ":" + snapshotIDs[0]
+func feedSnapshotKey(userID, mode string) string {
+	return "feed:" + mode + ":" + userID
 }
 
 func ValidateFeedUserID(userID string) bool {
@@ -366,6 +494,9 @@ func ValidateFeedUserID(userID string) bool {
 }
 
 func encodeFeedCursor(cursor feedCursor) (string, error) {
+	if cursor.Mode == "" {
+		cursor.Mode = models.FeedModePersonalized
+	}
 	encoded, err := json.Marshal(cursor)
 	if err != nil {
 		return "", err
@@ -381,6 +512,9 @@ func decodeFeedCursor(value string) (feedCursor, error) {
 	var cursor feedCursor
 	if err := json.Unmarshal(decoded, &cursor); err != nil || cursor.SnapshotID == "" || cursor.Offset < 0 {
 		return feedCursor{}, ErrInvalidFeedCursor
+	}
+	if cursor.Mode == "" {
+		cursor.Mode = models.FeedModePersonalized
 	}
 	return cursor, nil
 }

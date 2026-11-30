@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -49,21 +50,20 @@ func (c *FeedController) GetMainFeed(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": services.ErrInvalidFeedCursor.Error()})
 		return
 	}
+	mode := strings.ToLower(strings.TrimSpace(ctx.DefaultQuery("mode", "personalized")))
 
-	page, err := c.service.GetFeed(requestCtx, userID, limit, cursor)
+	page, err := c.service.GetFeedWithMode(requestCtx, userID, limit, cursor, mode)
 	if err != nil {
 		switch {
-		case errors.Is(err, services.ErrInvalidFeedLimit), errors.Is(err, services.ErrInvalidFeedCursor):
+		case errors.Is(err, services.ErrInvalidFeedLimit), errors.Is(err, services.ErrInvalidFeedCursor), errors.Is(err, services.ErrInvalidFeedMode):
 			ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		case errors.Is(err, services.ErrFeedSnapshotExpired):
 			ctx.JSON(http.StatusGone, gin.H{"error": err.Error()})
 		case errors.Is(err, services.ErrFeedSnapshotUnavailable):
 			ctx.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
 		default:
-			ctx.JSON(http.StatusInternalServerError, gin.H{
-				"error":   "no se pudo cargar el feed",
-				"detalle": err.Error(),
-			})
+			slog.Error("feed_request_failed", "user_id", userID, "error", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo cargar el feed"})
 		}
 		return
 	}
@@ -72,6 +72,7 @@ func (c *FeedController) GetMainFeed(ctx *gin.Context) {
 		page.Posts = []repositories.Post{}
 	}
 	ctx.JSON(http.StatusOK, gin.H{
+		"mode":        mode,
 		"limit":       limit,
 		"data":        page.Posts,
 		"next_cursor": page.NextCursor,

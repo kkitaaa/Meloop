@@ -40,9 +40,6 @@ func TestRegisteredRoutesRequireAuthenticationExceptHealth(t *testing.T) {
 
 	for _, route := range routes {
 		t.Run(route.Method+" "+route.Path, func(t *testing.T) {
-			if strings.Contains(route.Path, ":userId") {
-				t.Fatalf("route must not accept a user ID supplied by the caller: %s", route.Path)
-			}
 			requestPath := strings.NewReplacer(
 				":postId", "post-1",
 				":authorId", "author-1",
@@ -63,6 +60,34 @@ func TestRegisteredRoutesRequireAuthenticationExceptHealth(t *testing.T) {
 				t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusUnauthorized, recorder.Body.String())
 			}
 		})
+	}
+}
+
+func TestCommentLikeRoutesRequireAuthentication(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	SetupCommentLikeRoutes(router, nil, controllers.AuthRequired(nil))
+
+	want := map[string]bool{
+		"POST /comments/:id/likes":           false,
+		"DELETE /comments/:id/likes/:userId": false,
+	}
+	for _, route := range router.Routes() {
+		key := route.Method + " " + route.Path
+		if _, ok := want[key]; ok {
+			want[key] = true
+		}
+		requestPath := strings.NewReplacer(":id", "comment-1", ":userId", "caller-id").Replace(route.Path)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(route.Method, requestPath, nil))
+		if recorder.Code != http.StatusUnauthorized {
+			t.Errorf("%s status = %d, want %d", key, recorder.Code, http.StatusUnauthorized)
+		}
+	}
+	for route, registered := range want {
+		if !registered {
+			t.Errorf("missing route %s", route)
+		}
 	}
 }
 

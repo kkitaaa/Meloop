@@ -5,6 +5,8 @@ test-social:
 
 test-post:
 	bash services/post-service/check-coverage.sh
+test-ml:
+	cd ml-service && python -m pytest -c pytest.ini tests
 
 test-ml:
 	cd ml-service && python -m pytest -c pytest.ini tests

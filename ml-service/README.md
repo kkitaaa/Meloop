@@ -183,6 +183,149 @@ Petición:
 
 Respuesta ilustrativa de la implementación actual:
 
+```bash
+# macOS / Linux
+source .venv/bin/activate
+```
+
+Instalar dependencias de desarrollo (incluye las dependencias de ejecución):
+
+```bash
+python -m pip install --upgrade pip
+pip install -r requirements-dev.txt
+```
+
+Para ejecutar únicamente la API, basta con `pip install -r requirements.txt`.
+
+## Configuración
+
+El servicio no requiere credenciales de base de datos ni variables de conexión para generar recomendaciones: los perfiles, interacciones y candidatos se reciben en el cuerpo JSON de cada petición.
+
+| Variable | Obligatoria | Predeterminado | Descripción |
+| --- | --- | --- | --- |
+| `LOG_LEVEL` | No | `INFO` | Nivel del logger de la aplicación. Valores habituales: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`. |
+| `MELOOP_WEIGHTS__GENRES` | No | `0.35` | Peso de similitud por géneros. |
+| `MELOOP_WEIGHTS__ARTISTS` | No | `0.35` | Peso de similitud por artistas. |
+| `MELOOP_WEIGHTS__SONGS` | No | `0.15` | Peso de similitud por canciones. |
+| `MELOOP_WEIGHTS__INTERACTIONS` | No | `0.15` | Peso de similitud por interacciones. |
+
+Los pesos predeterminados se encuentran en `config/weights.yaml`. Se cargan al iniciar mediante Pydantic Settings y se validan: cada valor debe estar entre 0 y 1 y la suma debe ser 1.0. Las variables de entorno `MELOOP_WEIGHTS__*` tienen prioridad sobre el YAML. Una configuración inválida impide iniciar el servicio.
+
+La configuración de logging se realiza en `app/logging_config.py`. Un valor no reconocido utiliza `INFO` como nivel efectivo. El servicio escucha en el puerto indicado por el comando de Uvicorn (8001 en los comandos de este documento y en Docker Compose); el puerto no se lee desde una variable de entorno.
+
+Ejemplo de configuración:
+
+```yaml
+weights:
+  genres: 0.35
+  artists: 0.35
+  songs: 0.15
+  interactions: 0.15
+```
+
+También se pueden sobrescribir los valores mediante variables de entorno, por ejemplo `MELOOP_WEIGHTS__GENRES=0.50`, ajustando los otros pesos para conservar la suma total de 1.0.
+
+No se debe copiar al ML Service variables que pertenecen a otros microservicios o al archivo raíz `.env` si el código de este servicio no las consume.
+
+## Ejecución local
+
+Desde la carpeta `ml-service`, con el entorno virtual activo:
+
+```bash
+python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8001
+```
+
+Direcciones locales:
+
+- API: http://localhost:8001
+- Swagger UI: http://localhost:8001/docs
+- ReDoc: http://localhost:8001/redoc
+- Esquema OpenAPI dinámico: http://localhost:8001/openapi.json
+
+Comprobar disponibilidad:
+
+```bash
+curl http://localhost:8001/health
+curl -i http://localhost:8001/ready
+```
+
+En PowerShell también se puede usar `Invoke-RestMethod http://localhost:8001/health`.
+
+## Ejecución con Docker Compose
+
+Desde la raíz del repositorio:
+
+```bash
+docker compose up --build ml-service
+```
+
+El servicio queda disponible en http://localhost:8001. Para revisar logs:
+
+```bash
+docker compose logs -f ml-service
+```
+
+El contenedor utiliza el Dockerfile de `ml-service`, ejecuta Uvicorn en el puerto 8001 y define un healthcheck contra `/ready`. En la red interna de Compose, el servicio es accesible como `http://ml-service:8001`. El `recommendation-service` usa esa dirección mediante `ML_SERVICE_URL` configurada en el propio Compose; no es una variable que lea el proceso Python.
+
+## Endpoints
+
+Todos los endpoints usan JSON cuando reciben o devuelven un cuerpo. FastAPI valida las peticiones con Pydantic; los errores de validación se responden con HTTP 422.
+
+| Método | Ruta | Descripción | Respuestas principales |
+| --- | --- | --- | --- |
+| GET | `/` | Mensaje de bienvenida y ruta a la documentación. | 200 |
+| GET | `/health` | Comprueba que el proceso responde. | 200 |
+| GET | `/ready` | Comprueba que modelo y pipeline están inicializados. | 200, 503 |
+| POST | `/predict` | Endpoint de demostración con recomendaciones sintéticas basadas en ID e interacciones. | 200, 422 |
+| POST | `/recommendations/friends` | Ordena perfiles candidatos por similitud de preferencias. | 200, 422 |
+| POST | `/recommendations/music` | Ordena elementos del catálogo por similitud de contenido musical. | 200, 422 |
+
+### GET /health
+
+Respuesta 200:
+
+```json
+{
+  "status": "ok",
+  "service": "ml-service"
+}
+```
+
+Este endpoint indica que el proceso está vivo. No reemplaza la comprobación de preparación.
+
+### GET /ready
+
+Respuesta 200 cuando las instancias del modelo y del pipeline están inicializadas:
+
+```json
+{
+  "status": "ready",
+  "service": "ml-service",
+  "model_loaded": true,
+  "data_pipeline_loaded": true,
+  "model_version": "1.1.0"
+}
+```
+
+Si no están disponibles, responde HTTP 503 y `status: "not_ready"`. La versión se informa como `null` si el modelo no está cargado.
+
+### GET /
+
+Respuesta 200:
+
+```json
+{
+  "message": "Bienvenido al servicio de ML de Meloop",
+  "docs": "/docs"
+}
+```
+
+### POST /predict
+
+Este endpoint es demostrativo. Acepta `user_id`, `limit`, `type`, `preferences`, `profile`, `candidate_profiles` e `interactions`. Si se incluyen candidatos, delega en la comparación de perfiles; si no, genera IDs y puntuaciones sintéticas a partir del ID del usuario y del número de interacciones. No debe interpretarse como una recomendación de catálogo real ni como evidencia de entrenamiento de un modelo.
+
+Petición:
+
 ```json
 {
   "user_id": 42,
@@ -200,6 +343,36 @@ Respuesta ilustrativa de la implementación actual:
   ],
   "model": "profile_compatibility",
   "model_version": "1.0.0",
+  "interaction_count": 1
+}
+```
+
+  "limit": 2,
+  "interactions": [
+    { "type": "like", "target_id": 7 }
+  ]
+}
+```
+
+Respuesta ilustrativa de la implementación actual:
+
+```json
+{
+  "user_id": 42,
+  "recommendations": [
+    {
+      "item_id": 53,
+      "score": 0.91,
+      "reason": "Sugerencia adaptada a la actividad reciente del usuario"
+    },
+    {
+      "item_id": 54,
+      "score": 0.81,
+      "reason": "Sugerencia adaptada a la actividad reciente del usuario"
+    }
+  ],
+  "model": "profile_compatibility",
+  "model_version": "1.1.0",
   "interaction_count": 1
 }
 ```
@@ -250,7 +423,7 @@ Respuesta:
   "recommendations": [
     {
       "item_id": 7,
-      "score": 0.5,
+      "score": 1.0,
       "reason": "Ambos escuchan a Rock"
     },
     {
@@ -260,7 +433,7 @@ Respuesta:
     }
   ],
   "model": "profile_compatibility",
-  "model_version": "1.0.0",
+  "model_version": "1.1.0",
   "interaction_count": 0
 }
 ```
@@ -321,7 +494,7 @@ Respuesta:
     }
   ],
   "model": "music_content_similarity",
-  "model_version": "1.0.0",
+  "model_version": "1.1.0",
   "interaction_count": 0
 }
 ```
@@ -333,10 +506,10 @@ Si el usuario no tiene preferencias musicales suficientes, devuelve una lista va
 1. FastAPI valida la estructura de entrada mediante los modelos Pydantic.
 2. `UserPreferencesPipeline` normaliza texto (Unicode NFKC, espacios y minúsculas), elimina duplicados y genera matrices dispersas de características.
 3. Las características se representan con etiquetas como `genre:rock`, `artist:arctic monkeys` y `song:...`.
-4. `RecommendationModel` calcula similitud coseno y ordena los candidatos.
-5. El servicio devuelve IDs, puntuaciones, razones y la versión `1.0.0`.
+4. `RecommendationModel` calcula similitud coseno por categoría y combina los resultados con los pesos configurados.
+5. El servicio devuelve IDs, puntuaciones, razones y metadatos con `meta.weights_used` y `meta.model_version`.
 
-La ruta de música usa similitud de contenido. La ruta de amigos compara vectores de características del perfil. Aunque el modelo admite inyectar un `collaborative_scorer`, la instancia creada por la API no configura uno. Por tanto, no se debe describir el comportamiento actual como filtrado colaborativo activo, entrenamiento supervisado ni modelo entrenado sobre interacciones históricas. En `/predict`, las interacciones solo modifican la salida sintética y el contador; no entrenan el modelo.
+Los pesos se aplican tanto a recomendaciones musicales como a compatibilidad de perfiles. Las interacciones se comparan mediante pares de tipo y objetivo, por lo que los candidatos pueden incluir una lista opcional `interactions`. Una categoría solo participa cuando ambos perfiles contienen datos para compararla. Si ambos tienen datos pero no comparten características, su similitud para esa categoría es cero y el peso sí se incluye en el promedio. Si falta información en cualquiera de los dos perfiles, la categoría se excluye tanto del numerador como del denominador, porque la ausencia de datos no demuestra incompatibilidad. Las explicaciones musicales muestran únicamente preferencias compartidas y presentan las señales de interacción por separado. En `/predict` sin candidatos, la respuesta sigue siendo demostrativa y sus puntuaciones sintéticas no representan un ranking del modelo.
 
 El backend conserva la responsabilidad de obtener usuarios, aplicar reglas de negocio y seleccionar el catálogo elegible. El ML Service no consulta Supabase ni otros microservicios durante estas rutas.
 
@@ -396,15 +569,19 @@ ml-service/
 ├── app/
 │   ├── logging_config.py
 │   ├── main.py
+│   ├── settings.py
 │   ├── models/recommendation_model.py
 │   ├── schemas/recommendation_schema.py
 │   └── services/recommendation_service.py
+├── config/
+│   └── weights.yaml
 ├── data_processing/
 │   ├── pipeline.py
 │   └── source.py
 ├── scripts/
 │   └── export_openapi.py
 ├── tests/
+│   └── test_settings.py
 ├── Dockerfile
 ├── pyproject.toml
 ├── pytest.ini
