@@ -45,7 +45,7 @@ func loadDotEnvIfPresent(paths ...string) {
 			}
 			key := strings.TrimSpace(parts[0])
 			val := strings.Trim(strings.TrimSpace(parts[1]), `"'`)
-			if (strings.HasPrefix(key, "REDIS_") || key == "AUTH_SERVICE_URL" || key == "SOCIAL_SERVICE_URL" || key == "SOCIAL_SERVICE_INTERNAL_TOKEN" || key == "CHAT_SERVICE_URL" || key == "CHAT_SERVICE_INTERNAL_TOKEN") && os.Getenv(key) == "" {
+			if (strings.HasPrefix(key, "REDIS_") || key == "AUTH_SERVICE_URL" || key == "SOCIAL_SERVICE_URL" || key == "SOCIAL_SERVICE_INTERNAL_TOKEN" || key == "CHAT_SERVICE_URL" || key == "CHAT_SERVICE_INTERNAL_TOKEN" || key == "POST_SHARING_TIMEOUT") && os.Getenv(key) == "" {
 				_ = os.Setenv(key, val)
 			}
 		}
