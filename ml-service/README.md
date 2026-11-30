@@ -213,6 +213,31 @@ Los pesos predeterminados se encuentran en `config/weights.yaml`. Se cargan al i
 
 La configuración de logging se realiza en `app/logging_config.py`. Un valor no reconocido utiliza `INFO` como nivel efectivo. El servicio escucha en el puerto indicado por el comando de Uvicorn (8001 en los comandos de este documento y en Docker Compose); el puerto no se lee desde una variable de entorno.
 
+El backend envía los metadatos de canciones con like por separado en
+`liked_items`; este campo no depende de que una canción aparezca en el catálogo
+candidato. Sus géneros y artistas enriquecen el vector del usuario, y sus IDs se
+excluyen de los resultados. `catalog` contiene solo canciones candidatas. Las
+señales explícitas pesan 1.0; las características inferidas suman 0.5 por
+canción distinta marcada con like, hasta un máximo de 2.0 adicionales. El
+pipeline normaliza y deduplica las características antes de ponderarlas. Si no
+hay señales musicales, el servicio devuelve los primeros elementos disponibles
+del catálogo como recomendaciones de descubrimiento; si todos están marcados
+con like, devuelve una lista vacía.
+
+Ejemplo de petición:
+
+```json
+{
+  "user_id": "a0000000000000000000000000000001",
+  "limit": 2,
+  "profile": {"genres": ["rock"], "artists": ["Arctic Monkeys"], "songs": []},
+  "catalog": [
+    {"item_id": "spotify-track-101", "profile": {"genres": ["rock"], "artists": ["Arctic Monkeys"]}},
+    {"item_id": "spotify-track-102", "profile": {"genres": ["jazz"], "artists": ["Miles Davis"]}}
+  ]
+}
+```
+
 Ejemplo de configuración:
 
 ```yaml
@@ -235,12 +260,7 @@ Desde la carpeta `ml-service`, con el entorno virtual activo:
 python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8001
 ```
 
-Direcciones locales:
-
-- API: http://localhost:8001
-- Swagger UI: http://localhost:8001/docs
-- ReDoc: http://localhost:8001/redoc
-- Esquema OpenAPI dinámico: http://localhost:8001/openapi.json
+Direcciones locales: API `http://localhost:8001`, Swagger UI `/docs`, ReDoc `/redoc` y OpenAPI `/openapi.json`.
 
 Comprobar disponibilidad:
 
@@ -259,13 +279,7 @@ Desde la raíz del repositorio:
 docker compose up --build ml-service
 ```
 
-El servicio queda disponible en http://localhost:8001. Para revisar logs:
-
-```bash
-docker compose logs -f ml-service
-```
-
-El contenedor utiliza el Dockerfile de `ml-service`, ejecuta Uvicorn en el puerto 8001 y define un healthcheck contra `/ready`. En la red interna de Compose, el servicio es accesible como `http://ml-service:8001`. El `recommendation-service` usa esa dirección mediante `ML_SERVICE_URL` configurada en el propio Compose; no es una variable que lea el proceso Python.
+El servicio queda disponible en `http://localhost:8001`. Para revisar logs: `docker compose logs -f ml-service`. El contenedor ejecuta Uvicorn en el puerto 8001 y define un healthcheck contra `/ready`. En la red interna de Compose, el servicio es accesible como `http://ml-service:8001`. El `recommendation-service` usa esa dirección mediante `ML_SERVICE_URL` configurada en Compose; no es una variable que lea el proceso Python.
 
 ## Endpoints
 
@@ -290,8 +304,12 @@ Respuesta 200:
   "service": "ml-service"
 }
 ```
+}
+```
 
 Este endpoint indica que el proceso está vivo. No reemplaza la comprobación de preparación.
+
+Los campos `user_id`, `candidate_profiles[].user_id`, `catalog[].item_id` e `interactions[].target_id` son cadenas para conservar los IDs de Auth y los identificadores Spotify/PostgreSQL sin conversiones numéricas.
 
 ### GET /ready
 
@@ -348,9 +366,7 @@ Petición:
 ```
 
   "limit": 2,
-  "interactions": [
-    { "type": "like", "target_id": 7 }
-  ]
+  "interactions": [{"type": "like", "target_id": 7}]
 }
 ```
 
@@ -360,16 +376,8 @@ Respuesta ilustrativa de la implementación actual:
 {
   "user_id": 42,
   "recommendations": [
-    {
-      "item_id": 53,
-      "score": 0.91,
-      "reason": "Sugerencia adaptada a la actividad reciente del usuario"
-    },
-    {
-      "item_id": 54,
-      "score": 0.81,
-      "reason": "Sugerencia adaptada a la actividad reciente del usuario"
-    }
+    {"item_id": 53, "score": 0.91, "reason": "Sugerencia adaptada a la actividad reciente del usuario"},
+    {"item_id": 54, "score": 0.81, "reason": "Sugerencia adaptada a la actividad reciente del usuario"}
   ],
   "model": "profile_compatibility",
   "model_version": "1.1.0",
@@ -389,28 +397,10 @@ Petición:
 {
   "user_id": 42,
   "limit": 2,
-  "profile": {
-    "genres": ["rock"],
-    "artists": ["Arctic Monkeys"],
-    "songs": []
-  },
+  "profile": {"genres": ["rock"], "artists": ["Arctic Monkeys"], "songs": []},
   "candidate_profiles": [
-    {
-      "user_id": 7,
-      "profile": {
-        "genres": ["rock"],
-        "artists": ["Radiohead"],
-        "songs": []
-      }
-    },
-    {
-      "user_id": 8,
-      "profile": {
-        "genres": ["jazz"],
-        "artists": ["Miles Davis"],
-        "songs": []
-      }
-    }
+    {"user_id": 7, "profile": {"genres": ["rock"], "artists": ["Radiohead"], "songs": []}},
+    {"user_id": 8, "profile": {"genres": ["jazz"], "artists": ["Miles Davis"], "songs": []}}
   ]
 }
 ```
@@ -421,16 +411,8 @@ Respuesta:
 {
   "user_id": 42,
   "recommendations": [
-    {
-      "item_id": 7,
-      "score": 1.0,
-      "reason": "Ambos escuchan a Rock"
-    },
-    {
-      "item_id": 8,
-      "score": 0.0,
-      "reason": "No se encontraron preferencias musicales o sociales en común"
-    }
+    {"item_id": 7, "score": 1.0, "reason": "Ambos escuchan a Rock"},
+    {"item_id": 8, "score": 0.0, "reason": "No se encontraron preferencias musicales o sociales en común"}
   ],
   "model": "profile_compatibility",
   "model_version": "1.1.0",
@@ -442,7 +424,7 @@ La puntuación es similitud coseno expresada entre 0 y 1. Si el perfil del usuar
 
 ### POST /recommendations/music
 
-Ordena el catálogo proporcionado por el backend según la similitud coseno entre las preferencias del usuario y las características de cada elemento. El catálogo debe incluir al menos un elemento.
+Ordena el catálogo proporcionado por el backend según la similitud coseno entre las preferencias del usuario y las características de cada elemento. El campo `catalog` es obligatorio, pero puede estar vacío; si no hay candidatos, responde HTTP 200 con una lista vacía.
 
 Petición:
 
@@ -450,28 +432,10 @@ Petición:
 {
   "user_id": 42,
   "limit": 2,
-  "profile": {
-    "genres": ["rock"],
-    "artists": ["Arctic Monkeys"],
-    "songs": []
-  },
+  "profile": {"genres": ["rock"], "artists": ["Arctic Monkeys"], "songs": []},
   "catalog": [
-    {
-      "item_id": 101,
-      "profile": {
-        "genres": ["rock"],
-        "artists": ["Arctic Monkeys"],
-        "songs": []
-      }
-    },
-    {
-      "item_id": 102,
-      "profile": {
-        "genres": ["jazz"],
-        "artists": ["Miles Davis"],
-        "songs": []
-      }
-    }
+    {"item_id": 101, "profile": {"genres": ["rock"], "artists": ["Arctic Monkeys"], "songs": []}},
+    {"item_id": 102, "profile": {"genres": ["jazz"], "artists": ["Miles Davis"], "songs": []}}
   ]
 }
 ```
@@ -482,16 +446,8 @@ Respuesta:
 {
   "user_id": 42,
   "recommendations": [
-    {
-      "item_id": 101,
-      "score": 1.0,
-      "reason": "Coincide con tus preferencias: Arctic Monkeys, Rock"
-    },
-    {
-      "item_id": 102,
-      "score": 0.0,
-      "reason": "No se encontraron preferencias musicales en común"
-    }
+    {"item_id": 101, "score": 1.0, "reason": "Coincide con tus preferencias: Arctic Monkeys, Rock"},
+    {"item_id": 102, "score": 0.0, "reason": "No se encontraron preferencias musicales en común"}
   ],
   "model": "music_content_similarity",
   "model_version": "1.1.0",
@@ -499,7 +455,7 @@ Respuesta:
 }
 ```
 
-Si el usuario no tiene preferencias musicales suficientes, devuelve una lista vacía. La razón se construye con los géneros, artistas o canciones que coinciden.
+Si el usuario no tiene preferencias musicales suficientes y el catálogo contiene elementos, devuelve hasta `limit` canciones como sugerencias de descubrimiento. Si no hay candidatos, devuelve una lista vacía. La razón se construye con los géneros, artistas o canciones que coinciden.
 
 ## Cómo funciona el recomendador
 
@@ -599,7 +555,7 @@ ml-service/
 | PowerShell bloquea `Activate.ps1` | Política de ejecución de scripts. | Ejecuta `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` y vuelve a activar el entorno, o usa `.venv\Scripts\activate.bat` en CMD. |
 | Puerto 8001 ocupado | Otro proceso utiliza el puerto. | Identifica el proceso con `netstat -ano | findstr :8001` en Windows o `lsof -i :8001` en macOS/Linux; deténlo o utiliza otro puerto en Uvicorn. |
 | `/ready` responde 503 | El modelo o el pipeline no está inicializado. | Revisa el log de inicio y confirma que la aplicación puede importar sus dependencias. |
-| POST responde 422 | El JSON no cumple el esquema. | Revisa los campos requeridos, IDs positivos, `limit` entre 1 y 50 y que `catalog` no esté vacío para música. |
+| POST responde 422 | El JSON no cumple el esquema. | Revisa los campos requeridos, IDs como cadenas, `limit` entre 1 y 50 y que la petición de música incluya el campo `catalog`. |
 | Docker no publica el servicio | Contenedor detenido, build fallido o puerto ocupado. | Ejecuta `docker compose ps`, `docker compose logs ml-service` y `docker compose up --build ml-service`. |
 | `make test-ml` no se reconoce | GNU Make no está instalado o no está en PATH. | Usa el comando pytest de PowerShell indicado arriba o instala GNU Make. |
 

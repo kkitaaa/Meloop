@@ -367,6 +367,8 @@ services:
       - meloop-network
 
   minio-init:
+    profiles:
+      - storage-init
     image: quay.io/minio/mc:latest
     container_name: meloop-minio-init
     depends_on:

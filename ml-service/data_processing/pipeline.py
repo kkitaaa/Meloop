@@ -38,7 +38,12 @@ class UserPreferencesPipeline:
         "friend_ids": "friends",
     }
 
-    def transform(self, raw_data: Mapping[str, Any]) -> ProcessedUserPreferences:
+    def transform(
+        self,
+        raw_data: Mapping[str, Any],
+        *,
+        preference_weights: Mapping[str, float] | None = None,
+    ) -> ProcessedUserPreferences:
         if not isinstance(raw_data, Mapping):
             raise TypeError("raw_data debe ser un objeto JSON con preferencias del usuario")
 
@@ -68,6 +73,12 @@ class UserPreferencesPipeline:
             ]
         ]
         preference_matrix, preference_features = self._encode(preference_labels)
+        if preference_weights and preference_features:
+            weights = np.asarray(
+                [preference_weights.get(feature, 1.0) for feature in preference_features],
+                dtype=np.float32,
+            )
+            preference_matrix = preference_matrix.multiply(weights).tocsr()
 
         friend_labels = [[f"friend:{friend}" for friend in friends]]
         friend_matrix, friend_features = self._encode(friend_labels)
@@ -79,6 +90,33 @@ class UserPreferencesPipeline:
             friend_matrix=friend_matrix,
             friend_features=friend_features,
         )
+
+    @classmethod
+    def normalize_preference_features(cls, values: list[str]) -> set[str]:
+        normalized_features: set[str] = set()
+        for value in values:
+            if not isinstance(value, str):
+                continue
+            normalized_value = unicodedata.normalize("NFKC", value).strip()
+            prefix, separator, feature_value = normalized_value.partition(":")
+            normalized_prefix = prefix.strip().casefold()
+            if separator and normalized_prefix in {"genre", "artist", "song"}:
+                feature = cls._normalize_text(feature_value)
+                if feature:
+                    normalized_features.add(f"{normalized_prefix}:{feature}")
+                continue
+            feature = cls._normalize_text(normalized_value)
+            if feature:
+                normalized_features.add(feature)
+        return normalized_features
+
+    @classmethod
+    def normalize_feature_values(cls, prefix: str, values: list[str]) -> set[str]:
+        return {
+            f"{prefix}:{normalized}"
+            for value in values
+            if (normalized := cls._normalize_text(value)) is not None
+        }
 
     def _get_values(self, raw_data: Mapping[str, Any], field: str) -> list[Any]:
         for key, canonical_key in self._FIELD_ALIASES.items():
