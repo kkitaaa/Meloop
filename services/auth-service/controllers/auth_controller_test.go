@@ -17,7 +17,7 @@ import (
 
 type mockAuthService struct {
 	registerFunc                func(ctx context.Context, req *models.RegisterRequest) (*models.RegisterResponse, error)
-	loginFunc                   func(ctx context.Context, req *models.LoginRequest) (*models.LoginResponse, error)
+	loginFunc                   func(ctx context.Context, req *models.LoginRequest, clientIP string) (*models.LoginResponse, error)
 	logoutFunc                  func(ctx context.Context, token string) error
 	validateSessionFunc         func(ctx context.Context, token string) (*models.SessionUser, error)
 	getRoleByIDFunc             func(ctx context.Context, userID string) (string, error)
@@ -38,9 +38,9 @@ func (m *mockAuthService) Register(ctx context.Context, req *models.RegisterRequ
 	}, nil
 }
 
-func (m *mockAuthService) Login(ctx context.Context, req *models.LoginRequest) (*models.LoginResponse, error) {
+func (m *mockAuthService) Login(ctx context.Context, req *models.LoginRequest, clientIP string) (*models.LoginResponse, error) {
 	if m.loginFunc != nil {
-		return m.loginFunc(ctx, req)
+		return m.loginFunc(ctx, req, clientIP)
 	}
 	return &models.LoginResponse{
 		SessionToken: "mock-session-token-abc",
@@ -303,7 +303,7 @@ func TestLogin_HTTP_Success(t *testing.T) {
 	router := gin.New()
 
 	srv := &mockAuthService{
-		loginFunc: func(ctx context.Context, req *models.LoginRequest) (*models.LoginResponse, error) {
+		loginFunc: func(ctx context.Context, req *models.LoginRequest, clientIP string) (*models.LoginResponse, error) {
 			return &models.LoginResponse{
 				SessionToken: "valid-session-token",
 				ExpiresIn:    86400,
@@ -362,7 +362,7 @@ func TestLogin_HTTP_InvalidCredentials(t *testing.T) {
 	router := gin.New()
 
 	srv := &mockAuthService{
-		loginFunc: func(ctx context.Context, req *models.LoginRequest) (*models.LoginResponse, error) {
+		loginFunc: func(ctx context.Context, req *models.LoginRequest, clientIP string) (*models.LoginResponse, error) {
 			return nil, services.ErrInvalidCredentials
 		},
 	}

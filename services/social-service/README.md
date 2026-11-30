@@ -20,17 +20,17 @@ Microservicio encargado de la gestión de relaciones sociales en Meloop:
 - `DELETE /friends/:id`: Eliminar amigo.
 - `GET /friends/:id/profile`: Consultar perfil de amigo.
 - `POST /friends/blocks`: Bloquear a un usuario.
-- `DELETE /friends/blocks/:id`: Desbloquear a un usuario.
+- `GET /v1/social/me/blocked`: Lista propia de `id`, `username`, `avatar_url` (nullable) y `blocked_at`, de más reciente a más antiguo. Acepta `limit` (20 por defecto, máximo 50) y `cursor`; `next_cursor` vacío indica el fin.
+- `DELETE /v1/social/blocks/:id` (también `/friends/blocks/:id`): Elimina exclusivamente el bloqueo propio; 404 si no existe.
 - `GET /friends/validate-interaction`: Validar interacción bidireccional entre usuarios.
 - `GET /friends/suggestions`: Obtener sugerencias de amistad ordenadas por compatibilidad.
-- `POST /friends/blocks/exclude`: Excluir usuarios bloqueados para el usuario autenticado.
 
 ### Amigos en común
 - `GET /v1/social/users/:id/mutual-friends?limit=20&cursor=`: Consultar amigos en común.
 
 ### Endpoint Interno (`/internal`) - Comunicación entre Microservicios:
 - `POST /internal/blocks/exclude`:
-  Recibe `user_id` y `candidate_ids` en JSON.
+  Recibe `user_id` y `candidate_ids` en JSON. Requiere `Authorization: Bearer <SOCIAL_SERVICE_INTERNAL_TOKEN>`, que el cliente Go obtiene del entorno.
   Retorna `candidate_ids` (conservados) y `excluded_ids` (bloqueados).
 - `GET /internal/users/:id/friends/count`: Retorna `{ "count": n }` y requiere
   `Authorization: Bearer <SOCIAL_SERVICE_INTERNAL_TOKEN>`.

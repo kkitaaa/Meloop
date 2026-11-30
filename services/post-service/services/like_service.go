@@ -7,14 +7,25 @@ import (
 	"github.com/meloop/post-service/repositories"
 )
 
+type LikeEventPublisher func(userID, postID string) error
+
 type LikeService struct {
 	repository repositories.LikeRepository
 }
 
 func NewLikeService(repository repositories.LikeRepository) *LikeService {
-	return &LikeService{
-		repository: repository,
-	}
+	return &LikeService{repository: repository}
+}
+
+func NewLikeServiceWithPublishers(
+	repository repositories.LikeRepository,
+	publishLiked LikeEventPublisher,
+	publishUnliked LikeEventPublisher,
+) *LikeService {
+	// Event publication is handled by the transactional outbox in the repository.
+	_ = publishLiked
+	_ = publishUnliked
+	return NewLikeService(repository)
 }
 
 func (s *LikeService) AddLike(postID, userID string) (*models.Like, int, error) {

@@ -370,15 +370,19 @@ func TestRabbitMQIntegration_UnroutedAndRouted(t *testing.T) {
 		}
 	})
 
-	t.Run("FriendAccepted_SinBinding_NoRetornaError", func(t *testing.T) {
+	t.Run("FriendAccepted_SinBinding_RetornaError", func(t *testing.T) {
 		req := &models.FriendRequest{
 			ID:         "test-accepted-req",
 			SenderID:   "user-a",
 			ReceiverID: "user-b",
 		}
 		err := pub.PublishFriendAccepted(context.Background(), req)
-		if err != nil {
-			t.Fatalf("friend.accepted con mandatory=false no debe retornar error sin binding: %v", err)
+		if err == nil {
+			t.Fatal("friend.accepted con mandatory=true debe retornar error sin binding")
+		}
+		var unroutedErr *UnroutedEventError
+		if !errors.As(err, &unroutedErr) {
+			t.Fatalf("se esperaba UnroutedEventError, se obtuvo %T: %v", err, err)
 		}
 	})
 }

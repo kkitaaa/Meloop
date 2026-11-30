@@ -1,0 +1,6 @@
+{
+  "w1_recency": 0.35,
+  "w2_popularity": 0.25,
+  "w3_music_affinity": 0.25,
+  "w4_social_affinity": 0.15
+}

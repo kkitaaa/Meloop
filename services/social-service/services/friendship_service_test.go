@@ -36,6 +36,10 @@ type friendshipRepositoryFake struct {
 	blockedPairs      map[string]map[string]bool
 }
 
+func (f *friendshipRepositoryFake) ListBlocked(context.Context, string, int, *models.BlockCursor) (models.BlockPage, error) {
+	return models.BlockPage{}, nil
+}
+
 func (f *friendshipRepositoryFake) CreatePending(context.Context, string, string) (*models.FriendRequest, error) {
 	if f.createErr != nil {
 		return nil, f.createErr

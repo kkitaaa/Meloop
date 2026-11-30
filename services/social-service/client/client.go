@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -85,6 +86,9 @@ func (c *httpSocialClient) GetExcludedAndAllowed(ctx context.Context, userID str
 		return nil, nil, fmt.Errorf("%w: error creando petición: %v", ErrCommunicationFailed, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if token := strings.TrimSpace(os.Getenv("SOCIAL_SERVICE_INTERNAL_TOKEN")); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

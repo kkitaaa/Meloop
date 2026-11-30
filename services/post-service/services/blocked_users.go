@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
-	"time"
 )
 
 type BlockedUsersProvider interface {
@@ -18,19 +16,10 @@ type blockedCandidatesProvider interface {
 
 type SocialBlockedUsers struct {
 	social blockedCandidatesProvider
-	mu     sync.Mutex
-	cache  map[string]blockedCacheEntry
-}
-
-const blockedUsersCacheTTL = 60 * time.Second
-
-type blockedCacheEntry struct {
-	ids     []string
-	expires time.Time
 }
 
 func NewSocialBlockedUsers(social blockedCandidatesProvider) *SocialBlockedUsers {
-	return &SocialBlockedUsers{social: social, cache: make(map[string]blockedCacheEntry)}
+	return &SocialBlockedUsers{social: social}
 }
 
 func (s *SocialBlockedUsers) BlockedWith(ctx context.Context, userID string, candidateIDs []string) ([]string, error) {
@@ -39,21 +28,11 @@ func (s *SocialBlockedUsers) BlockedWith(ctx context.Context, userID string, can
 	}
 	candidateIDs = uniqueBlockedUserIDs(candidateIDs)
 	if len(candidateIDs) == 0 {
-		s.mu.Lock()
-		if cached, ok := s.cache[userID]; ok && time.Now().Before(cached.expires) {
-			ids := append([]string(nil), cached.ids...)
-			s.mu.Unlock()
-			return ids, nil
-		}
-		s.mu.Unlock()
 		blocked, err := s.social.GetBlockedCandidateIDs(ctx, userID, nil)
 		if err != nil {
 			return nil, fmt.Errorf("get blocked candidates from social-service: %w", err)
 		}
 		blocked = uniqueBlockedUserIDs(blocked)
-		s.mu.Lock()
-		s.cache[userID] = blockedCacheEntry{ids: append([]string(nil), blocked...), expires: time.Now().Add(blockedUsersCacheTTL)}
-		s.mu.Unlock()
 		return blocked, nil
 	}
 

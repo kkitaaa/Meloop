@@ -1,5 +1,24 @@
 package models
 
+import "time"
+
+type BlockedUser struct {
+	ID        string    `json:"id"`
+	Username  string    `json:"username"`
+	AvatarURL *string   `json:"avatar_url"`
+	BlockedAt time.Time `json:"blocked_at"`
+}
+
+type BlockCursor struct {
+	BlockedAt time.Time `json:"blocked_at"`
+	ID        string    `json:"id"`
+}
+
+type BlockPage struct {
+	Users []BlockedUser
+	Next  *BlockCursor
+}
+
 // Block representa el registro persistente de un bloqueo entre dos usuarios
 type Block struct {
 	BlockerID string `json:"id_usuario_bloqueador"`

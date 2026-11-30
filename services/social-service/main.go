@@ -50,13 +50,14 @@ func run() error {
 		messaging.RunOutbox(outboxCtx, publisher, repositories.NewOutboxRepository(dbPool))
 	}()
 	service := services.NewFriendshipService(repository, publisher, compatRepository)
-	controller := controllers.NewFriendshipController(service)
+	mediaResolver := client.NewMediaClient(cfg.MediaServiceURL, cfg.MediaServiceInternalToken)
+	controller := controllers.NewFriendshipController(service, mediaResolver)
 	authClient := client.NewAuthClient(cfg.AuthServiceURL)
 	router := gin.New()
 	router.Use(logging.GinMiddleware(logger))
 	router.Use(httpresponse.GinRecoveryWithLogger(logger))
 	routes.SetupRoutes(router, controller, authClient)
-	routes.SetupInternalCountRoutes(router, controller, cfg.InternalServiceToken)
+	routes.SetupInternalRoutes(router, controller, cfg.InternalServiceToken)
 
 	logger.Info("service_listening", "port", cfg.Port)
 	server := &http.Server{
