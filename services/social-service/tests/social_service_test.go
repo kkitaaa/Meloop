@@ -29,6 +29,9 @@ type recordingBlockPublisher struct {
 func (p *recordingBlockPublisher) PublishFriendAccepted(context.Context, *models.FriendRequest) error {
 	return nil
 }
+func (p *recordingBlockPublisher) PublishFriendRequested(context.Context, *models.FriendRequest) error {
+	return nil
+}
 
 func (p *recordingBlockPublisher) PublishFriendRequestCancelled(_ context.Context, request *models.FriendRequest) error {
 	p.requests = append(p.requests, *request)
@@ -368,6 +371,11 @@ func TestFriendRequestsPersistAndProcessTextIDsThroughHTTP(t *testing.T) {
 	))
 	require.Equal(t, string(accepted.ID), storedID)
 	require.Equal(t, models.FriendshipPending, storedStatus)
+	var outboxRoutingKey string
+	require.NoError(t, f.pool.QueryRow(context.Background(), `
+		SELECT routing_key FROM event_outbox
+		WHERE payload->>'request_id' = $1 AND routing_key = 'friend.requested'`, string(accepted.ID)).Scan(&outboxRoutingKey))
+	require.Equal(t, "friend.requested", outboxRoutingKey)
 
 	var sent []models.FriendRequest
 	response := doRequest(http.MethodGet, "/friends/requests/sent", f.userIDs[0], "")
@@ -394,6 +402,10 @@ func TestFriendRequestsPersistAndProcessTextIDsThroughHTTP(t *testing.T) {
 	require.NoError(t, f.pool.QueryRow(context.Background(), `
 		SELECT estado FROM amistad WHERE id_amistad = $1`, string(accepted.ID)).Scan(&storedStatus))
 	require.Equal(t, models.FriendshipAccepted, storedStatus)
+	require.NoError(t, f.pool.QueryRow(context.Background(), `
+		SELECT routing_key FROM event_outbox
+		WHERE payload->>'request_id' = $1 AND routing_key = 'friend.accepted'`, string(accepted.ID)).Scan(&outboxRoutingKey))
+	require.Equal(t, "friend.accepted", outboxRoutingKey)
 	var acceptedAt time.Time
 	require.NoError(t, f.pool.QueryRow(context.Background(), `
 		SELECT fecha_amistad FROM amistad WHERE id_amistad = $1`, string(accepted.ID)).Scan(&acceptedAt))

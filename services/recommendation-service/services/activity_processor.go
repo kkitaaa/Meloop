@@ -56,13 +56,86 @@ func (processor *ActivityProcessor) ProcessActivity(ctx context.Context, routing
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return &InvalidActivityError{reason: fmt.Sprintf("decode activity event: %v", err)}
 	}
-	userID := firstIdentifier(payload, "userId", "user_id", "actorId", "actor_id", "authorId", "author_id", "creatorId", "creator_id", "id_usuario")
-	postID := firstIdentifier(payload, "postId", "post_id", "publicationId", "publication_id", "id_publicacion", "target_id")
+	userID := firstIdentifier(payload,
+		"liker_id",
+		"userId",
+		"user_id",
+		"actorId",
+		"actor_id",
+		"authorId",
+		"author_id",
+		"creatorId",
+		"creator_id",
+		"id_usuario",
+	)
+	postID := firstIdentifier(
+		payload,
+		"postId",
+		"post_id",
+		"publicationId",
+		"publication_id",
+		"id_publicacion",
+	)
+
+	targetType := strings.ToLower(firstIdentifier(
+		payload,
+		"target_type",
+		"targetType",
+	))
+
+	targetID := firstIdentifier(
+		payload,
+		"target_id",
+		"targetId",
+	)
+
+	if routingKey == "like.created" && targetType != "" {
+		switch targetType {
+		case "post":
+			postID = targetID
+
+		case "comment":
+			if !validDatabaseIdentifier(targetID) {
+				return &InvalidActivityError{
+					reason: "comment like event must contain a valid comment identifier",
+				}
+			}
+
+			parentPostID, err := processor.activities.ResolveCommentPostID(
+				ctx,
+				targetID,
+			)
+			if err != nil {
+				if errors.Is(err, repositories.ErrCommentNotFound) {
+					return &InvalidActivityError{
+						reason: fmt.Sprintf("comment target %q does not exist", targetID),
+					}
+				}
+
+				return fmt.Errorf("resolve parent publication for comment like: %w", err)
+			}
+
+			postID = parentPostID
+
+		default:
+			return &InvalidActivityError{
+				reason: fmt.Sprintf("unsupported like target type %q", targetType),
+			}
+		}
+	} else if postID == "" {
+		// Compatibilidad con eventos anteriores que utilizaban target_id
+		// sin especificar target_type.
+		postID = targetID
+	}
+
 	if postID == "" && routingKey == "post.created" {
 		postID = firstIdentifier(payload, "id")
 	}
+
 	if !validDatabaseIdentifier(userID) || !validDatabaseIdentifier(postID) {
-		return &InvalidActivityError{reason: "activity event must contain valid user and post identifiers"}
+		return &InvalidActivityError{
+			reason: "activity event must contain valid user and post identifiers",
+		}
 	}
 
 	eventID := strings.TrimSpace(messageID)

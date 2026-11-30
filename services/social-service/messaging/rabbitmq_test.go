@@ -13,19 +13,20 @@ import (
 )
 
 type mockChannel struct {
-	declaredExchange string
-	declaredKind     string
-	publishedKey     string
-	publishedMand    bool
-	publishedMsg     amqp.Publishing
-	notifyReturnChan chan amqp.Return
-	notifyRegistered bool
-	returnOnClose    *amqp.Return
-	callOrder        []string
-	closeCalled      bool
-	publishErr       error
-	exchangeErr      error
-	closeErr         error
+	declaredExchange  string
+	declaredKind      string
+	publishedKey      string
+	publishedMand     bool
+	publishedMsg      amqp.Publishing
+	notifyReturnChan  chan amqp.Return
+	notifyConfirmChan chan amqp.Confirmation
+	notifyRegistered  bool
+	returnOnClose     *amqp.Return
+	callOrder         []string
+	closeCalled       bool
+	publishErr        error
+	exchangeErr       error
+	closeErr          error
 }
 
 func (m *mockChannel) ExchangeDeclare(name, kind string, durable, autoDelete, internal, noWait bool, args amqp.Table) error {
@@ -42,11 +43,25 @@ func (m *mockChannel) NotifyReturn(c chan amqp.Return) chan amqp.Return {
 	return c
 }
 
+func (m *mockChannel) Confirm(bool) error {
+	m.callOrder = append(m.callOrder, "Confirm")
+	return nil
+}
+
+func (m *mockChannel) NotifyPublish(c chan amqp.Confirmation) chan amqp.Confirmation {
+	m.callOrder = append(m.callOrder, "NotifyPublish")
+	m.notifyConfirmChan = c
+	return c
+}
+
 func (m *mockChannel) Publish(exchange, key string, mandatory, immediate bool, msg amqp.Publishing) error {
 	m.callOrder = append(m.callOrder, "Publish")
 	m.publishedKey = key
 	m.publishedMand = mandatory
 	m.publishedMsg = msg
+	if m.notifyConfirmChan != nil {
+		m.notifyConfirmChan <- amqp.Confirmation{Ack: true}
+	}
 	return m.publishErr
 }
 
@@ -216,7 +231,7 @@ func TestPublishFriendRequestCancelled_ValidPublication(t *testing.T) {
 	}
 }
 
-func TestPublishFriendAccepted_PreservesMandatoryFalse(t *testing.T) {
+func TestPublishFriendAccepted_RequiresRouting(t *testing.T) {
 	ch := &mockChannel{}
 	conn := &mockConnection{channel: ch}
 	pub := newPublisherWithDialer("amqp://dummy", func(string) (amqpConnection, error) {
@@ -234,14 +249,14 @@ func TestPublishFriendAccepted_PreservesMandatoryFalse(t *testing.T) {
 		t.Fatalf("no se esperaba error: %v", err)
 	}
 
-	if ch.publishedMand {
-		t.Error("se esperaba mandatory=false para friend.accepted")
+	if !ch.publishedMand {
+		t.Error("se esperaba mandatory=true para friend.accepted")
 	}
 	if ch.publishedKey != "friend.accepted" {
 		t.Errorf("published key = %q, se esperaba 'friend.accepted'", ch.publishedKey)
 	}
-	if ch.notifyRegistered {
-		t.Error("no se debe registrar NotifyReturn para friend.accepted")
+	if !ch.notifyRegistered {
+		t.Error("se debe registrar NotifyReturn para friend.accepted")
 	}
 }
 
@@ -355,15 +370,19 @@ func TestRabbitMQIntegration_UnroutedAndRouted(t *testing.T) {
 		}
 	})
 
-	t.Run("FriendAccepted_SinBinding_NoRetornaError", func(t *testing.T) {
+	t.Run("FriendAccepted_SinBinding_RetornaError", func(t *testing.T) {
 		req := &models.FriendRequest{
 			ID:         "test-accepted-req",
 			SenderID:   "user-a",
 			ReceiverID: "user-b",
 		}
 		err := pub.PublishFriendAccepted(context.Background(), req)
-		if err != nil {
-			t.Fatalf("friend.accepted con mandatory=false no debe retornar error sin binding: %v", err)
+		if err == nil {
+			t.Fatal("friend.accepted con mandatory=true debe retornar error sin binding")
+		}
+		var unroutedErr *UnroutedEventError
+		if !errors.As(err, &unroutedErr) {
+			t.Fatalf("se esperaba UnroutedEventError, se obtuvo %T: %v", err, err)
 		}
 	})
 }

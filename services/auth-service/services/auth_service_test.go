@@ -21,6 +21,7 @@ type mockUserRepository struct {
 	getByIDFunc         func(ctx context.Context, id string) (*models.Usuario, error)
 	getByUsernameFunc   func(ctx context.Context, username string) (*models.Usuario, error)
 	getByEmailFunc      func(ctx context.Context, email string) (*models.Usuario, error)
+	getRoleByIDFunc     func(ctx context.Context, id string) (string, error)
 	createFunc          func(ctx context.Context, user *models.Usuario) error
 	updatePasswordFunc  func(ctx context.Context, id string, passwordHash string) error
 	updateLastLoginFunc func(ctx context.Context, id string) error
@@ -60,6 +61,18 @@ func (m *mockUserRepository) GetByEmail(ctx context.Context, email string) (*mod
 		}
 	}
 	return nil, nil
+}
+
+func (m *mockUserRepository) GetRoleByID(ctx context.Context, id string) (string, error) {
+	if m.getRoleByIDFunc != nil {
+		return m.getRoleByIDFunc(ctx, id)
+	}
+	for _, u := range m.users {
+		if u.IDUsuario == id {
+			return "usuario", nil
+		}
+	}
+	return "", repositories.ErrUserNotFound
 }
 
 func (m *mockUserRepository) Create(ctx context.Context, user *models.Usuario) error {
@@ -204,6 +217,32 @@ func (m *mockEmailService) SendPasswordRecoveryEmail(ctx context.Context, toEmai
 	return nil
 }
 
+type mockLoginAttemptRepository struct{}
+
+func (*mockLoginAttemptRepository) CheckBlocks(
+	context.Context,
+	string,
+	string,
+) (*repositories.LoginAttemptDecision, error) {
+	return &repositories.LoginAttemptDecision{}, nil
+}
+
+func (*mockLoginAttemptRepository) RecordFailure(
+	context.Context,
+	string,
+	string,
+) (*repositories.LoginAttemptDecision, error) {
+	return &repositories.LoginAttemptDecision{}, nil
+}
+
+func (*mockLoginAttemptRepository) FinalizeLogin(
+	context.Context,
+	string,
+	string,
+) (*repositories.LoginAttemptDecision, error) {
+	return &repositories.LoginAttemptDecision{}, nil
+}
+
 func createTestAuthService(
 	cfg *config.Config,
 	repo repositories.UserRepository,
@@ -217,7 +256,14 @@ func createTestAuthService(
 	if emailService == nil {
 		emailService = &mockEmailService{}
 	}
-	return services.NewAuthService(cfg, repo, sessionRepo, recoveryRepo, emailService)
+	return services.NewAuthService(
+		cfg,
+		repo,
+		sessionRepo,
+		recoveryRepo,
+		emailService,
+		&mockLoginAttemptRepository{},
+	)
 }
 
 func TestRegister_Success(t *testing.T) {
@@ -564,7 +610,7 @@ func TestLogin_Success(t *testing.T) {
 		Password: "meloop123",
 	}
 
-	res, err := srv.Login(context.Background(), req)
+	res, err := srv.Login(context.Background(), req, "203.0.113.10")
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -615,7 +661,7 @@ func TestLogin_InvalidCredentials(t *testing.T) {
 		Email:    "wrong@meloop.com",
 		Password: "meloop123",
 	}
-	_, err := srv.Login(context.Background(), req1)
+	_, err := srv.Login(context.Background(), req1, "203.0.113.11")
 	if !errors.Is(err, services.ErrInvalidCredentials) {
 		t.Errorf("expected ErrInvalidCredentials for non-existent email, got %v", err)
 	}
@@ -625,7 +671,7 @@ func TestLogin_InvalidCredentials(t *testing.T) {
 		Email:    "alan@meloop.com",
 		Password: "wrongpassword",
 	}
-	_, err = srv.Login(context.Background(), req2)
+	_, err = srv.Login(context.Background(), req2, "203.0.113.11")
 	if !errors.Is(err, services.ErrInvalidCredentials) {
 		t.Errorf("expected ErrInvalidCredentials for incorrect password, got %v", err)
 	}

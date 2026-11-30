@@ -1,8 +1,8 @@
 # Meloop en Kubernetes local
 
-Este entorno de desarrollo ejecuta el API Gateway Go, el servicio de autenticación, el servicio de recomendaciones, ML y Redis. El Gateway es el punto de entrada HTTP de Flutter y enruta `/auth/*` a `auth-service`; las rutas de otros microservicios solo estarán disponibles cuando esos servicios también estén desplegados.
+Este entorno de desarrollo ejecuta el API Gateway Go, autenticación, búsqueda de publicaciones y catálogo musical, recomendaciones, ML y Redis. El Gateway es el punto de entrada HTTP de Flutter; las búsquedas requieren una `DATABASE_URL` válida para `post-service` y `music-service`.
 
-La aplicación actual usa Supabase/Postgres como base de datos. No se crea un PostgreSQL paralelo: el servicio de recomendaciones acepta `DATABASE_URL` opcional para conectarse a una base compatible externa. Sin esa variable, la API funciona sin persistir perfiles ni consumir eventos.
+La aplicación usa Supabase/Postgres como base de datos. No se crea un PostgreSQL paralelo: `music-service` requiere `DATABASE_URL` y recommendation lo acepta para habilitar perfiles y consumo de eventos.
 
 ## Requisitos
 
@@ -33,22 +33,27 @@ Los contextos Go deben ser la raíz del repositorio porque sus módulos importan
 docker build -t meloop-api-gateway:dev -f services\api-gateway\Dockerfile .
 docker build -t meloop-auth-service:dev -f services\auth-service\Dockerfile .
 docker build -t meloop-recommendation-service:dev -f services\recommendation-service\Dockerfile .
+docker build -t meloop-music-service:dev -f services\music-service\Dockerfile .
+docker build -t meloop-post-service:dev -f services\post-service\Dockerfile .
 docker build -t meloop-ml-service:dev .\ml-service
 
-kind load docker-image meloop-api-gateway:dev meloop-auth-service:dev meloop-recommendation-service:dev meloop-ml-service:dev --name meloop
+kind load docker-image meloop-api-gateway:dev meloop-auth-service:dev meloop-recommendation-service:dev meloop-music-service:dev meloop-post-service:dev meloop-ml-service:dev --name meloop
 ```
 
 ## Desplegar y comprobar
 
 El Namespace debe estar activo antes de crear los recursos que viven en él.
-Créalo primero y espera a que Kubernetes lo registre. Auth requiere una base PostgreSQL/Supabase existente con el esquema del servicio; no se versionan credenciales. Carga la URL de conexión desde tu gestor de secretos antes de desplegar:
+Créalo primero y espera a que Kubernetes lo registre. Auth, búsqueda de publicaciones y catálogo musical requieren una base PostgreSQL/Supabase existente con las migraciones del repositorio; no se versionan credenciales. Carga la URL y `SOCIAL_SERVICE_INTERNAL_TOKEN` desde tu gestor de secretos antes de desplegar; usa el mismo token en social-service:
 
 ```powershell
 kubectl apply -f .\k8s\namespace.yaml
 kubectl wait --for=jsonpath='{.status.phase}'=Active namespace/meloop --timeout=60s
 $env:DATABASE_URL = "<URL_DE_CONEXION>"
-kubectl create secret generic meloop-secrets -n meloop --from-literal=DATABASE_URL="$env:DATABASE_URL" --dry-run=client -o yaml | kubectl apply -f -
+if (-not $env:SOCIAL_SERVICE_INTERNAL_TOKEN) { throw 'Carga SOCIAL_SERVICE_INTERNAL_TOKEN desde tu gestor de secretos.' }
+kubectl create secret generic meloop-secrets -n meloop --from-literal=DATABASE_URL="$env:DATABASE_URL" --from-literal=SOCIAL_SERVICE_INTERNAL_TOKEN="$env:SOCIAL_SERVICE_INTERNAL_TOKEN" --dry-run=client -o yaml | kubectl apply -f -
 Remove-Item Env:DATABASE_URL
+Remove-Item Env:SOCIAL_SERVICE_INTERNAL_TOKEN
+
 $manifests = @(
   '.\k8s\configmap.yaml',
   '.\k8s\redis-service.yaml',
@@ -57,6 +62,8 @@ $manifests = @(
   '.\k8s\ml-deployment.yaml',
   '.\k8s\recommendation-service.yaml',
   '.\k8s\recommendation-deployment.yaml',
+  '.\k8s\music-service.yaml',
+  '.\k8s\post-service.yaml',
   '.\k8s\auth-service.yaml',
   '.\k8s\backend-service.yaml',
   '.\k8s\backend-deployment.yaml',
@@ -70,7 +77,7 @@ kubectl get pods -n meloop -w
 kubectl get services,ingress,pvc -n meloop
 ```
 
-El Secret también se usa para la conexión de recomendaciones si ese servicio la requiere. No apliques `secret.yaml`: es una plantilla vacía y no debe reemplazar el Secret creado con credenciales.
+El Secret también provee la conexión requerida por `post-service` y `music-service` y, si corresponde, por recommendation. Puedes agregar `SPOTIFY_CLIENT_ID` y `SPOTIFY_CLIENT_SECRET` al mismo Secret para habilitar la integración Spotify; son opcionales para buscar el catálogo local. No apliques `secret.yaml`: es una plantilla vacía y no debe reemplazar el Secret creado con credenciales.
 No apliques todos los YAML indiscriminadamente: `gamification.yaml`, `media.yaml` y `minio.yaml` son opcionales y requieren que configures primero sus Secrets y dependencias.
 
 Prueba el Ingress agregando `127.0.0.1 meloop.local` al archivo `hosts` de Windows (`C:\Windows\System32\drivers\etc\hosts`) y ejecuta:
@@ -123,4 +130,4 @@ Los Deployments recrean los Pods eliminados. Redis usa un PVC de 1 GiB; comprueb
 
 ## Imágenes de CI
 
-El workflow `.github/workflows/k8s-images.yml` construye las tres imágenes en cada push a `main` y las publica en GHCR con etiquetas `latest` y el SHA del commit. El flujo local anterior usa imágenes `:dev` para evitar requerir un registry.
+El workflow `.github/workflows/k8s-images.yml` construye las imágenes de Gateway, recommendation, notification, music, post, test y ML en cada push a `main` y las publica en GHCR con etiquetas `latest` y el SHA del commit. El flujo local anterior usa imágenes `:dev` para evitar requerir un registry.

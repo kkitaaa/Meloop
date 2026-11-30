@@ -17,6 +17,10 @@ class UserProfile(BaseModel):
 class CandidateProfile(BaseModel):
     user_id: str = Field(..., min_length=1, max_length=64)
     profile: UserProfile = Field(default_factory=UserProfile)
+    interactions: list[Interaction] = Field(
+        default_factory=list,
+        description="Interacciones recientes asociadas al perfil candidato.",
+    )
 
 
 class RecommendationRequest(BaseModel):
@@ -35,13 +39,17 @@ class RecommendationRequest(BaseModel):
     )
     interactions: list[Interaction] = Field(
         default_factory=list,
-        description="Interacciones recientes que pueden cambiar las sugerencias.",
+        description="Interacciones recientes del usuario.",
     )
 
 
 class MusicCatalogItem(BaseModel):
     item_id: str = Field(..., min_length=1, max_length=128)
     profile: UserProfile = Field(default_factory=UserProfile)
+    interactions: list[Interaction] = Field(
+        default_factory=list,
+        description="Señales de interacción asociadas al elemento del catálogo.",
+    )
 
 
 class MusicRecommendationRequest(BaseModel):
@@ -67,12 +75,18 @@ class RecommendationItem(BaseModel):
     reason: str
 
 
+class RecommendationMeta(BaseModel):
+    weights_used: dict[str, float]
+    model_version: str
+
+
 class RecommendationResponse(BaseModel):
     user_id: str
     recommendations: list[RecommendationItem]
     model: str
     model_version: str
     interaction_count: int
+    meta: RecommendationMeta
 
 
 class HealthResponse(BaseModel):

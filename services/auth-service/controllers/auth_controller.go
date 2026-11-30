@@ -1,13 +1,23 @@
 package controllers
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"math"
+	"net"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/auth-service/models"
 	"github.com/meloop/auth-service/services"
+	"github.com/meloop/services/common/authz"
 	"github.com/meloop/services/common/httpresponse"
+	"github.com/meloop/services/common/security"
 )
 
 type AuthController struct {
@@ -67,6 +77,45 @@ func httpcallFieldIssue(err *services.ValidationError) string {
 
 const httpcallValidation = httpresponse.ErrValidation
 
+// clientIPFromRequest solo acepta X-Client-IP cuando lleva una firma HMAC válida
+// calculada con el secreto compartido con el Gateway. Sin secreto o con firma
+// inválida se usa la IP peer: una cabecera aportada por un cliente nunca se
+// considera confiable, aunque Auth Service esté expuesto directamente.
+func clientIPFromRequest(c *gin.Context) string {
+	secret, err := security.LoadInternalGatewayToken()
+	if err != nil {
+		secret = ""
+	}
+	value := strings.TrimSpace(c.GetHeader("X-Client-IP"))
+	if secret != "" && value != "" {
+		expected := signClientIP(secret, value)
+		if hmac.Equal([]byte(c.GetHeader("X-Client-IP-Signature")), []byte(expected)) {
+			if parsed := net.ParseIP(value); parsed != nil {
+				return parsed.String()
+			}
+		}
+	}
+	host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+	if err == nil {
+		return host
+	}
+	return strings.TrimSpace(c.Request.RemoteAddr)
+}
+
+func signClientIP(secret, clientIP string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(clientIP))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func setRetryAfterHeader(c *gin.Context, retryAfter time.Duration) {
+	seconds := int(math.Ceil(retryAfter.Seconds()))
+	if seconds < 1 {
+		seconds = 1
+	}
+	c.Header("Retry-After", strconv.Itoa(seconds))
+}
+
 func (ctrl *AuthController) Login(c *gin.Context) {
 	var req models.LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -74,7 +123,7 @@ func (ctrl *AuthController) Login(c *gin.Context) {
 		return
 	}
 
-	res, err := ctrl.authService.Login(c.Request.Context(), &req)
+	res, err := ctrl.authService.Login(c.Request.Context(), &req, clientIPFromRequest(c))
 	if err != nil {
 		var valErr *services.ValidationError
 		if errors.As(err, &valErr) {
@@ -98,15 +147,31 @@ func (ctrl *AuthController) Login(c *gin.Context) {
 			return
 		}
 
-		if errors.Is(err, services.ErrTooManyAttempts) {
+		var tooMany *services.TooManyAttemptsError
+		if errors.As(err, &tooMany) {
+			setRetryAfterHeader(c, tooMany.RetryAfter)
+		} else if errors.Is(err, services.ErrTooManyAttempts) {
+			setRetryAfterHeader(c, 15*time.Minute)
+		}
+		if errors.As(err, &tooMany) || errors.Is(err, services.ErrTooManyAttempts) {
 			httpresponse.ErrorWithDetailsGin(
 				c,
 				http.StatusTooManyRequests,
 				"TOO_MANY_REQUESTS",
-				"Demasiados intentos fallidos de inicio de sesión. Cuenta bloqueada temporalmente.",
+				"Demasiados intentos fallidos de inicio de sesión. Cuenta o dirección IP bloqueadas temporalmente.",
 				map[string]string{
 					"issue": "too_many_attempts",
 				},
+			)
+			return
+		}
+
+		if errors.Is(err, services.ErrLimiterUnavailable) {
+			httpresponse.ErrorGin(
+				c,
+				http.StatusServiceUnavailable,
+				"SERVICE_UNAVAILABLE",
+				"Servicio de autenticación no disponible temporalmente",
 			)
 			return
 		}
@@ -141,14 +206,47 @@ func (ctrl *AuthController) Logout(c *gin.Context) {
 
 // Validate handles GET /auth/validate
 func (ctrl *AuthController) Validate(c *gin.Context) {
-	user, exists := c.Get("user")
+	userValue, exists := c.Get("user")
 	if !exists {
 		httpresponse.UnauthorizedGin(c, "No se encontró sesión activa")
 		return
 	}
+	user, ok := userValue.(*models.SessionUser)
+	if !ok || user == nil {
+		httpresponse.UnauthorizedGin(c, "No se encontró sesión activa")
+		return
+	}
 
-	httpcall := httpresponse.SuccessGin
-	httpcall(c, http.StatusOK, user)
+	rawRole, err := ctrl.authService.GetRoleByID(c.Request.Context(), user.ID)
+	if err != nil {
+		if errors.Is(err, services.ErrAccountSuspended) {
+			httpresponse.ForbiddenGin(c, "Cuenta suspendida")
+			return
+		}
+		if errors.Is(err, services.ErrUserNotFound) {
+			httpresponse.UnauthorizedGin(c, "Sesión inválida o expirada")
+			return
+		}
+		httpresponse.ErrorGin(
+			c,
+			http.StatusServiceUnavailable,
+			"DATABASE_UNAVAILABLE",
+			"Servicio de usuarios no disponible",
+		)
+		return
+	}
+
+	role, valid := authz.NormalizeRole(rawRole)
+	if !valid {
+		role = ""
+	}
+
+	httpresponse.SuccessGin(c, http.StatusOK, models.ValidateResponse{
+		ID:       user.ID,
+		Username: user.Username,
+		Email:    user.Email,
+		Role:     role,
+	})
 }
 
 func (ctrl *AuthController) Refresh(c *gin.Context) {

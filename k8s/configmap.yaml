@@ -14,5 +14,16 @@ data:
   RECOMMENDATION_SERVICE_URL: http://recommendation-service:8087
   GAMIFICATION_SERVICE_URL: http://gamification-service:8089
   MEDIA_SERVICE_URL: http://media-service:8085
+  MUSIC_SERVICE_URL: http://music-service:8091
+  POST_SERVICE_URL: http://post-service:8084
   ML_SERVICE_URL: http://ml-service:8001
   REDIS_URL: redis://redis:6379
+  # Límite de intentos fallidos de login (auth-service).
+  AUTH_LOGIN_MAX_ACCOUNT_FAILURES: "5"
+  AUTH_LOGIN_MAX_IP_FAILURES: "20"
+  AUTH_LOGIN_WINDOW_MINUTES: "15"
+  AUTH_LOGIN_BLOCK_MINUTES: "15"
+  # Solo loopback por defecto: no aceptar X-Forwarded-For aportada por clientes.
+  # Antes de desplegar, verificar la CIDR real de los pods del Ingress y fijarla
+  # con kubectl set env en el Deployment del Gateway. No se asume CIDR del clúster.
+  TRUSTED_PROXIES: "127.0.0.1,::1"

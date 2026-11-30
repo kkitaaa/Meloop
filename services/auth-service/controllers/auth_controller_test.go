@@ -17,9 +17,10 @@ import (
 
 type mockAuthService struct {
 	registerFunc                func(ctx context.Context, req *models.RegisterRequest) (*models.RegisterResponse, error)
-	loginFunc                   func(ctx context.Context, req *models.LoginRequest) (*models.LoginResponse, error)
+	loginFunc                   func(ctx context.Context, req *models.LoginRequest, clientIP string) (*models.LoginResponse, error)
 	logoutFunc                  func(ctx context.Context, token string) error
 	validateSessionFunc         func(ctx context.Context, token string) (*models.SessionUser, error)
+	getRoleByIDFunc             func(ctx context.Context, userID string) (string, error)
 	refreshSessionFunc          func(ctx context.Context, token string) (*models.LoginResponse, error)
 	changePasswordFunc          func(ctx context.Context, userID string, req *models.ChangePasswordRequest) error
 	requestPasswordRecoveryFunc func(ctx context.Context, req *models.PasswordRecoveryRequest) error
@@ -37,9 +38,9 @@ func (m *mockAuthService) Register(ctx context.Context, req *models.RegisterRequ
 	}, nil
 }
 
-func (m *mockAuthService) Login(ctx context.Context, req *models.LoginRequest) (*models.LoginResponse, error) {
+func (m *mockAuthService) Login(ctx context.Context, req *models.LoginRequest, clientIP string) (*models.LoginResponse, error) {
 	if m.loginFunc != nil {
-		return m.loginFunc(ctx, req)
+		return m.loginFunc(ctx, req, clientIP)
 	}
 	return &models.LoginResponse{
 		SessionToken: "mock-session-token-abc",
@@ -71,6 +72,13 @@ func (m *mockAuthService) ValidateSession(ctx context.Context, token string) (*m
 		}, nil
 	}
 	return nil, errors.New("invalid token")
+}
+
+func (m *mockAuthService) GetRoleByID(ctx context.Context, userID string) (string, error) {
+	if m.getRoleByIDFunc != nil {
+		return m.getRoleByIDFunc(ctx, userID)
+	}
+	return "usuario", nil
 }
 
 func (m *mockAuthService) RefreshSession(ctx context.Context, token string) (*models.LoginResponse, error) {
@@ -295,7 +303,7 @@ func TestLogin_HTTP_Success(t *testing.T) {
 	router := gin.New()
 
 	srv := &mockAuthService{
-		loginFunc: func(ctx context.Context, req *models.LoginRequest) (*models.LoginResponse, error) {
+		loginFunc: func(ctx context.Context, req *models.LoginRequest, clientIP string) (*models.LoginResponse, error) {
 			return &models.LoginResponse{
 				SessionToken: "valid-session-token",
 				ExpiresIn:    86400,
@@ -354,7 +362,7 @@ func TestLogin_HTTP_InvalidCredentials(t *testing.T) {
 	router := gin.New()
 
 	srv := &mockAuthService{
-		loginFunc: func(ctx context.Context, req *models.LoginRequest) (*models.LoginResponse, error) {
+		loginFunc: func(ctx context.Context, req *models.LoginRequest, clientIP string) (*models.LoginResponse, error) {
 			return nil, services.ErrInvalidCredentials
 		},
 	}
