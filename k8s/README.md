@@ -35,9 +35,10 @@ docker build -t meloop-auth-service:dev -f services\auth-service\Dockerfile .
 docker build -t meloop-recommendation-service:dev -f services\recommendation-service\Dockerfile .
 docker build -t meloop-music-service:dev -f services\music-service\Dockerfile .
 docker build -t meloop-post-service:dev -f services\post-service\Dockerfile .
+docker build -t meloop-social-service:dev -f services\social-service\Dockerfile .
 docker build -t meloop-ml-service:dev .\ml-service
 
-kind load docker-image meloop-api-gateway:dev meloop-auth-service:dev meloop-recommendation-service:dev meloop-music-service:dev meloop-post-service:dev meloop-ml-service:dev --name meloop
+kind load docker-image meloop-api-gateway:dev meloop-auth-service:dev meloop-recommendation-service:dev meloop-music-service:dev meloop-post-service:dev meloop-social-service:dev meloop-ml-service:dev --name meloop
 ```
 
 ## Desplegar y comprobar
@@ -63,8 +64,9 @@ $manifests = @(
   '.\k8s\recommendation-service.yaml',
   '.\k8s\recommendation-deployment.yaml',
   '.\k8s\music-service.yaml',
-  '.\k8s\post-service.yaml',
   '.\k8s\auth-service.yaml',
+  '.\k8s\social-service.yaml',
+  '.\k8s\post-service.yaml',
   '.\k8s\backend-service.yaml',
   '.\k8s\backend-deployment.yaml',
   '.\k8s\ingress.yaml'
@@ -78,7 +80,7 @@ kubectl get services,ingress,pvc -n meloop
 ```
 
 El Secret también provee la conexión requerida por `post-service` y `music-service` y, si corresponde, por recommendation. Puedes agregar `SPOTIFY_CLIENT_ID` y `SPOTIFY_CLIENT_SECRET` al mismo Secret para habilitar la integración Spotify; son opcionales para buscar el catálogo local. No apliques `secret.yaml`: es una plantilla vacía y no debe reemplazar el Secret creado con credenciales.
-No apliques todos los YAML indiscriminadamente: `gamification.yaml`, `media.yaml` y `minio.yaml` son opcionales y requieren que configures primero sus Secrets y dependencias.
+No apliques todos los YAML indiscriminadamente: `gamification.yaml`, `media.yaml` y `minio.yaml` son opcionales y requieren que configures primero sus Secrets y dependencias. `social-service` comparte la base de datos y `SOCIAL_SERVICE_INTERNAL_TOKEN` con `post-service`; el manifiesto base ya lo despliega para que funcione la exclusión centralizada de bloqueos.
 
 Prueba el Ingress agregando `127.0.0.1 meloop.local` al archivo `hosts` de Windows (`C:\Windows\System32\drivers\etc\hosts`) y ejecuta:
 

@@ -1,0 +1,92 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: social-service
+  namespace: meloop
+  labels:
+    app.kubernetes.io/name: social-service
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: social-service
+  ports:
+    - name: http
+      port: 8086
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: social-service
+  namespace: meloop
+  labels:
+    app.kubernetes.io/name: social-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: social-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: social-service
+    spec:
+      containers:
+        - name: social-service
+          image: meloop-social-service:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8086
+              protocol: TCP
+          env:
+            - name: SOCIAL_SERVICE_PORT
+              value: "8086"
+            - name: AUTH_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: meloop-config
+                  key: AUTH_SERVICE_URL
+            - name: REDIS_URL
+              value: redis://redis:6379/0
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: meloop-secrets
+                  key: DATABASE_URL
+            - name: SOCIAL_SERVICE_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: meloop-secrets
+                  key: SOCIAL_SERVICE_INTERNAL_TOKEN
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 200m
+              memory: 192Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            capabilities:
+              drop:
+                - ALL
