@@ -35,6 +35,8 @@ services:
       SOCIAL_SERVICE_URL: http://social-service:8086
       RECOMMENDATION_SERVICE_URL: http://recommendation-service:8087
       NOTIFICATION_SERVICE_URL: http://notification-service:8088
+      MUSIC_SERVICE_URL: http://music-service:8091
+      POST_SERVICE_URL: http://post-service:8084
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       # Por defecto solo loopback: X-Forwarded-For del cliente no es confiable.
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1,::1}
@@ -52,6 +54,8 @@ services:
       - media-service
       - recommendation-service
       - notification-service
+      - music-service
+      - post-service
       - redis
       - rabbitmq
       - minio
@@ -217,6 +221,60 @@ services:
         condition: service_started
       rabbitmq:
         condition: service_healthy
+    networks:
+      - meloop-network
+
+  music-service:
+    build:
+      context: .
+      dockerfile: services/music-service/Dockerfile
+    container_name: meloop-music-service
+    ports:
+      - "127.0.0.1:8091:8091"
+    environment:
+      PORT: 8091
+      DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@host.docker.internal:15422/postgres?sslmode=disable}
+      SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
+      SPOTIFY_CLIENT_SECRET: ${SPOTIFY_CLIENT_SECRET:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8091/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - meloop-network
+
+  post-service:
+    build:
+      context: .
+      dockerfile: services/post-service/Dockerfile
+    container_name: meloop-post-service
+    ports:
+      - "127.0.0.1:8084:8084"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Debes configurar DATABASE_URL en .env}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      AUTH_SERVICE_URL: http://auth-service:8083
+      SOCIAL_SERVICE_URL: http://social-service:8086
+      RECOMMENDATION_SERVICE_URL: http://recommendation-service:8087
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_MEDIA_USER}
+      MINIO_SECRET_KEY: ${MINIO_MEDIA_PASSWORD}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      auth-service:
+        condition: service_started
+      redis:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_started
     networks:
       - meloop-network
 

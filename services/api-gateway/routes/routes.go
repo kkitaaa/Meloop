@@ -48,7 +48,7 @@ func SetupRoutes(router *gin.Engine) {
 	router.Any("/v1/media/*any", controllers.ProxyToService("MEDIA_SERVICE_URL", "http://localhost:8085", ""))
 
 	// Enrutar peticiones de Post Service
-	postServiceDefault := "http://post-service.student-mcrisosto.svc.cluster.local:8084"
+	postServiceDefault := "http://localhost:8084"
 	for _, prefix := range []string{
 		"/api/v1/posts",
 		"/v1/posts",
