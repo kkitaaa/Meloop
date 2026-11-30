@@ -47,7 +47,7 @@ func TestFeedbackPostUsesAuthenticatedOwnerAndValidatesBody(t *testing.T){
  res:=httptest.NewRecorder()
  recommendationFeedbackCollectionHandler(service).ServeHTTP(res,req)
  if res.Code!=http.StatusBadRequest{t.Fatalf("client-supplied owner should be rejected, got %d",res.Code)}
- req=httptest.NewRequest(http.MethodPost,"/v1/recommendations/feedback",strings.NewReader(`{"recommendation_type":"music","item_id":"track-1"}`))
+ req=httptest.NewRequest(http.MethodPost,"/v1/recommendations/feedback",strings.NewReader(`{"item_type":"song","item_id":"track-1","feedback":"not_interested"}`))
  req.Header.Set("X-User-ID","trusted-owner")
  res=httptest.NewRecorder()
  recommendationFeedbackCollectionHandler(service).ServeHTTP(res,req)
