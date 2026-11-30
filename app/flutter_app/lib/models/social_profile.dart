@@ -227,7 +227,7 @@ class SocialUserProfile {
         .trim();
     final rawBanner = json['banner']?.toString().trim();
     final rawBio = json['biografia']?.toString() ?? '';
-    final rawLevel = json['nivel'];
+    final rawLevel = json['nivel'] ?? json['id_nivel'];
     final level = rawLevel is num ? rawLevel.toInt() : 1;
     final rawExp = json['experiencia'];
     final experience = rawExp is num ? rawExp.toInt() : 0;

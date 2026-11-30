@@ -76,13 +76,44 @@ class StackedPaperCard extends StatefulWidget {
 
 class _StackedPaperCardState extends State<StackedPaperCard> {
   static final math.Random _random = math.Random();
+  static final Map<String, double> _sessionAnglesBySlot = <String, double>{};
   late final double _backAngleRadians;
 
   @override
   void initState() {
     super.initState();
-    final degrees = widget.backAngleDegrees ?? _pickVisiblePaperAngle();
+    final degrees =
+        widget.backAngleDegrees ??
+        _sessionAnglesBySlot.putIfAbsent(
+          _resolveSessionSlotKey(),
+          _pickVisiblePaperAngle,
+        );
     _backAngleRadians = degrees * math.pi / 180.0;
+  }
+
+  /// Construye una clave estable por tarjeta dentro de la sesión actual para
+  /// que la hoja trasera elija su ángulo aleatorio una sola vez al abrir la
+  /// app y no cambie cada vez que se navega entre pestañas.
+  String _resolveSessionSlotKey() {
+    String? hostScope;
+    context.visitAncestorElements((element) {
+      final typeName = element.widget.runtimeType.toString();
+      if (typeName.endsWith('Screen') ||
+          typeName.endsWith('Page') ||
+          typeName.endsWith('Dialog') ||
+          typeName.endsWith('Sidebar') ||
+          typeName.endsWith('Panel')) {
+        hostScope = typeName;
+        return false;
+      }
+      return true;
+    });
+    return '${hostScope ?? 'root'}'
+        '|${widget.key ?? ''}'
+        '|${widget.textureAsset}'
+        '|${widget.tintColor != null}'
+        '|${widget.padding}'
+        '|${widget.paperShadowBlur}';
   }
 
   /// Genera un ángulo en [-2.0, -0.95] U [0.95, 2.0] para que la hoja trasera
@@ -100,10 +131,12 @@ class _StackedPaperCardState extends State<StackedPaperCard> {
       animation: themeCtrl,
       builder: (context, _) {
         final style = themeCtrl.appStyle;
+        final isDark = themeCtrl.isDarkMode;
         if (style != MeloopAppStyle.paper) {
           return _StyledAppCard(
             style: style,
             colorTheme: themeCtrl.colorTheme,
+            isDark: isDark,
             tintColor: widget.tintColor,
             padding: widget.padding,
             shadowBlur: widget.paperShadowBlur,
@@ -111,11 +144,21 @@ class _StackedPaperCardState extends State<StackedPaperCard> {
           );
         }
 
-        final backTint = widget.tintColor != null
-            ? Color.lerp(widget.tintColor, const Color(0xFFD6D2C4), 0.14)
-            : const Color(0xFFEBECEB);
+        final backTint = isDark
+            ? (widget.tintColor != null
+                  ? Color.lerp(const Color(0xFF121924), widget.tintColor, 0.07)
+                  : const Color(0xFF121924))
+            : (widget.tintColor != null
+                  ? Color.lerp(widget.tintColor, const Color(0xFFD6D2C4), 0.14)
+                  : const Color(0xFFEBECEB));
 
-        return Stack(
+        final frontTint = isDark
+            ? (widget.tintColor != null
+                  ? Color.lerp(const Color(0xFF1A2230), widget.tintColor, 0.10)
+                  : const Color(0xFF1B2432))
+            : widget.tintColor;
+
+        final paperStack = Stack(
           clipBehavior: Clip.none,
           fit: StackFit.passthrough,
           children: [
@@ -127,8 +170,9 @@ class _StackedPaperCardState extends State<StackedPaperCard> {
                   child: _PaperSheetSurface(
                     textureAsset: widget.textureAsset,
                     tintColor: backTint,
+                    isDark: isDark,
                     shadowBlur: widget.paperShadowBlur,
-                    shadowAlpha: 0.22,
+                    shadowAlpha: isDark ? 0.42 : 0.22,
                     antiAliasedEdge: true,
                   ),
                 ),
@@ -136,13 +180,31 @@ class _StackedPaperCardState extends State<StackedPaperCard> {
             ),
             _PaperSheetSurface(
               textureAsset: widget.textureAsset,
-              tintColor: widget.tintColor,
+              tintColor: frontTint,
+              isDark: isDark,
               shadowBlur: widget.paperShadowBlur * 0.7,
-              shadowAlpha: 0.16,
+              shadowAlpha: isDark ? 0.36 : 0.16,
               child: Padding(padding: widget.padding, child: widget.child),
             ),
           ],
         );
+
+        if (isDark) {
+          return Theme(
+            data: Theme.of(context).copyWith(
+              brightness: Brightness.dark,
+              textTheme: Theme.of(context).textTheme.apply(
+                bodyColor: const Color(0xFFECF4F3),
+                displayColor: Colors.white,
+              ),
+            ),
+            child: DefaultTextStyle.merge(
+              style: const TextStyle(color: Color(0xFFEAF3F2)),
+              child: paperStack,
+            ),
+          );
+        }
+        return paperStack;
       },
     );
   }
@@ -152,6 +214,7 @@ class _StyledAppCard extends StatelessWidget {
   const _StyledAppCard({
     required this.style,
     required this.colorTheme,
+    required this.isDark,
     required this.padding,
     required this.shadowBlur,
     required this.child,
@@ -160,140 +223,203 @@ class _StyledAppCard extends StatelessWidget {
 
   final MeloopAppStyle style;
   final MeloopColorTheme colorTheme;
+  final bool isDark;
   final Color? tintColor;
   final EdgeInsetsGeometry padding;
   final double shadowBlur;
   final Widget child;
 
+  Widget _wrapDarkIfNeeded(BuildContext context, Widget surface) {
+    if (!isDark) return surface;
+    return Theme(
+      data: Theme.of(context).copyWith(
+        brightness: Brightness.dark,
+        textTheme: Theme.of(context).textTheme.apply(
+          bodyColor: const Color(0xFFECF4F3),
+          displayColor: Colors.white,
+        ),
+      ),
+      child: DefaultTextStyle.merge(
+        style: const TextStyle(color: Color(0xFFEAF3F2)),
+        child: surface,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     switch (style) {
       case MeloopAppStyle.flatSquare:
-        final bg = tintColor != null
-            ? Color.lerp(Colors.white, colorTheme.softCardTint, 0.72)!
-            : Colors.white;
-        return Container(
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(2),
-            border: Border.all(
-              color: Color.lerp(colorTheme.gridLine, Colors.black12, 0.18)!,
-              width: 1,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.09),
-                blurRadius: shadowBlur * 0.85,
-                offset: const Offset(0, 4),
+        final bg = isDark
+            ? (tintColor != null
+                  ? Color.lerp(
+                      const Color(0xFF17202C),
+                      colorTheme.primary,
+                      0.10,
+                    )!
+                  : const Color(0xFF161E29))
+            : (tintColor != null
+                  ? Color.lerp(Colors.white, colorTheme.softCardTint, 0.72)!
+                  : Colors.white);
+        return _wrapDarkIfNeeded(
+          context,
+          Container(
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(2),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.13)
+                    : Color.lerp(colorTheme.gridLine, Colors.black12, 0.18)!,
+                width: 1,
               ),
-            ],
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.09),
+                  blurRadius: shadowBlur * 0.85,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            padding: padding,
+            child: child,
           ),
-          padding: padding,
-          child: child,
         );
 
       case MeloopAppStyle.flatSquircle:
-        final bg = tintColor != null
-            ? Color.lerp(Colors.white, colorTheme.softCardTint, 0.80)!
-            : Colors.white;
-        return Container(
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: colorTheme.primary.withValues(alpha: 0.18),
-              width: 1.2,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: colorTheme.primary.withValues(alpha: 0.10),
-                blurRadius: shadowBlur * 1.05,
-                offset: const Offset(0, 6),
+        final bg = isDark
+            ? (tintColor != null
+                  ? Color.lerp(
+                      const Color(0xFF192230),
+                      colorTheme.primary,
+                      0.12,
+                    )!
+                  : const Color(0xFF17202D))
+            : (tintColor != null
+                  ? Color.lerp(Colors.white, colorTheme.softCardTint, 0.80)!
+                  : Colors.white);
+        return _wrapDarkIfNeeded(
+          context,
+          Container(
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: isDark
+                    ? colorTheme.headerTop.withValues(alpha: 0.28)
+                    : colorTheme.primary.withValues(alpha: 0.18),
+                width: 1.2,
               ),
-            ],
+              boxShadow: [
+                BoxShadow(
+                  color: isDark
+                      ? Colors.black.withValues(alpha: 0.38)
+                      : colorTheme.primary.withValues(alpha: 0.10),
+                  blurRadius: shadowBlur * 1.05,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            padding: padding,
+            child: child,
           ),
-          padding: padding,
-          child: child,
         );
 
       case MeloopAppStyle.frutigerAero:
         final baseTint = tintColor ?? colorTheme.softCardTint;
-        return Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.white.withValues(alpha: 0.94),
-                Color.lerp(
-                  Colors.white,
-                  baseTint,
-                  0.55,
-                )!.withValues(alpha: 0.88),
-                Color.lerp(
-                  baseTint,
-                  colorTheme.headerTop,
-                  0.18,
-                )!.withValues(alpha: 0.84),
+        return _wrapDarkIfNeeded(
+          context,
+          Container(
+            decoration: BoxDecoration(
+              gradient: isDark
+                  ? LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color.lerp(
+                          const Color(0xFF213144),
+                          colorTheme.headerTop,
+                          0.16,
+                        )!.withValues(alpha: 0.94),
+                        const Color(0xFF162231).withValues(alpha: 0.92),
+                        Color.lerp(
+                          const Color(0xFF101925),
+                          colorTheme.primary,
+                          0.14,
+                        )!.withValues(alpha: 0.90),
+                      ],
+                      stops: const [0.0, 0.45, 1.0],
+                    )
+                  : LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.white.withValues(alpha: 0.94),
+                        Color.lerp(
+                          Colors.white,
+                          baseTint,
+                          0.55,
+                        )!.withValues(alpha: 0.88),
+                        Color.lerp(
+                          baseTint,
+                          colorTheme.headerTop,
+                          0.18,
+                        )!.withValues(alpha: 0.84),
+                      ],
+                      stops: const [0.0, 0.45, 1.0],
+                    ),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: isDark
+                    ? colorTheme.headerTop.withValues(alpha: 0.42)
+                    : Colors.white.withValues(alpha: 0.92),
+                width: 1.8,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: isDark
+                      ? Colors.black.withValues(alpha: 0.44)
+                      : colorTheme.primary.withValues(alpha: 0.22),
+                  blurRadius: shadowBlur * 1.15,
+                  offset: const Offset(0, 6),
+                ),
+                BoxShadow(
+                  color: Colors.white.withValues(alpha: isDark ? 0.14 : 0.55),
+                  blurRadius: 1,
+                  spreadRadius: -1,
+                  offset: const Offset(0, -1),
+                ),
               ],
-              stops: const [0.0, 0.45, 1.0],
             ),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.92),
-              width: 1.8,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: colorTheme.primary.withValues(alpha: 0.22),
-                blurRadius: shadowBlur * 1.15,
-                offset: const Offset(0, 6),
-              ),
-              BoxShadow(
-                color: Colors.white.withValues(alpha: 0.55),
-                blurRadius: 1,
-                spreadRadius: -1,
-                offset: const Offset(0, -1),
-              ),
-            ],
+            padding: padding,
+            child: child,
           ),
-          padding: padding,
-          child: child,
         );
 
       case MeloopAppStyle.neonNight:
         final baseDark = tintColor != null
             ? Color.lerp(const Color(0xFF181F2C), colorTheme.primary, 0.12)!
             : const Color(0xFF161C27);
-        return Theme(
-          data: Theme.of(context).copyWith(
-            brightness: Brightness.dark,
-            textTheme: Theme.of(context).textTheme.apply(
-              bodyColor: const Color(0xFFECF4F3),
-              displayColor: Colors.white,
-            ),
-          ),
-          child: DefaultTextStyle.merge(
-            style: const TextStyle(color: Color(0xFFEAF3F2)),
-            child: Container(
-              decoration: BoxDecoration(
-                color: baseDark,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: colorTheme.headerTop.withValues(alpha: 0.55),
-                  width: 1.4,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: colorTheme.primary.withValues(alpha: 0.24),
-                    blurRadius: shadowBlur,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
+        return _wrapDarkIfNeeded(
+          context,
+          Container(
+            decoration: BoxDecoration(
+              color: baseDark,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: colorTheme.headerTop.withValues(alpha: 0.55),
+                width: 1.4,
               ),
-              padding: padding,
-              child: child,
+              boxShadow: [
+                BoxShadow(
+                  color: colorTheme.primary.withValues(alpha: 0.24),
+                  blurRadius: shadowBlur,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
+            padding: padding,
+            child: child,
           ),
         );
 
@@ -397,6 +523,7 @@ class _PaperSheetSurface extends StatelessWidget {
   const _PaperSheetSurface({
     required this.textureAsset,
     this.tintColor,
+    this.isDark = false,
     this.child,
     this.shadowBlur = 12,
     this.shadowAlpha = 0.18,
@@ -405,6 +532,7 @@ class _PaperSheetSurface extends StatelessWidget {
 
   final String textureAsset;
   final Color? tintColor;
+  final bool isDark;
   final Widget? child;
   final double shadowBlur;
   final double shadowAlpha;
@@ -413,17 +541,26 @@ class _PaperSheetSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cacheWidth = StackedPaperCard.cacheWidthForTexture(textureAsset);
-    final backgroundTexture = Image.asset(
+    final baseColor =
+        tintColor ??
+        (isDark ? const Color(0xFF1B2432) : const Color(0xFFF9FAF9));
+    final rawTexture = Image.asset(
       textureAsset,
       cacheWidth: cacheWidth,
       fit: BoxFit.fill,
       isAntiAlias: true,
       filterQuality: FilterQuality.medium,
-      color: tintColor,
-      colorBlendMode: tintColor != null ? BlendMode.multiply : null,
+      color: isDark ? null : tintColor,
+      colorBlendMode: !isDark && tintColor != null ? BlendMode.multiply : null,
       errorBuilder: (context, error, stackTrace) =>
-          ColoredBox(color: tintColor ?? const Color(0xFFF9FAF9)),
+          ColoredBox(color: baseColor),
     );
+    final Widget backgroundTexture = isDark
+        ? Opacity(opacity: 0.085, child: rawTexture)
+        : rawTexture;
+    final darkBorder = isDark
+        ? Border.all(color: Colors.white.withValues(alpha: 0.09), width: 1)
+        : null;
 
     if (antiAliasedEdge) {
       // Un ClipRRect con radio sub-píxel (0.5) y Clip.antiAlias suaviza los
@@ -431,6 +568,7 @@ class _PaperSheetSurface extends StatelessWidget {
       return DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(0.5),
+          border: darkBorder,
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: shadowAlpha),
@@ -443,7 +581,7 @@ class _PaperSheetSurface extends StatelessWidget {
           borderRadius: BorderRadius.circular(0.5),
           clipBehavior: Clip.antiAlias,
           child: ColoredBox(
-            color: tintColor ?? const Color(0xFFF9FAF9),
+            color: baseColor,
             child: Stack(
               fit: StackFit.passthrough,
               children: [
@@ -460,8 +598,9 @@ class _PaperSheetSurface extends StatelessWidget {
     // para evitar asignar render targets MSAA (15-40 MB por hoja en Windows).
     return Container(
       decoration: BoxDecoration(
-        color: tintColor ?? const Color(0xFFF9FAF9),
+        color: baseColor,
         borderRadius: BorderRadius.zero,
+        border: darkBorder,
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: shadowAlpha),

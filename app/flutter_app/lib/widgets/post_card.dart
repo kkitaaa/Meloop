@@ -898,6 +898,7 @@ class _PostCardState extends State<PostCard> {
                         postId: postId,
                         likes: likes,
                         initiallyLiked: widget.postData['is_liked'] == true,
+                        isOwnPost: widget.postData['isAuthor'] == true,
                         service: _interactionService,
                         compact: isMobileCard,
                         onLikesChanged: (count) {

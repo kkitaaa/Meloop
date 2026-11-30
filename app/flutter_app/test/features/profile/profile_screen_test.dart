@@ -7,8 +7,12 @@ import 'package:flutter_app/features/gamification/presentation/gamification_demo
 import 'package:flutter_app/features/music/presentation/music_track_detail_screen.dart';
 import 'package:flutter_app/features/profile/models/profile_customization.dart';
 import 'package:flutter_app/features/profile/presentation/profile_screen.dart';
+import 'package:flutter_app/features/profile/widgets/profile_editor_panel.dart';
 import 'package:flutter_app/services/api_client.dart';
+import 'package:flutter_app/services/auth_session.dart';
 import 'package:flutter_app/theme/meloop_theme_controller.dart';
+import 'package:flutter_app/widgets/desktop_app_header.dart';
+import 'package:flutter_app/widgets/paper/stacked_paper_card.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -16,6 +20,8 @@ void main() {
     MeloopThemeController.instance.resetToDefault();
     GamificationDemoController.instance.level = 3;
     GamificationDemoController.instance.xp = 70;
+    GamificationDemoController.instance.xpNeeded = 100;
+    GamificationDemoController.instance.resetSyncState();
   });
 
   testWidgets('own profile displays saved artists and opens their detail', (
@@ -380,6 +386,351 @@ void main() {
       expect(themeCtrl.appStyle, MeloopAppStyle.neonNight);
     },
   );
+
+  testWidgets(
+    'falls back gracefully when /v1/users/:id/profile returns 502 social stats error',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final dio = Dio();
+      dio.httpClientAdapter = _ProfilePostsAdapter((options) {
+        if (options.uri.path == '/v1/users/friend-7/profile') {
+          return ResponseBody.fromString(
+            jsonEncode({
+              'success': false,
+              'data': null,
+              'error': {
+                'code': 'INTERNAL_ERROR',
+                'message': 'No fue posible consultar las estadísticas sociales',
+              },
+            }),
+            502,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        if (options.uri.path == '/friends/friend-7/profile') {
+          return ResponseBody.fromString(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'id_usuario': 'friend-7',
+                'username': 'Amanda',
+                'id_nivel': 4,
+                'experiencia': 640,
+                'id_amistad': 'am-7',
+              },
+              'error': null,
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        if (options.uri.path == '/api/v1/posts/author/friend-7') {
+          return ResponseBody.fromString(
+            jsonEncode([
+              {
+                'id': 'post-amanda-1',
+                'author_id': 'friend-7',
+                'content': 'Escuchando vinilos en vivo',
+                'created_at': '2026-11-29T20:00:00Z',
+              },
+            ]),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        return ResponseBody.fromString(
+          jsonEncode({'success': true, 'data': <Object>[]}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      });
+      final client = ApiClient(dio: dio);
+      addTearDown(client.close);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfileScreen(
+            userId: 'friend-7',
+            username: 'Amanda',
+            apiClient: client,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // No dead error card: renders real fallback friend profile, level/XP, and posts
+      expect(find.text('No se pudo cargar el perfil'), findsNothing);
+      expect(find.text('Amanda'), findsWidgets);
+      expect(find.text('Escuchando vinilos en vivo'), findsOneWidget);
+      expect(find.text('640 / 1000 EXP'), findsOneWidget);
+    },
+  );
+
+  test(
+    'GamificationDemoController syncs real progress and persists gained XP',
+    () async {
+      final session = AuthSession(persistent: false);
+      await session.establish(
+        sessionToken: 'xp-token',
+        expiresInSeconds: 3600,
+        sessionUser: const AuthUser(
+          id: 'user-xp-1',
+          username: 'Jose',
+          email: 'jose@example.test',
+        ),
+      );
+      addTearDown(session.clear);
+
+      final dio = Dio();
+      dio.httpClientAdapter = _ProfilePostsAdapter((options) {
+        if (options.method == 'GET' &&
+            options.uri.path == '/api/v1/gamification/me/progress') {
+          return ResponseBody.fromString(
+            jsonEncode({
+              'nivel_actual': 2,
+              'experiencia_actual': 190,
+              'experiencia_proximo': 250,
+              'porcentaje_avance': 76.0,
+              'recompensas_obtenidas': [],
+              'proximas_recompensas': [],
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        if (options.method == 'POST' &&
+            options.uri.path == '/api/v1/gamification/xp') {
+          expect(options.data, {'user_id': 'user-xp-1', 'xp': 10});
+          return ResponseBody.fromString(
+            jsonEncode({
+              'progress': {
+                'user_id': 'user-xp-1',
+                'previous_xp': 190,
+                'current_xp': 200,
+                'previous_level': 2,
+                'current_level': 2,
+                'leveled_up': false,
+              },
+              'unlocked_rewards': [],
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        fail('Unexpected request: ${options.method} ${options.uri.path}');
+      });
+      final client = ApiClient(dio: dio, session: session);
+      addTearDown(client.close);
+
+      final ctrl = GamificationDemoController.instance;
+      final synced = await ctrl.syncFromBackend(client);
+      expect(synced, isTrue);
+      expect(ctrl.level, 2);
+      expect(ctrl.xp, 190);
+      expect(ctrl.experienceNeeded, 250);
+
+      await ctrl.grantLikeXpWithBackend(apiClient: client);
+      expect(ctrl.level, 2);
+      expect(ctrl.xp, 200);
+      expect(ctrl.experienceNeeded, 250);
+    },
+  );
+
+  test('authenticated user starts at real Level 1 (0 XP) instead of demo Level 3 when progress endpoints fail', () async {
+    final session = AuthSession(persistent: false);
+    await session.establish(
+      sessionToken: 'fresh-token',
+      expiresInSeconds: 3600,
+      sessionUser: const AuthUser(
+        id: 'fresh-user-1',
+        username: 'NuevoUsuario',
+        email: 'nuevo@example.test',
+      ),
+    );
+    addTearDown(session.clear);
+
+    final dio = Dio();
+    dio.httpClientAdapter = _ProfilePostsAdapter((options) {
+      return ResponseBody.fromString(
+        jsonEncode({'error': 'unavailable'}),
+        502,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    });
+    final client = ApiClient(dio: dio, session: session);
+    addTearDown(client.close);
+
+    final ctrl = GamificationDemoController.instance;
+    expect(ctrl.level, 3);
+    expect(ctrl.xp, 70);
+
+    final synced = await ctrl.syncFromBackend(client);
+    expect(synced, isFalse);
+    expect(ctrl.level, 1);
+    expect(ctrl.xp, 0);
+    expect(ctrl.experienceNeeded, 100);
+  });
+
+  test('universal appearance mode supports dark, light, and system across all styles from Level 1', () {
+    final themeCtrl = MeloopThemeController.instance;
+    expect(themeCtrl.appStyle, MeloopAppStyle.paper);
+    expect(themeCtrl.appearanceMode, MeloopAppearanceMode.system);
+    expect(themeCtrl.isDarkMode, isFalse);
+
+    // System mode follows platform dark brightness
+    themeCtrl.setPlatformBrightness(Brightness.dark);
+    expect(themeCtrl.isDarkMode, isTrue);
+
+    // Explicit light overrides dark system
+    themeCtrl.setAppearanceMode(MeloopAppearanceMode.light);
+    expect(themeCtrl.isDarkMode, isFalse);
+
+    // Explicit dark overrides light system even on Level 1 paper style
+    themeCtrl.setPlatformBrightness(Brightness.light);
+    themeCtrl.setAppearanceMode(MeloopAppearanceMode.dark);
+    expect(themeCtrl.isDarkMode, isTrue);
+
+    // Serialization preserves appearance_mode cleanly
+    final decoded = ProfileCustomizationConfig.fromJson(
+      themeCtrl.ownConfig.toJson(),
+    );
+    expect(decoded.appearanceMode, MeloopAppearanceMode.dark);
+    expect(
+      decoded.sanitizedForLevel(1).appearanceMode,
+      MeloopAppearanceMode.dark,
+    );
+  });
+
+  testWidgets(
+    'profile studio respects app style, locks profile buttons while editing, shows sticker hint only on Stickers tab, and switches dark mode at Level 1',
+    (tester) async {
+      tester.view.physicalSize = const Size(1600, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      GamificationDemoController.instance.level = 1;
+      GamificationDemoController.instance.xp = 0;
+
+      await tester.pumpWidget(
+        const MaterialApp(home: ProfileScreen(insideDesktopShell: true)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Editar perfil'));
+      await tester.pumpAndSettle();
+
+      // Studio uses StackedPaperCard so it follows paper/user style
+      expect(
+        find.descendant(
+          of: find.byType(ProfileEditorPanel),
+          matching: find.byType(StackedPaperCard),
+        ),
+        findsOneWidget,
+      );
+
+      // Edit banner shows calm label without sticker hint on Estilo tab
+      expect(find.text('Editando tu perfil'), findsOneWidget);
+      expect(
+        find.text('Arrastra tus stickers sobre cualquier parte del perfil'),
+        findsNothing,
+      );
+
+      // Interactive profile canvas is wrapped with IgnorePointer(ignoring: true)
+      final editButtonIgnorePointers = tester.widgetList<IgnorePointer>(
+        find.ancestor(
+          of: find.text('Editar perfil'),
+          matching: find.byType(IgnorePointer),
+        ),
+      );
+      expect(editButtonIgnorePointers.any((widget) => widget.ignoring), isTrue);
+
+      // Dark mode works right from Level 1 inside Profile Studio
+      await tester.tap(find.text('Oscuro'));
+      await tester.pumpAndSettle();
+      expect(
+        MeloopThemeController.instance.appearanceMode,
+        MeloopAppearanceMode.dark,
+      );
+      expect(MeloopThemeController.instance.isDarkMode, isTrue);
+
+      // Sticker hint appears ONLY when user opens the Stickers tab
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ProfileEditorPanel),
+          matching: find.text('Stickers'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Arrastra tus stickers sobre cualquier parte del perfil'),
+        findsOneWidget,
+      );
+      expect(find.text('Editando tu perfil'), findsNothing);
+    },
+  );
+
+  testWidgets('desktop navbar profile dropdown switches appearance mode live', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DesktopAppHeader(
+            activeSection: DesktopNavigationSection.home,
+            onHomeTap: () {},
+            onFriendsTap: () {},
+            onArtistsTap: () {},
+            onProfileTap: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Perfil y opciones'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Apariencia'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('profile_menu_appearance_dark')),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey('profile_menu_appearance_dark')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      MeloopThemeController.instance.appearanceMode,
+      MeloopAppearanceMode.dark,
+    );
+    expect(MeloopThemeController.instance.isDarkMode, isTrue);
+  });
 }
 
 class _ProfilePostsAdapter implements HttpClientAdapter {

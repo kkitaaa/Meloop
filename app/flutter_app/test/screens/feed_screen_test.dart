@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_app/screens/feed_screen.dart';
 import 'package:flutter_app/services/api_client.dart';
+import 'package:flutter_app/services/spotify_playback_controller.dart';
 import 'package:flutter_app/widgets/post_card.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -137,6 +138,18 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+      SpotifyPlaybackController.shared.setNowPlaying(
+        const SpotifyNowPlaying(
+          trackId: 'track-1',
+          title: 'Flashing Lights',
+          album: 'Graduation',
+          artist: 'Kanye West',
+          isPlaying: true,
+          position: Duration(minutes: 1, seconds: 10),
+          duration: Duration(minutes: 3, seconds: 57),
+        ),
+      );
+      addTearDown(SpotifyPlaybackController.shared.clear);
 
       final client = ApiClient(
         httpClient: MockClient(
@@ -204,6 +217,78 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Compartir publicación'), findsOneWidget);
       expect(find.text('Reportar'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'hides Escuchando card and shows inactive navbar Spotify control when not listening on Spotify',
+    (tester) async {
+      tester.view.physicalSize = const Size(1600, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SpotifyPlaybackController.shared.clear();
+
+      final client = ApiClient(
+        httpClient: MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'items': [_post(1, 'recent')],
+                'page': 1,
+                'pageSize': 5,
+                'hasMore': false,
+              },
+              'error': null,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          ),
+        ),
+      );
+      addTearDown(client.close);
+
+      await tester.pumpWidget(MaterialApp(home: FeedScreen(apiClient: client)));
+      await tester.pumpAndSettle();
+
+      // Sin Spotify activo: no se muestra el widget "Escuchando" y la navbar aparece inactiva
+      expect(
+        find.byKey(const ValueKey<String>('desktop-listening-card')),
+        findsNothing,
+      );
+      expect(find.text('Escuchando'), findsNothing);
+      expect(
+        find.byKey(const ValueKey<String>('navbar-spotify-player-inactive')),
+        findsOneWidget,
+      );
+      expect(find.text('Spotify inactivo'), findsOneWidget);
+
+      // Al conectarse Spotify con una pista real, aparecen ambos automáticamente
+      SpotifyPlaybackController.shared.setNowPlaying(
+        const SpotifyNowPlaying(
+          trackId: 'sp-42',
+          title: 'Instant Crush',
+          album: 'Random Access Memories',
+          artist: 'Daft Punk',
+          isPlaying: true,
+          position: Duration(minutes: 1, seconds: 20),
+          duration: Duration(minutes: 5, seconds: 37),
+        ),
+      );
+      addTearDown(SpotifyPlaybackController.shared.clear);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey<String>('desktop-listening-card')),
+        findsOneWidget,
+      );
+      expect(find.text('Escuchando'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('navbar-spotify-player-active')),
+        findsOneWidget,
+      );
+      expect(find.text('Instant Crush'), findsNWidgets(2));
     },
   );
 }

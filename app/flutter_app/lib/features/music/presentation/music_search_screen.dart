@@ -933,33 +933,18 @@ class _MessageState extends StatelessWidget {
     return Center(
       child: SingleChildScrollView(
         child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+          child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 380),
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-            decoration: BoxDecoration(
-              color: themeCtrl.innerTileColor,
-              border: Border.all(color: themeCtrl.innerTileBorderColor),
-            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  height: 48,
-                  width: 48,
-                  decoration: BoxDecoration(
-                    color: isError
-                        ? const Color(0xFFE04848).withValues(alpha: 0.14)
-                        : themeCtrl.softBadgeBgColor,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Icon(
-                    icon,
-                    color: isError
-                        ? const Color(0xFFD65353)
-                        : themeCtrl.softBadgeFgColor,
-                    size: 26,
-                  ),
+                Icon(
+                  icon,
+                  color: isError
+                      ? const Color(0xFFD65353)
+                      : themeCtrl.cardSubtleMutedColor,
+                  size: 46,
                 ),
                 const SizedBox(height: 12),
                 if (title != null) ...[
@@ -968,11 +953,11 @@ class _MessageState extends StatelessWidget {
                     textAlign: TextAlign.center,
                     style: MeloopTypography.lexend(
                       color: themeCtrl.cardTitleColor,
-                      fontSize: 15,
+                      fontSize: 15.5,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const SizedBox(height: 5),
+                  const SizedBox(height: 6),
                 ],
                 Text(
                   message,

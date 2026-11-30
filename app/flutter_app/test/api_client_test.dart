@@ -836,6 +836,210 @@ void main() {
       dio.close(force: true);
     });
 
+    test('parses gamification progress, addExperience, and friend profile fallback', () async {
+      final dio = Dio();
+      dio.httpClientAdapter = _DioMockAdapter((options) {
+        if (options.method == 'GET' &&
+            options.uri.path == '/api/v1/gamification/me/progress') {
+          return ResponseBody.fromString(
+            jsonEncode({
+              'nivel_actual': 2,
+              'experiencia_actual': 140,
+              'experiencia_proximo': 250,
+              'porcentaje_avance': 56.0,
+              'recompensas_obtenidas': [
+                {'id': 'rew-1', 'tipo': 'INSIGNIA'},
+              ],
+              'proximas_recompensas': [
+                {'id': 'rew-2', 'tipo': 'MARCO'},
+              ],
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        if (options.method == 'POST' &&
+            options.uri.path == '/api/v1/gamification/xp') {
+          expect(options.data, {'user_id': 'user-1', 'xp': 10});
+          return ResponseBody.fromString(
+            jsonEncode({
+              'progress': {
+                'user_id': 'user-1',
+                'previous_xp': 240,
+                'current_xp': 250,
+                'previous_level': 2,
+                'current_level': 3,
+                'leveled_up': true,
+              },
+              'unlocked_rewards': [
+                {
+                  'id_recompensa': 'rew-2',
+                  'tipo': 'MARCO',
+                  'nombre': 'Marco RGB',
+                  'descripcion': 'Desbloqueado al subir a nivel 3',
+                },
+              ],
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        if (options.method == 'GET' &&
+            options.uri.path == '/friends/friend-1/profile') {
+          return ResponseBody.fromString(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'id_usuario': 'friend-1',
+                'username': 'Amanda',
+                'id_nivel': 4,
+                'experiencia': 620,
+                'id_amistad': 'am-42',
+              },
+              'error': null,
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        fail('Unexpected request: ${options.method} ${options.uri.path}');
+      });
+      final client = ApiClient(dio: dio);
+
+      final progress = (await client.getGamificationProgress()).data!;
+      expect(progress.level, 2);
+      expect(progress.xp, 140);
+      expect(progress.xpNeeded, 250);
+      expect(progress.unlockedRewards.single.id, 'rew-1');
+
+      final gained = (await client.addExperience(
+        userId: 'user-1',
+        xp: 10,
+      )).data!;
+      expect(gained.level, 3);
+      expect(gained.xp, 250);
+      expect(gained.leveledUp, isTrue);
+      expect(gained.unlockedRewards.single.name, 'Marco RGB');
+
+      final friendProfile = (await client.getFriendProfile('friend-1')).data!;
+      expect(friendProfile.username, 'Amanda');
+      expect(friendProfile.level, 4);
+      expect(friendProfile.experience, 620);
+      expect(friendProfile.isFriend, isTrue);
+      expect(friendProfile.friendshipId, 'am-42');
+
+      client.close();
+      dio.close(force: true);
+    });
+
+    test('parses gamification progress, addExperience, and friend profile fallback', () async {
+      final dio = Dio();
+      dio.httpClientAdapter = _DioMockAdapter((options) {
+        if (options.method == 'GET' &&
+            options.uri.path == '/api/v1/gamification/me/progress') {
+          return ResponseBody.fromString(
+            jsonEncode({
+              'nivel_actual': 2,
+              'experiencia_actual': 140,
+              'experiencia_proximo': 250,
+              'porcentaje_avance': 56.0,
+              'recompensas_obtenidas': [
+                {'id': 'rew-1', 'tipo': 'INSIGNIA'},
+              ],
+              'proximas_recompensas': [
+                {'id': 'rew-2', 'tipo': 'MARCO'},
+              ],
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        if (options.method == 'POST' &&
+            options.uri.path == '/api/v1/gamification/xp') {
+          expect(options.data, {'user_id': 'user-1', 'xp': 10});
+          return ResponseBody.fromString(
+            jsonEncode({
+              'progress': {
+                'user_id': 'user-1',
+                'previous_xp': 240,
+                'current_xp': 250,
+                'previous_level': 2,
+                'current_level': 3,
+                'leveled_up': true,
+              },
+              'unlocked_rewards': [
+                {
+                  'id_recompensa': 'rew-2',
+                  'tipo': 'MARCO',
+                  'nombre': 'Marco RGB',
+                  'descripcion': 'Desbloqueado al subir a nivel 3',
+                },
+              ],
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        if (options.method == 'GET' &&
+            options.uri.path == '/friends/friend-1/profile') {
+          return ResponseBody.fromString(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'id_usuario': 'friend-1',
+                'username': 'Amanda',
+                'id_nivel': 4,
+                'experiencia': 620,
+                'id_amistad': 'am-42',
+              },
+              'error': null,
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        fail('Unexpected request: ${options.method} ${options.uri.path}');
+      });
+      final client = ApiClient(dio: dio);
+
+      final progress = (await client.getGamificationProgress()).data!;
+      expect(progress.level, 2);
+      expect(progress.xp, 140);
+      expect(progress.xpNeeded, 250);
+      expect(progress.unlockedRewards.single.id, 'rew-1');
+
+      final gained = (await client.addExperience(
+        userId: 'user-1',
+        xp: 10,
+      )).data!;
+      expect(gained.level, 3);
+      expect(gained.xp, 250);
+      expect(gained.leveledUp, isTrue);
+      expect(gained.unlockedRewards.single.name, 'Marco RGB');
+
+      final friendProfile = (await client.getFriendProfile('friend-1')).data!;
+      expect(friendProfile.username, 'Amanda');
+      expect(friendProfile.level, 4);
+      expect(friendProfile.experience, 620);
+      expect(friendProfile.isFriend, isTrue);
+      expect(friendProfile.friendshipId, 'am-42');
+
+      client.close();
+      dio.close(force: true);
+    });
+
     test('surfaces the backend message and HTTP status', () async {
       final client = ApiClient(
         httpClient: MockClient(

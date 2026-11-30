@@ -2,6 +2,25 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+/// Modo de brillo global disponible desde el Nivel 1 para cualquier estilo.
+enum MeloopAppearanceMode {
+  system(id: 'system', label: 'Sistema'),
+  light(id: 'light', label: 'Claro'),
+  dark(id: 'dark', label: 'Oscuro');
+
+  const MeloopAppearanceMode({required this.id, required this.label});
+
+  final String id;
+  final String label;
+
+  static MeloopAppearanceMode fromId(String? raw) {
+    for (final value in values) {
+      if (value.id == raw) return value;
+    }
+    return MeloopAppearanceMode.system;
+  }
+}
+
 /// Estilos visuales globales de la aplicación desbloqueables por nivel.
 enum MeloopAppStyle {
   paper(
@@ -519,6 +538,7 @@ class ProfileLayoutConfig {
 class ProfileCustomizationConfig {
   const ProfileCustomizationConfig({
     this.schemaVersion = currentSchemaVersion,
+    this.appearanceMode = MeloopAppearanceMode.system,
     this.appStyle = MeloopAppStyle.paper,
     this.colorTheme = MeloopColorTheme.meloopTeal,
     this.backgroundPattern = MeloopBackgroundPattern.tealRadial,
@@ -535,6 +555,7 @@ class ProfileCustomizationConfig {
   static const int currentSchemaVersion = 1;
 
   final int schemaVersion;
+  final MeloopAppearanceMode appearanceMode;
   final MeloopAppStyle appStyle;
   final MeloopColorTheme colorTheme;
   final MeloopBackgroundPattern backgroundPattern;
@@ -575,6 +596,7 @@ class ProfileCustomizationConfig {
   }
 
   ProfileCustomizationConfig copyWith({
+    MeloopAppearanceMode? appearanceMode,
     MeloopAppStyle? appStyle,
     MeloopColorTheme? colorTheme,
     MeloopBackgroundPattern? backgroundPattern,
@@ -589,6 +611,7 @@ class ProfileCustomizationConfig {
   }) {
     return ProfileCustomizationConfig(
       schemaVersion: schemaVersion,
+      appearanceMode: appearanceMode ?? this.appearanceMode,
       appStyle: appStyle ?? this.appStyle,
       colorTheme: colorTheme ?? this.colorTheme,
       backgroundPattern: backgroundPattern ?? this.backgroundPattern,
@@ -637,6 +660,7 @@ class ProfileCustomizationConfig {
   Map<String, Object?> toJson() => {
     'schema_version': schemaVersion,
     'theme': {
+      'appearance_mode': appearanceMode.id,
       'app_style': appStyle.id,
       'color_theme': colorTheme.id,
       'background_pattern': backgroundPattern.id,
@@ -675,6 +699,9 @@ class ProfileCustomizationConfig {
       schemaVersion: json['schema_version'] is int
           ? json['schema_version'] as int
           : currentSchemaVersion,
+      appearanceMode: MeloopAppearanceMode.fromId(
+        theme?['appearance_mode'] as String?,
+      ),
       appStyle: MeloopAppStyle.fromId(theme?['app_style'] as String?),
       colorTheme: MeloopColorTheme.fromId(theme?['color_theme'] as String?),
       backgroundPattern: MeloopBackgroundPattern.fromId(

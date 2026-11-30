@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../features/gamification/presentation/gamification_demo_controller.dart';
 import '../features/notifications/presentation/notification_scope.dart';
 import '../screens/auth_screen.dart';
 import '../services/api_client.dart';
+import '../services/spotify_playback_controller.dart';
 
 class SessionLogout {
   static Future<void> perform(
@@ -15,6 +17,8 @@ class SessionLogout {
     Object? logoutError;
 
     NotificationScope.maybeOf(context)?.stop();
+    SpotifyPlaybackController.shared.clear();
+    GamificationDemoController.instance.resetSyncState();
     try {
       await client.logout();
     } on Exception catch (error) {

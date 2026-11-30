@@ -22,6 +22,7 @@ Future<void> main() async {
     ..maximumSize = 80
     ..maximumSizeBytes = 48 << 20;
   await AuthSession.shared.restore();
+  await MeloopThemeController.instance.restoreAppearancePreference();
   runApp(const MeloopApp());
 }
 
@@ -34,13 +35,18 @@ class MeloopApp extends StatefulWidget {
   State<MeloopApp> createState() => _MeloopAppState();
 }
 
-class _MeloopAppState extends State<MeloopApp> {
+class _MeloopAppState extends State<MeloopApp> with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   late final NotificationController _notificationController;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    MeloopThemeController.instance.setPlatformBrightness(
+      WidgetsBinding.instance.platformDispatcher.platformBrightness,
+      notify: false,
+    );
     _notificationController = NotificationController(
       repository: widget.notificationRepository ?? MockNotificationRepository(),
       playSound: false,
@@ -48,7 +54,15 @@ class _MeloopAppState extends State<MeloopApp> {
   }
 
   @override
+  void didChangePlatformBrightness() {
+    MeloopThemeController.instance.setPlatformBrightness(
+      WidgetsBinding.instance.platformDispatcher.platformBrightness,
+    );
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _notificationController.dispose();
     super.dispose();
   }
@@ -60,34 +74,42 @@ class _MeloopAppState extends State<MeloopApp> {
       animation: themeCtrl,
       builder: (context, _) {
         final accent = themeCtrl.primaryColor;
+        final isDark = themeCtrl.isDarkMode;
+        final surfaceBg = isDark ? const Color(0xFF161F2C) : Colors.white;
         return MaterialApp(
           navigatorKey: _navigatorKey,
           title: 'Meloop',
           debugShowCheckedModeBanner: false,
           theme: ThemeData(
+            brightness: isDark ? Brightness.dark : Brightness.light,
             primaryColor: accent,
             colorScheme: ColorScheme.fromSeed(
               seedColor: accent,
+              brightness: isDark ? Brightness.dark : Brightness.light,
               primary: accent,
-              surface: Colors.white,
-              surfaceContainerLowest: Colors.white,
-              surfaceContainerLow: const Color(0xFFFAFAFA),
-              surfaceContainer: Colors.white,
-              surfaceContainerHigh: Colors.white,
-              surfaceContainerHighest: const Color(0xFFF2F6F5),
+              surface: surfaceBg,
+              surfaceContainerLowest: surfaceBg,
+              surfaceContainerLow: isDark
+                  ? const Color(0xFF1A2433)
+                  : const Color(0xFFFAFAFA),
+              surfaceContainer: surfaceBg,
+              surfaceContainerHigh: surfaceBg,
+              surfaceContainerHighest: isDark
+                  ? const Color(0xFF222E40)
+                  : const Color(0xFFF2F6F5),
               surfaceTint: Colors.transparent,
             ),
             scaffoldBackgroundColor: Colors.transparent,
-            popupMenuTheme: const PopupMenuThemeData(
-              color: Colors.white,
+            popupMenuTheme: PopupMenuThemeData(
+              color: surfaceBg,
               surfaceTintColor: Colors.transparent,
             ),
-            dialogTheme: const DialogThemeData(
-              backgroundColor: Colors.white,
+            dialogTheme: DialogThemeData(
+              backgroundColor: surfaceBg,
               surfaceTintColor: Colors.transparent,
             ),
-            cardTheme: const CardThemeData(
-              color: Colors.white,
+            cardTheme: CardThemeData(
+              color: surfaceBg,
               surfaceTintColor: Colors.transparent,
             ),
             textTheme: MeloopTypography.lexendTextTheme(),

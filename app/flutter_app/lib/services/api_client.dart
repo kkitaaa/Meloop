@@ -8,6 +8,7 @@ import 'package:flutter_app/models/account_settings.dart';
 import 'package:flutter_app/models/api_response.dart';
 import 'package:flutter_app/models/demo_data.dart';
 import 'package:flutter_app/models/feed_data.dart';
+import 'package:flutter_app/models/gamification_progress.dart';
 import 'package:flutter_app/models/global_search.dart';
 import 'package:flutter_app/models/music_track.dart';
 import 'package:flutter_app/models/music_preferences.dart';
@@ -505,6 +506,127 @@ class ApiClient implements PostPublisher {
       'GET',
       '/v1/users/${Uri.encodeComponent(normalized)}/profile',
       SocialUserProfile.fromJson,
+    );
+  }
+
+  /// Perfil reducido desde `social-service` (`GET /friends/:id/profile`), útil
+  /// como respaldo cuando `user-service` no puede consultar estadísticas sociales.
+  Future<ApiResponse<SocialUserProfile>> getFriendProfile(String userId) {
+    final normalized = userId.trim();
+    if (normalized.isEmpty) {
+      throw const ApiException(
+        message: 'No se pudo identificar el perfil del amigo.',
+      );
+    }
+    return _requestEnvelope(
+      'GET',
+      '${ApiConfig.friendsEndpoint}/${Uri.encodeComponent(normalized)}/profile',
+      (json) {
+        final parsed = SocialUserProfile.fromJson(json);
+        return parsed.copyWith(
+          isFriend: true,
+          friendshipStatus: 'friends',
+          canSendFriendRequest: false,
+        );
+      },
+    );
+  }
+
+  /// Consulta el progreso real de nivel y experiencia (`GET /api/v1/gamification/me/progress`).
+  Future<ApiResponse<GamificationProgress>> getGamificationProgress() async {
+    try {
+      final response = await _dio.get<Object?>(
+        '/api/v1/gamification/me/progress',
+      );
+      return _decodeGamificationResponse(response);
+    } on ApiException {
+      rethrow;
+    } on DioException catch (error) {
+      final responseData = error.response?.data;
+      throw ApiException(
+        statusCode: error.response?.statusCode,
+        errorCode: _readErrorCode(responseData),
+        message:
+            _readErrorMessage(responseData) ??
+            'No se pudo cargar tu progreso de nivel y experiencia.',
+      );
+    } on FormatException catch (error) {
+      throw ApiException(message: error.message);
+    }
+  }
+
+  /// Persiste experiencia real en `gamification-service` (`POST /api/v1/gamification/xp`).
+  Future<ApiResponse<GamificationProgress>> addExperience({
+    required String userId,
+    required int xp,
+  }) async {
+    final normalizedId = userId.trim();
+    if (normalizedId.isEmpty || xp <= 0) {
+      throw const ApiException(
+        message: 'No se pudo registrar la experiencia de la sesión.',
+      );
+    }
+    try {
+      final response = await _dio.post<Object?>(
+        '/api/v1/gamification/xp',
+        data: {'user_id': normalizedId, 'xp': xp},
+      );
+      return _decodeGamificationResponse(response);
+    } on ApiException {
+      rethrow;
+    } on DioException catch (error) {
+      final responseData = error.response?.data;
+      throw ApiException(
+        statusCode: error.response?.statusCode,
+        errorCode: _readErrorCode(responseData),
+        message:
+            _readErrorMessage(responseData) ??
+            'No se pudo guardar la experiencia ganada.',
+      );
+    } on FormatException catch (error) {
+      throw ApiException(message: error.message);
+    }
+  }
+
+  ApiResponse<GamificationProgress> _decodeGamificationResponse(
+    Response<Object?> response,
+  ) {
+    final body = response.data;
+    if (body is! Map<String, dynamic>) {
+      throw const FormatException(
+        'Respuesta inválida del servicio de gamificación.',
+      );
+    }
+    if (response.statusCode == null ||
+        response.statusCode! < 200 ||
+        response.statusCode! >= 300) {
+      throw ApiException(
+        statusCode: response.statusCode,
+        errorCode: _readErrorCode(body),
+        message:
+            _readErrorMessage(body) ??
+            'El servicio de gamificación respondió con un error.',
+      );
+    }
+    if (body['success'] is bool) {
+      final result = ApiResponse<GamificationProgress>.fromJson(
+        body,
+        GamificationProgress.fromJson,
+      );
+      if (!result.success) {
+        throw ApiException(
+          statusCode: response.statusCode,
+          errorCode: result.error?.code,
+          message:
+              result.error?.message ??
+              'El servicio de gamificación rechazó la solicitud.',
+        );
+      }
+      return result;
+    }
+    return ApiResponse<GamificationProgress>(
+      success: true,
+      data: GamificationProgress.fromJson(body),
     );
   }
 

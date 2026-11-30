@@ -4,11 +4,13 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/material.dart';
 
 import '../core/navigation/desktop_navigation_shell.dart';
-import '../features/settings/presentation/account_settings_screen.dart';
 import '../features/music/presentation/music_preferences_screen.dart';
+import '../features/profile/models/profile_customization.dart';
 import '../features/profile/presentation/blocked_users_screen.dart';
+import '../features/settings/presentation/account_settings_screen.dart';
 import '../services/api_client.dart';
 import '../services/post_audio_playback.dart';
+import '../services/spotify_playback_controller.dart';
 import '../theme/meloop_theme_controller.dart';
 import '../theme/meloop_typography.dart';
 import 'meloop_pill_tabs.dart';
@@ -631,85 +633,156 @@ class _HeaderMiniPlayer extends StatefulWidget {
 }
 
 class _HeaderMiniPlayerState extends State<_HeaderMiniPlayer> {
-  bool _localPlaying = false;
-
   @override
   Widget build(BuildContext context) {
     final playback = PostAudioPlaybackController.shared;
+    final spotify = SpotifyPlaybackController.shared;
+
+    // TODO(spotify-integration): Este mini reproductor escucha directamente a
+    // `SpotifyPlaybackController.shared` (y como respaldo al audio embebido de
+    // publicaciones en `PostAudioPlaybackController.shared`).
+    // Cuando Spotify no esté reproduciendo nada, permanece en estado inactivo
+    // sin datos ficticios. Al conectar Spotify OAuth + polling en
+    // `SpotifyPlaybackController`, este widget se activará automáticamente.
     return AnimatedBuilder(
-      animation: playback,
+      animation: Listenable.merge([playback, spotify]),
       builder: (context, _) {
-        final hasActiveAudio = playback.activePostId != null;
-        final isPlaying = hasActiveAudio ? playback.isPlaying : _localPlaying;
-        final position = hasActiveAudio
-            ? playback.position
-            : const Duration(minutes: 2, seconds: 36);
-        final duration = hasActiveAudio && playback.duration != null
-            ? playback.duration!
-            : const Duration(minutes: 3, seconds: 57);
-        final progress = duration.inMilliseconds > 0
+        final spotifyTrack = spotify.currentTrack;
+        final hasSpotifyTrack = spotify.isListening && spotifyTrack != null;
+        final hasPostAudio = playback.activePostId != null;
+        final isActive = hasSpotifyTrack || hasPostAudio;
+
+        final isPlaying = hasSpotifyTrack
+            ? spotifyTrack.isPlaying
+            : (hasPostAudio ? playback.isPlaying : false);
+        final position = hasSpotifyTrack
+            ? spotifyTrack.position
+            : (hasPostAudio ? playback.position : Duration.zero);
+        final duration = hasSpotifyTrack
+            ? spotifyTrack.duration
+            : (hasPostAudio && playback.duration != null
+                  ? playback.duration!
+                  : Duration.zero);
+        final progress = isActive && duration.inMilliseconds > 0
             ? (position.inMilliseconds / duration.inMilliseconds).clamp(
                 0.0,
                 1.0,
               )
             : 0.0;
 
-        return Container(
+        final titleText = hasSpotifyTrack
+            ? spotifyTrack.title
+            : hasPostAudio
+            ? 'Audio de publicación'
+            : 'Spotify inactivo';
+        final albumText = hasSpotifyTrack ? spotifyTrack.album : '';
+        final artistText = hasSpotifyTrack
+            ? spotifyTrack.artist
+            : hasPostAudio
+            ? 'Reproduciendo en Meloop'
+            : 'Sin reproducción activa';
+
+        final inactiveSurface = Color.lerp(
+          widget.pillColor,
+          Colors.black,
+          0.34,
+        )!.withValues(alpha: 0.72);
+        final controlColor = Colors.white.withValues(
+          alpha: isActive ? 0.88 : 0.32,
+        );
+        final playButtonBg = isActive
+            ? Colors.white
+            : Colors.white.withValues(alpha: 0.20);
+        final playIconColor = isActive
+            ? const Color(0xFF136862)
+            : Colors.white.withValues(alpha: 0.48);
+
+        final playerCard = Container(
+          key: ValueKey<String>(
+            isActive
+                ? 'navbar-spotify-player-active'
+                : 'navbar-spotify-player-inactive',
+          ),
           width: widget.width,
           height: 58,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                widget.pillColor,
-                Color.lerp(widget.pillColor, Colors.black, 0.22)!,
-              ],
-            ),
+            color: isActive ? null : inactiveSurface,
+            gradient: isActive
+                ? LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      widget.pillColor,
+                      Color.lerp(widget.pillColor, Colors.black, 0.22)!,
+                    ],
+                  )
+                : null,
             borderRadius: BorderRadius.circular(12),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.16),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-            ],
+            border: isActive
+                ? null
+                : Border.all(
+                    color: Colors.white.withValues(alpha: 0.16),
+                    width: 1,
+                  ),
+            boxShadow: isActive
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.16),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
           ),
           child: Row(
             children: [
-              // Controles prev / play / next
+              // Controles prev / play / next (deshabilitados cuando Spotify está inactivo)
               if (!widget.compact) ...[
-                Icon(
-                  Icons.skip_previous_rounded,
-                  color: Colors.white.withValues(alpha: 0.8),
-                  size: 20,
+                InkWell(
+                  onTap: hasSpotifyTrack ? spotify.skipPrevious : null,
+                  borderRadius: BorderRadius.circular(14),
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Icon(
+                      Icons.skip_previous_rounded,
+                      color: controlColor,
+                      size: 20,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 4),
               ],
               InkWell(
-                onTap: () => setState(() => _localPlaying = !_localPlaying),
+                onTap: hasSpotifyTrack ? spotify.togglePlayPause : null,
                 borderRadius: BorderRadius.circular(18),
                 child: Container(
                   width: 32,
                   height: 32,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
+                  decoration: BoxDecoration(
+                    color: playButtonBg,
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
                     isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                    color: const Color(0xFF136862),
+                    color: playIconColor,
                     size: 21,
                   ),
                 ),
               ),
               if (!widget.compact) ...[
                 const SizedBox(width: 4),
-                Icon(
-                  Icons.skip_next_rounded,
-                  color: Colors.white.withValues(alpha: 0.8),
-                  size: 20,
+                InkWell(
+                  onTap: hasSpotifyTrack ? spotify.skipNext : null,
+                  borderRadius: BorderRadius.circular(14),
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Icon(
+                      Icons.skip_next_rounded,
+                      color: controlColor,
+                      size: 20,
+                    ),
+                  ),
                 ),
               ],
               const SizedBox(width: 12),
@@ -728,41 +801,45 @@ class _HeaderMiniPlayerState extends State<_HeaderMiniPlayer> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                'Flashing Lights',
+                                titleText,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: MeloopTypography.musicPlayer(
                                   fontSize: 13.5,
-                                  color: Colors.white,
+                                  color: Colors.white.withValues(
+                                    alpha: isActive ? 1.0 : 0.72,
+                                  ),
                                   height: 1.05,
                                 ),
                               ),
                               Row(
                                 children: [
-                                  Flexible(
-                                    child: Text(
-                                      'Graduation',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: MeloopTypography.musicPlayer(
-                                        fontSize: 12,
-                                        color: Colors.white.withValues(
-                                          alpha: 0.88,
+                                  if (albumText.isNotEmpty) ...[
+                                    Flexible(
+                                      child: Text(
+                                        albumText,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: MeloopTypography.musicPlayer(
+                                          fontSize: 12,
+                                          color: Colors.white.withValues(
+                                            alpha: 0.88,
+                                          ),
+                                          height: 1.1,
                                         ),
-                                        height: 1.1,
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
+                                    const SizedBox(width: 8),
+                                  ],
                                   Flexible(
                                     child: Text(
-                                      'Kanye West',
+                                      artistText,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: MeloopTypography.musicPlayer(
                                         fontSize: 11.5,
                                         color: Colors.white.withValues(
-                                          alpha: 0.62,
+                                          alpha: isActive ? 0.68 : 0.48,
                                         ),
                                         height: 1.1,
                                       ),
@@ -773,7 +850,7 @@ class _HeaderMiniPlayerState extends State<_HeaderMiniPlayer> {
                             ],
                           ),
                         ),
-                        if (!widget.compact)
+                        if (!widget.compact && isActive)
                           Padding(
                             padding: const EdgeInsets.only(left: 8),
                             child: Text(
@@ -793,9 +870,13 @@ class _HeaderMiniPlayerState extends State<_HeaderMiniPlayer> {
                         height: 3.5,
                         child: LinearProgressIndicator(
                           value: progress,
-                          backgroundColor: Colors.white.withValues(alpha: 0.25),
-                          valueColor: const AlwaysStoppedAnimation<Color>(
-                            Colors.white,
+                          backgroundColor: Colors.white.withValues(
+                            alpha: isActive ? 0.25 : 0.14,
+                          ),
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            Colors.white.withValues(
+                              alpha: isActive ? 1.0 : 0.30,
+                            ),
                           ),
                         ),
                       ),
@@ -809,18 +890,27 @@ class _HeaderMiniPlayerState extends State<_HeaderMiniPlayer> {
                 width: 24,
                 height: 24,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.16),
+                  color: Colors.white.withValues(alpha: isActive ? 0.18 : 0.08),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
-                  Icons.graphic_eq_rounded,
-                  color: Colors.white,
-                  size: 15,
+                child: Icon(
+                  isActive ? Icons.graphic_eq_rounded : Icons.music_off_rounded,
+                  color: Colors.white.withValues(alpha: isActive ? 1.0 : 0.44),
+                  size: 14,
                 ),
               ),
             ],
           ),
         );
+
+        if (!isActive) {
+          return Tooltip(
+            message:
+                'Spotify inactivo · Próximamente podrás conectar tu cuenta',
+            child: playerCard,
+          );
+        }
+        return playerCard;
       },
     );
   }
@@ -851,192 +941,333 @@ class _HeaderProfileDropdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return PopupMenuButton<_ProfileMenuAction>(
-      tooltip: 'Perfil y opciones',
-      offset: const Offset(0, 52),
-      color: Colors.white,
-      elevation: 10,
-      constraints: const BoxConstraints(minWidth: 250, maxWidth: 340),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      onSelected: (action) async {
-        switch (action) {
-          case _ProfileMenuAction.viewProfile:
-            onProfileTap?.call();
-          case _ProfileMenuAction.accountSettings:
-            onAccountSettingsTap();
-          case _ProfileMenuAction.musicPreferences:
-            onMusicPreferencesTap();
-          case _ProfileMenuAction.blockedUsers:
-            onBlockedUsersTap();
-          case _ProfileMenuAction.moderationQueue:
-            onModerationTap?.call();
-          case _ProfileMenuAction.logout:
-            await SessionLogout.perform(context, apiClient: apiClient);
-        }
-      },
-      itemBuilder: (context) => [
-        PopupMenuItem(
-          value: _ProfileMenuAction.viewProfile,
-          child: Row(
-            children: [
-              const Icon(
-                Icons.person_outline_rounded,
-                color: Color(0xFF16877F),
-                size: 20,
-              ),
-              const SizedBox(width: 12),
-              Flexible(
-                child: Text(
-                  'Mirar Perfil',
-                  overflow: TextOverflow.ellipsis,
-                  style: MeloopTypography.lexend(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: const Color(0xFF182222),
-                  ),
-                ),
-              ),
-            ],
+    return AnimatedBuilder(
+      animation: MeloopThemeController.instance,
+      builder: (context, _) {
+        final themeCtrl = MeloopThemeController.instance;
+        final isDark = themeCtrl.isDarkCardStyle;
+        final menuBg = isDark ? const Color(0xFF17202D) : Colors.white;
+        final textColor = themeCtrl.cardTitleColor;
+        final iconAccent = themeCtrl.accentLinkColor;
+        final borderColor = isDark
+            ? Colors.white.withValues(alpha: 0.14)
+            : themeCtrl.primaryColor.withValues(alpha: 0.14);
+
+        return PopupMenuButton<_ProfileMenuAction>(
+          tooltip: 'Perfil y opciones',
+          offset: const Offset(0, 52),
+          color: menuBg,
+          elevation: 14,
+          constraints: const BoxConstraints(minWidth: 274, maxWidth: 340),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: borderColor, width: 1.1),
           ),
-        ),
-        const PopupMenuDivider(height: 8),
-        PopupMenuItem(
-          value: _ProfileMenuAction.accountSettings,
-          child: Row(
-            children: [
-              const Icon(
-                Icons.manage_accounts_outlined,
-                color: Color(0xFF16877F),
-                size: 20,
-              ),
-              const SizedBox(width: 12),
-              Flexible(
-                child: Text(
-                  'Configuración de cuenta',
-                  overflow: TextOverflow.ellipsis,
-                  style: MeloopTypography.lexend(
-                    fontSize: 14,
-                    color: const Color(0xFF182222),
+          onSelected: (action) async {
+            switch (action) {
+              case _ProfileMenuAction.viewProfile:
+                onProfileTap?.call();
+              case _ProfileMenuAction.accountSettings:
+                onAccountSettingsTap();
+              case _ProfileMenuAction.musicPreferences:
+                onMusicPreferencesTap();
+              case _ProfileMenuAction.blockedUsers:
+                onBlockedUsersTap();
+              case _ProfileMenuAction.moderationQueue:
+                onModerationTap?.call();
+              case _ProfileMenuAction.logout:
+                await SessionLogout.perform(context, apiClient: apiClient);
+            }
+          },
+          itemBuilder: (menuContext) => [
+            PopupMenuItem(
+              value: _ProfileMenuAction.viewProfile,
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.person_outline_rounded,
+                    color: iconAccent,
+                    size: 20,
                   ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        PopupMenuItem(
-          value: _ProfileMenuAction.musicPreferences,
-          child: Row(
-            children: [
-              const Icon(
-                Icons.queue_music_rounded,
-                color: Color(0xFF16877F),
-                size: 20,
-              ),
-              const SizedBox(width: 12),
-              Flexible(
-                child: Text(
-                  'Preferencias musicales',
-                  overflow: TextOverflow.ellipsis,
-                  style: MeloopTypography.lexend(
-                    fontSize: 14,
-                    color: const Color(0xFF182222),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        PopupMenuItem(
-          value: _ProfileMenuAction.blockedUsers,
-          child: Row(
-            children: [
-              const Icon(
-                Icons.block_rounded,
-                color: Color(0xFF16877F),
-                size: 20,
-              ),
-              const SizedBox(width: 12),
-              Flexible(
-                child: Text(
-                  'Usuarios bloqueados',
-                  overflow: TextOverflow.ellipsis,
-                  style: MeloopTypography.lexend(
-                    fontSize: 14,
-                    color: const Color(0xFF182222),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (onModerationTap != null) ...[
-          const PopupMenuDivider(height: 8),
-          PopupMenuItem(
-            value: _ProfileMenuAction.moderationQueue,
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.shield_outlined,
-                  color: Color(0xFF16877F),
-                  size: 20,
-                ),
-                const SizedBox(width: 12),
-                Flexible(
-                  child: Text(
-                    'Cola de moderación',
-                    overflow: TextOverflow.ellipsis,
-                    style: MeloopTypography.lexend(
-                      fontSize: 14,
-                      color: const Color(0xFF182222),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      'Mirar Perfil',
+                      overflow: TextOverflow.ellipsis,
+                      style: MeloopTypography.lexend(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: textColor,
+                      ),
                     ),
                   ),
+                ],
+              ),
+            ),
+            const PopupMenuDivider(height: 8),
+            PopupMenuItem<_ProfileMenuAction>(
+              enabled: false,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              child: _ProfileMenuAppearancePicker(
+                onModeSelected: (mode) {
+                  MeloopThemeController.instance.setAppearanceMode(mode);
+                  Navigator.of(menuContext).pop();
+                },
+              ),
+            ),
+            const PopupMenuDivider(height: 8),
+            PopupMenuItem(
+              value: _ProfileMenuAction.accountSettings,
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.manage_accounts_outlined,
+                    color: iconAccent,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      'Configuración de cuenta',
+                      overflow: TextOverflow.ellipsis,
+                      style: MeloopTypography.lexend(
+                        fontSize: 14,
+                        color: textColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            PopupMenuItem(
+              value: _ProfileMenuAction.musicPreferences,
+              child: Row(
+                children: [
+                  Icon(Icons.queue_music_rounded, color: iconAccent, size: 20),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      'Preferencias musicales',
+                      overflow: TextOverflow.ellipsis,
+                      style: MeloopTypography.lexend(
+                        fontSize: 14,
+                        color: textColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            PopupMenuItem(
+              value: _ProfileMenuAction.blockedUsers,
+              child: Row(
+                children: [
+                  Icon(Icons.block_rounded, color: iconAccent, size: 20),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      'Usuarios bloqueados',
+                      overflow: TextOverflow.ellipsis,
+                      style: MeloopTypography.lexend(
+                        fontSize: 14,
+                        color: textColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (onModerationTap != null) ...[
+              const PopupMenuDivider(height: 8),
+              PopupMenuItem(
+                value: _ProfileMenuAction.moderationQueue,
+                child: Row(
+                  children: [
+                    Icon(Icons.shield_outlined, color: iconAccent, size: 20),
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Text(
+                        'Cola de moderación',
+                        overflow: TextOverflow.ellipsis,
+                        style: MeloopTypography.lexend(
+                          fontSize: 14,
+                          color: textColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const PopupMenuDivider(height: 8),
+            PopupMenuItem(
+              value: _ProfileMenuAction.logout,
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.logout_rounded,
+                    color: Color(0xFFE05252),
+                    size: 20,
+                  ),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      'Cerrar sesión',
+                      overflow: TextOverflow.ellipsis,
+                      style: MeloopTypography.lexend(
+                        fontSize: 14,
+                        color: const Color(0xFFE05252),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          child: Container(
+            width: 44,
+            height: 44,
+            padding: const EdgeInsets.all(2.5),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(6),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.16),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
                 ),
               ],
             ),
+            child: const MeloopImagePlaceholder(
+              iconSize: 20,
+              borderRadius: BorderRadius.all(Radius.circular(4)),
+              backgroundColor: Color(0xFFE7EFEE),
+              iconColor: Color(0xFF16877F),
+              borderColor: null,
+            ),
           ),
-        ],
-        const PopupMenuDivider(height: 8),
-        PopupMenuItem(
-          value: _ProfileMenuAction.logout,
+        );
+      },
+    );
+  }
+}
+
+class _ProfileMenuAppearancePicker extends StatelessWidget {
+  const _ProfileMenuAppearancePicker({required this.onModeSelected});
+
+  final ValueChanged<MeloopAppearanceMode> onModeSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final themeCtrl = MeloopThemeController.instance;
+    final isDark = themeCtrl.isDarkCardStyle;
+    final currentMode = themeCtrl.ownConfig.appearanceMode;
+    final accent = themeCtrl.primaryColor;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Icon(
+              isDark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
+              size: 16,
+              color: themeCtrl.accentLinkColor,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              'Apariencia',
+              style: MeloopTypography.lexend(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: themeCtrl.cardTitleColor,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.06)
+                : const Color(0xFFF0F5F4),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.10)
+                  : const Color(0xFFDCE7E5),
+            ),
+          ),
           child: Row(
             children: [
-              const Icon(Icons.logout_rounded, color: Colors.red, size: 20),
-              const SizedBox(width: 12),
-              Flexible(
-                child: Text(
-                  'Cerrar sesión',
-                  overflow: TextOverflow.ellipsis,
-                  style: MeloopTypography.lexend(
-                    fontSize: 14,
-                    color: Colors.red,
+              for (final mode in MeloopAppearanceMode.values)
+                Expanded(
+                  child: _buildChip(
+                    mode: mode,
+                    selected: currentMode == mode,
+                    accent: accent,
+                    isDark: isDark,
+                    mutedColor: themeCtrl.cardMutedColor,
                   ),
                 ),
-              ),
             ],
           ),
         ),
       ],
-      child: Container(
-        width: 44,
-        height: 44,
-        padding: const EdgeInsets.all(2.5),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(6),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.16),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: const MeloopImagePlaceholder(
-          iconSize: 20,
-          borderRadius: BorderRadius.all(Radius.circular(4)),
-          backgroundColor: Color(0xFFE7EFEE),
-          iconColor: Color(0xFF16877F),
-          borderColor: null,
+    );
+  }
+
+  Widget _buildChip({
+    required MeloopAppearanceMode mode,
+    required bool selected,
+    required Color accent,
+    required bool isDark,
+    required Color mutedColor,
+  }) {
+    final icon = switch (mode) {
+      MeloopAppearanceMode.system => Icons.brightness_auto_rounded,
+      MeloopAppearanceMode.light => Icons.light_mode_rounded,
+      MeloopAppearanceMode.dark => Icons.dark_mode_rounded,
+    };
+    return Material(
+      color: selected ? accent : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        key: ValueKey('profile_menu_appearance_${mode.id}'),
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => onModeSelected(mode),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 13.5,
+                color: selected ? Colors.white : mutedColor,
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  mode.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: MeloopTypography.lexend(
+                    fontSize: 11,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected
+                        ? Colors.white
+                        : (isDark
+                              ? const Color(0xFFD2E0DF)
+                              : const Color(0xFF334746)),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

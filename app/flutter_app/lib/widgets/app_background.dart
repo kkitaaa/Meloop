@@ -18,6 +18,7 @@ class AppBackground extends StatelessWidget {
         painter: _AppBackgroundPainter(
           theme: controller.colorTheme,
           pattern: controller.backgroundPattern,
+          isDark: controller.isDarkMode,
         ),
         child: const SizedBox.expand(),
       ),
@@ -26,16 +27,27 @@ class AppBackground extends StatelessWidget {
 }
 
 class _AppBackgroundPainter extends CustomPainter {
-  const _AppBackgroundPainter({required this.theme, required this.pattern});
+  const _AppBackgroundPainter({
+    required this.theme,
+    required this.pattern,
+    required this.isDark,
+  });
 
   final MeloopColorTheme theme;
   final MeloopBackgroundPattern pattern;
+  final bool isDark;
 
   @override
   void paint(Canvas canvas, Size size) {
     switch (pattern) {
       case MeloopBackgroundPattern.tealRadial:
-        _paintRadialGradient(canvas, size, theme.bgStart, theme.bgEnd);
+        final start = isDark
+            ? Color.lerp(theme.bgStart, const Color(0xFF0A141F), 0.54)!
+            : theme.bgStart;
+        final end = isDark
+            ? Color.lerp(theme.bgEnd, const Color(0xFF050A12), 0.64)!
+            : theme.bgEnd;
+        _paintRadialGradient(canvas, size, start, end);
       case MeloopBackgroundPattern.pastelGrid:
         _paintPastelGrid(canvas, size);
       case MeloopBackgroundPattern.aeroBubbles:
@@ -79,10 +91,16 @@ class _AppBackgroundPainter extends CustomPainter {
   }
 
   void _paintPastelGrid(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = theme.gridBg);
+    final bg = isDark
+        ? Color.lerp(const Color(0xFF0D141F), theme.bgEnd, 0.24)!
+        : theme.gridBg;
+    final lineColor = isDark
+        ? theme.headerTop.withValues(alpha: 0.13)
+        : theme.gridLine;
+    canvas.drawRect(Offset.zero & size, Paint()..color = bg);
     final linePaint = Paint()
-      ..color = theme.gridLine
-      ..strokeWidth = 2.0;
+      ..color = lineColor
+      ..strokeWidth = isDark ? 1.3 : 2.0;
     const step = 44.0;
     for (double x = 0; x <= size.width; x += step) {
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), linePaint);
@@ -96,11 +114,17 @@ class _AppBackgroundPainter extends CustomPainter {
     final bgShader = ui.Gradient.linear(
       Offset.zero,
       Offset(0, size.height),
-      [
-        Color.lerp(theme.headerTop, Colors.white, 0.28)!,
-        theme.bgStart,
-        theme.bgEnd,
-      ],
+      isDark
+          ? [
+              Color.lerp(theme.headerTop, const Color(0xFF0C1826), 0.70)!,
+              Color.lerp(theme.bgStart, const Color(0xFF08121D), 0.65)!,
+              const Color(0xFF060B14),
+            ]
+          : [
+              Color.lerp(theme.headerTop, Colors.white, 0.28)!,
+              theme.bgStart,
+              theme.bgEnd,
+            ],
       const [0.0, 0.52, 1.0],
     );
     canvas.drawRect(Offset.zero & size, Paint()..shader = bgShader);
@@ -166,8 +190,14 @@ class _AppBackgroundPainter extends CustomPainter {
   }
 
   void _paintDotNotebook(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = theme.gridBg);
-    final dotPaint = Paint()..color = theme.gridLine;
+    final bg = isDark
+        ? Color.lerp(const Color(0xFF0E1520), theme.bgEnd, 0.22)!
+        : theme.gridBg;
+    final dotColor = isDark
+        ? theme.headerTop.withValues(alpha: 0.20)
+        : theme.gridLine;
+    canvas.drawRect(Offset.zero & size, Paint()..color = bg);
+    final dotPaint = Paint()..color = dotColor;
     const step = 30.0;
     for (double y = 16; y < size.height; y += step) {
       for (double x = 16; x < size.width; x += step) {
@@ -206,5 +236,7 @@ class _AppBackgroundPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _AppBackgroundPainter oldDelegate) =>
-      oldDelegate.theme != theme || oldDelegate.pattern != pattern;
+      oldDelegate.theme != theme ||
+      oldDelegate.pattern != pattern ||
+      oldDelegate.isDark != isDark;
 }

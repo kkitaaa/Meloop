@@ -17,6 +17,7 @@ import '../features/profile/presentation/profile_screen.dart';
 import '../features/search/presentation/global_search_route.dart';
 import '../services/api_client.dart';
 import '../services/auth_session.dart';
+import '../services/spotify_playback_controller.dart';
 import '../theme/meloop_theme_controller.dart';
 import '../theme/meloop_typography.dart';
 import '../widgets/app_settings_menu.dart';
@@ -48,29 +49,6 @@ class FeedScreen extends StatefulWidget {
 
 class FeedScreenState extends State<FeedScreen> {
   static const int _pageSize = 5;
-  static const _suggestedArtists =
-      <({String name, String genres, String stats})>[
-        (
-          name: 'Travis Scott',
-          genres: 'Hip Hop · Pop Rap · Hip Hop experimental',
-          stats: '100+ Canciones · 8 Álbumes',
-        ),
-        (
-          name: 'JPEGMAFIA',
-          genres: 'Hip Hop experimental · Hip Hop alternativo',
-          stats: '100+ Canciones · 6 Álbumes',
-        ),
-        (
-          name: 'Hideki Naganuma',
-          genres: 'J-POP · Electrónica · Funk · Breakbeat',
-          stats: '25+ Canciones · 5 Álbumes',
-        ),
-        (
-          name: 'Nanahira',
-          genres: 'J-POP · Electrónica · Denpa · Breakcore',
-          stats: '100+ Canciones · 14 Álbumes',
-        ),
-      ];
 
   Color get _tealAccent => MeloopThemeController.instance.primaryColor;
 
@@ -101,6 +79,7 @@ class FeedScreenState extends State<FeedScreen> {
 
     _fetchInitialPosts();
     _loadSidebarFriends();
+    unawaited(GamificationDemoController.instance.syncFromBackend(_apiClient));
     _scrollController.addListener(_handleInfiniteScroll);
   }
 
@@ -493,16 +472,30 @@ class FeedScreenState extends State<FeedScreen> {
                       child: SingleChildScrollView(
                         clipBehavior: Clip.none,
                         padding: const EdgeInsets.only(top: 14, bottom: 16),
-                        child: Column(
-                          children: [
-                            _buildPolaroidProfile(),
-                            const SizedBox(height: 22),
-                            _buildListeningTo(),
-                            const SizedBox(height: 22),
-                            _buildLevelCard(),
-                            const SizedBox(height: 22),
-                            _buildSuggestions(),
-                          ],
+                        child: AnimatedBuilder(
+                          animation: SpotifyPlaybackController.shared,
+                          builder: (context, _) {
+                            final spotify = SpotifyPlaybackController.shared;
+                            final activeTrack = spotify.isListening
+                                ? spotify.currentTrack
+                                : null;
+                            return Column(
+                              children: [
+                                _buildPolaroidProfile(),
+                                const SizedBox(height: 22),
+                                // TODO(spotify-integration): Solo se muestra cuando
+                                // `SpotifyPlaybackController.shared.isListening` es true
+                                // (ver `lib/services/spotify_playback_controller.dart`).
+                                if (activeTrack != null) ...[
+                                  _buildListeningTo(activeTrack),
+                                  const SizedBox(height: 22),
+                                ],
+                                _buildLevelCard(),
+                                const SizedBox(height: 22),
+                                _buildSuggestions(),
+                              ],
+                            );
+                          },
                         ),
                       ),
                     ),
@@ -542,13 +535,17 @@ class FeedScreenState extends State<FeedScreen> {
   Widget _buildMobileLayout() {
     final username = AuthSession.shared.user?.username ?? 'Nombre.de.usuario';
     final gamification = GamificationDemoController.instance;
+    final spotify = SpotifyPlaybackController.shared;
     const collapseTravel =
         _MobileFeedCollapsibleHeader.expandedHeight -
         _MobileFeedCollapsibleHeader.collapsedHeight;
 
     return AnimatedBuilder(
-      animation: gamification,
+      animation: Listenable.merge([gamification, spotify]),
       builder: (context, _) {
+        final activeSpotifyTrack = spotify.isListening
+            ? spotify.currentTrack
+            : null;
         return Stack(
           children: [
             Positioned.fill(
@@ -589,6 +586,7 @@ class FeedScreenState extends State<FeedScreen> {
                     xpNeeded: gamification.experienceNeeded,
                     levelLabel: _levelRankLabel(gamification.level),
                     activePinColor: gamification.activePinColor,
+                    activeSpotifyTrack: activeSpotifyTrack,
                     onProfileTap: _openOwnProfile,
                   );
                 },
@@ -688,11 +686,15 @@ class FeedScreenState extends State<FeedScreen> {
     );
   }
 
-  Widget _buildListeningTo() {
+  /// Tarjeta "Escuchando" del panel lateral de escritorio.
+  /// Solo se construye cuando `SpotifyPlaybackController.shared.isListening`
+  /// devuelve `true` con una pista activa.
+  Widget _buildListeningTo(SpotifyNowPlaying track) {
     final themeCtrl = MeloopThemeController.instance;
     final trackColor = themeCtrl.pillTrackColor;
     final darkerTrack = Color.lerp(trackColor, Colors.black, 0.22)!;
     return StackedPaperCard(
+      key: const ValueKey<String>('desktop-listening-card'),
       tintColor: const Color(0xFFF6F1D5),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       child: Column(
@@ -720,15 +722,45 @@ class FeedScreenState extends State<FeedScreen> {
             ),
             child: Row(
               children: [
-                MeloopImagePlaceholder(
-                  width: 48,
-                  height: 48,
-                  iconSize: 22,
-                  borderRadius: const BorderRadius.all(Radius.circular(6)),
-                  backgroundColor: Color.lerp(trackColor, Colors.black, 0.25)!,
-                  iconColor: Colors.white.withValues(alpha: 0.78),
-                  borderColor: Colors.white.withValues(alpha: 0.22),
-                ),
+                if (track.artworkUrl != null && track.artworkUrl!.isNotEmpty)
+                  ClipRRect(
+                    borderRadius: const BorderRadius.all(Radius.circular(6)),
+                    child: Image.network(
+                      track.artworkUrl!,
+                      width: 48,
+                      height: 48,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => MeloopImagePlaceholder(
+                        width: 48,
+                        height: 48,
+                        iconSize: 22,
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(6),
+                        ),
+                        backgroundColor: Color.lerp(
+                          trackColor,
+                          Colors.black,
+                          0.25,
+                        )!,
+                        iconColor: Colors.white.withValues(alpha: 0.78),
+                        borderColor: Colors.white.withValues(alpha: 0.22),
+                      ),
+                    ),
+                  )
+                else
+                  MeloopImagePlaceholder(
+                    width: 48,
+                    height: 48,
+                    iconSize: 22,
+                    borderRadius: const BorderRadius.all(Radius.circular(6)),
+                    backgroundColor: Color.lerp(
+                      trackColor,
+                      Colors.black,
+                      0.25,
+                    )!,
+                    iconColor: Colors.white.withValues(alpha: 0.78),
+                    borderColor: Colors.white.withValues(alpha: 0.22),
+                  ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -736,7 +768,7 @@ class FeedScreenState extends State<FeedScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        'Flashing Lights',
+                        track.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: MeloopTypography.musicPlayer(
@@ -748,21 +780,23 @@ class FeedScreenState extends State<FeedScreen> {
                       const SizedBox(height: 3),
                       Row(
                         children: [
-                          Flexible(
-                            child: Text(
-                              'Graduation',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: MeloopTypography.musicPlayer(
-                                color: Colors.white.withValues(alpha: 0.9),
-                                fontSize: 13.5,
+                          if (track.album.isNotEmpty) ...[
+                            Flexible(
+                              child: Text(
+                                track.album,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: MeloopTypography.musicPlayer(
+                                  color: Colors.white.withValues(alpha: 0.9),
+                                  fontSize: 13.5,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
+                            const SizedBox(width: 8),
+                          ],
                           Flexible(
                             child: Text(
-                              'Kanye West',
+                              track.artist,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: MeloopTypography.musicPlayer(
@@ -908,6 +942,15 @@ class FeedScreenState extends State<FeedScreen> {
     return 'Leyenda musical';
   }
 
+  /// Tarjeta de artistas recomendados en el panel lateral izquierdo.
+  ///
+  /// TODO(recommendations-ml): Conectar con `GET /recommendations/music/:userId`
+  /// en `recommendation-service` + `ml-service` + `music-service` (Spotify)
+  /// cuando:
+  /// 1. `recommendation-service` y `ml-service` estén desplegados en el clúster.
+  /// 2. `recommendation-service` acepte UUID de usuario (actualmente parsea
+  ///    `user_id` como entero con `strconv.Atoi`).
+  /// 3. `music-service` entregue metadatos reales del artista (géneros/portada).
   Widget _buildSuggestions() {
     final themeCtrl = MeloopThemeController.instance;
     return StackedPaperCard(
@@ -924,14 +967,33 @@ class FeedScreenState extends State<FeedScreen> {
               color: themeCtrl.cardTitleColor,
             ),
           ),
-          const SizedBox(height: 14),
-          for (final artist in _suggestedArtists)
-            _artistSuggestionTile(
-              name: artist.name,
-              genres: artist.genres,
-              stats: artist.stats,
+          const SizedBox(height: 18),
+          Icon(
+            Icons.auto_awesome_outlined,
+            size: 34,
+            color: themeCtrl.cardSubtleMutedColor,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Esperando implementación',
+            textAlign: TextAlign.center,
+            style: MeloopTypography.lexend(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: themeCtrl.cardTitleColor,
             ),
-          const SizedBox(height: 6),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Próximamente conectado a recomendaciones ML y Spotify.',
+            textAlign: TextAlign.center,
+            style: MeloopTypography.lexend(
+              fontSize: 11.5,
+              color: themeCtrl.cardMutedColor,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 14),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: _tealAccent,
@@ -950,73 +1012,6 @@ class FeedScreenState extends State<FeedScreen> {
                 fontWeight: FontWeight.w600,
                 color: Colors.white,
               ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _artistSuggestionTile({
-    required String name,
-    required String genres,
-    required String stats,
-  }) {
-    final themeCtrl = MeloopThemeController.instance;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: themeCtrl.isDarkCardStyle
-            ? themeCtrl.innerTileColor
-            : Colors.white.withValues(alpha: 0.72),
-        border: Border.all(color: themeCtrl.innerTileBorderColor),
-      ),
-      child: Row(
-        children: [
-          MeloopImagePlaceholder(
-            width: 46,
-            height: 46,
-            iconSize: 20,
-            backgroundColor: themeCtrl.placeholderBgColor,
-            iconColor: themeCtrl.placeholderIconColor,
-            borderColor: themeCtrl.placeholderBorderColor,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: MeloopTypography.lexend(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: themeCtrl.cardTitleColor,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  genres,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: MeloopTypography.lexend(
-                    fontSize: 10.5,
-                    color: themeCtrl.cardMutedColor,
-                  ),
-                ),
-                Text(
-                  stats,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: MeloopTypography.lexend(
-                    fontSize: 10,
-                    color: themeCtrl.cardSubtleMutedColor,
-                  ),
-                ),
-              ],
             ),
           ),
         ],
@@ -1295,6 +1290,7 @@ class _MobileFeedCollapsibleHeader extends StatelessWidget {
     required this.xpNeeded,
     required this.levelLabel,
     required this.activePinColor,
+    required this.activeSpotifyTrack,
     required this.onProfileTap,
   });
 
@@ -1305,6 +1301,7 @@ class _MobileFeedCollapsibleHeader extends StatelessWidget {
   final int xpNeeded;
   final String levelLabel;
   final Color? activePinColor;
+  final SpotifyNowPlaying? activeSpotifyTrack;
   final VoidCallback onProfileTap;
 
   static const double expandedHeight = 228.0;
@@ -1346,8 +1343,9 @@ class _MobileFeedCollapsibleHeader extends StatelessWidget {
           final rightLeft = hPad + leftW + gap;
           final rightW = math.max(0.0, innerWidth - leftW - gap);
 
-          final xpTop = ui.lerpDouble(18.0, 10.0, t)!;
-          final xpH = ui.lerpDouble(95.0, 60.0, t)!;
+          final hasSpotifyTrack = activeSpotifyTrack != null;
+          final xpTop = ui.lerpDouble(hasSpotifyTrack ? 18.0 : 52.0, 10.0, t)!;
+          final xpH = ui.lerpDouble(hasSpotifyTrack ? 95.0 : 126.0, 60.0, t)!;
 
           final expandedRightLeft = hPad + expandedLeftW + gap;
           final expandedRightW = math.max(
@@ -1382,8 +1380,8 @@ class _MobileFeedCollapsibleHeader extends StatelessWidget {
                 ),
               ),
 
-              // 1. Tarjeta "Escuchando" (se oculta suavemente al bajar)
-              if (listeningT > 0.01)
+              // 1. Tarjeta "Escuchando" (solo visible si Spotify reproduce una pista real)
+              if (activeSpotifyTrack != null && listeningT > 0.01)
                 Positioned(
                   key: const ValueKey<String>('mobile-header-listening'),
                   left: expandedRightLeft,
@@ -1397,7 +1395,7 @@ class _MobileFeedCollapsibleHeader extends StatelessWidget {
                       child: Transform.scale(
                         scale: listeningScale,
                         alignment: Alignment.topCenter,
-                        child: _buildMobileListeningCard(),
+                        child: _buildMobileListeningCard(activeSpotifyTrack!),
                       ),
                     ),
                   ),
@@ -1770,9 +1768,12 @@ class _MobileFeedCollapsibleHeader extends StatelessWidget {
     );
   }
 
-  Widget _buildMobileListeningCard() {
+  Widget _buildMobileListeningCard(SpotifyNowPlaying track) {
     final trackColor = MeloopThemeController.instance.pillTrackColor;
     final darkerTrack = Color.lerp(trackColor, Colors.black, 0.22)!;
+    final subtitle = track.album.isNotEmpty
+        ? '${track.album} · ${track.artist}'
+        : track.artist;
     return StackedPaperCard(
       tintColor: const Color(0xFFF6F1D5),
       backAngleDegrees: -1.1,
@@ -1826,7 +1827,7 @@ class _MobileFeedCollapsibleHeader extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Text(
-                          'Flashing Lights',
+                          track.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: MeloopTypography.musicPlayer(
@@ -1837,7 +1838,7 @@ class _MobileFeedCollapsibleHeader extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Graduation · Kanye West',
+                          subtitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: MeloopTypography.musicPlayer(

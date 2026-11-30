@@ -90,6 +90,7 @@ void main() {
     testWidgets('like actualiza el contador y muestra la XP animada', (
       tester,
     ) async {
+      GamificationDemoController.instance.resetSyncState();
       final postData = {
         "id": 20,
         "user": "Camila",
@@ -106,11 +107,21 @@ void main() {
         ),
       );
       await tester.tap(find.byTooltip('Dar like'));
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 220));
 
       expect(find.text('5 Likes'), findsOneWidget);
       expect(find.text('+10 XP'), findsOneWidget);
       expect(postData['is_liked'], isTrue);
+      expect(GamificationDemoController.instance.xp, xpBefore + 10);
+
+      // Spamear quitar y volver a dar like en la misma publicación NO da más XP
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Quitar like'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Dar like'));
+      await tester.pump(const Duration(milliseconds: 220));
+
+      expect(find.text('+10 XP'), findsNothing);
       expect(GamificationDemoController.instance.xp, xpBefore + 10);
     });
 
@@ -125,6 +136,8 @@ void main() {
         "isAuthor": false,
       };
       final progress = GamificationDemoController.instance;
+      progress.resetSyncState();
+      progress.xp = progress.experienceNeeded - 10;
       final startingLevel = progress.level;
 
       await tester.pumpWidget(
@@ -133,18 +146,10 @@ void main() {
           interactionService: _SuccessfulPostInteractionService(),
         ),
       );
-      for (
-        var attempt = 0;
-        attempt < 12 && progress.level == startingLevel;
-        attempt++
-      ) {
-        await tester.tap(find.byTooltip('Dar like'));
-        await tester.pump(const Duration(milliseconds: 200));
-        if (progress.level > startingLevel) break;
 
-        await tester.tap(find.byTooltip('Quitar like'));
-        await tester.pump(const Duration(milliseconds: 200));
-      }
+      await tester.tap(find.byTooltip('Dar like'));
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(progress.level, greaterThan(startingLevel));
 
       expect(find.byKey(const ValueKey('level-up-confetti')), findsOneWidget);
       expect(
@@ -217,6 +222,34 @@ void main() {
       // Verificar que se llamó al callback y salió el Snackbar
       verify(() => mockOnDelete.call()).called(1);
       expect(find.text("Publicación eliminada correctamente."), findsOneWidget);
+    });
+
+    testWidgets('dar like a una publicación propia no otorga XP', (
+      tester,
+    ) async {
+      final progress = GamificationDemoController.instance;
+      progress.resetSyncState();
+      final xpBefore = progress.xp;
+      final postData = {
+        "id": 99,
+        "user": "MiCuenta",
+        "content": "Mi propio post",
+        "likes": 1,
+        "isAuthor": true,
+      };
+
+      await tester.pumpWidget(
+        createWidgetUnderTest(
+          postData,
+          interactionService: _SuccessfulPostInteractionService(),
+        ),
+      );
+      await tester.tap(find.byTooltip('Dar like'));
+      await tester.pump(const Duration(milliseconds: 220));
+
+      expect(find.text('2 Likes'), findsOneWidget);
+      expect(find.text('+10 XP'), findsNothing);
+      expect(progress.xp, xpBefore);
     });
   });
 }

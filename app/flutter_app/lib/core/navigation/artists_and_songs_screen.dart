@@ -1156,29 +1156,16 @@ class ArtistsAndSongsScreenState extends State<ArtistsAndSongsScreen> {
     final themeCtrl = MeloopThemeController.instance;
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+        child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-          decoration: BoxDecoration(
-            color: themeCtrl.innerTileColor,
-            border: Border.all(color: themeCtrl.innerTileBorderColor),
-          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                height: 46,
-                width: 46,
-                decoration: BoxDecoration(
-                  color: themeCtrl.softBadgeBgColor,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(
-                  Icons.album_outlined,
-                  color: themeCtrl.softBadgeFgColor,
-                  size: 24,
-                ),
+              Icon(
+                Icons.album_outlined,
+                color: themeCtrl.cardSubtleMutedColor,
+                size: 46,
               ),
               const SizedBox(height: 12),
               Text(

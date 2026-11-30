@@ -8,6 +8,7 @@ import '../../../core/navigation/artists_and_songs_screen.dart';
 import '../../../core/navigation/desktop_navigation_shell.dart';
 import '../../../core/navigation/responsive_navigation_shell.dart';
 import '../../../models/feed_data.dart';
+import '../../../models/gamification_progress.dart';
 import '../../../models/music_preferences.dart';
 import '../../../models/social_profile.dart';
 import '../../../screens/friends_screen.dart';
@@ -94,6 +95,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   _ProfileBlogsFilter _blogsFilter = _ProfileBlogsFilter.recent;
   bool _isEditing = false;
   ProfileEditorTab _editorInitialTab = ProfileEditorTab.style;
+  ProfileEditorTab _activeEditorTab = ProfileEditorTab.style;
   String? _selectedStickerId;
   List<MusicPreference> _favoriteArtists = const [];
   bool _isLoadingFavoriteArtists = false;
@@ -148,6 +150,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     if (_profileStatus == 'own' && widget.openInventory) {
       _isEditing = true;
       _editorInitialTab = ProfileEditorTab.decorations;
+      _activeEditorTab = ProfileEditorTab.decorations;
     }
 
     if (_profileStatus == 'own') {
@@ -192,6 +195,7 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   Future<void> _loadOwnProfileAndFriends() async {
     if (mounted) setState(() => _isLoadingFriends = true);
+    var syncedProgress = false;
     try {
       final profileResp = await _apiClient.getOwnProfile();
       final profile = profileResp.data;
@@ -206,9 +210,24 @@ class _ProfileScreenState extends State<ProfileScreen>
           _bioController.text = profile.biography;
           _avatarUrl = profile.avatarUrl;
         });
+        if (_currentSessionUserId != null &&
+            _currentSessionUserId!.trim().isNotEmpty) {
+          GamificationDemoController.instance.applyServerProgress(
+            level: profile.level,
+            xp: profile.experience,
+            xpNeeded: GamificationProgress.nextLevelThreshold(profile.level),
+          );
+          syncedProgress = true;
+        }
       }
     } catch (_) {
       // Mantiene datos locales de sesión si el backend no está disponible.
+    }
+
+    if (!syncedProgress) {
+      unawaited(
+        GamificationDemoController.instance.syncFromBackend(_apiClient),
+      );
     }
 
     try {
@@ -316,6 +335,12 @@ class _ProfileScreenState extends State<ProfileScreen>
           _profileError = null;
           _isInitialLoading = false;
         });
+      } else if (error.statusCode != null && error.statusCode! >= 500) {
+        // Si `user-service` devuelve 502 ("No fue posible consultar las
+        // estadísticas sociales") u otro 5xx, respaldamos con `social-service`
+        // (`GET /friends/:id/profile`) y la lista de amigos/solicitudes para
+        // no bloquear la vista del perfil ni sus publicaciones.
+        await _loadThirdPartyProfileFallback(targetId);
       } else {
         setState(() {
           _isLoadingProfile = false;
@@ -331,6 +356,116 @@ class _ProfileScreenState extends State<ProfileScreen>
         _isInitialLoading = false;
       });
     }
+  }
+
+  Future<void> _loadThirdPartyProfileFallback(String targetId) async {
+    SocialUserProfile? fallbackProfile;
+
+    try {
+      final friendResp = await _apiClient.getFriendProfile(targetId);
+      fallbackProfile = friendResp.data;
+    } on ApiException catch (error) {
+      if (error.statusCode == 404) {
+        if (!mounted) return;
+        setState(() {
+          _profileStatus = 'blocked';
+          _isLoadingProfile = false;
+          _profileError = null;
+          _isInitialLoading = false;
+        });
+        return;
+      }
+    } catch (_) {
+      // Continuamos construyendo el respaldo con amigos/solicitudes y posts.
+    }
+
+    if (fallbackProfile == null) {
+      var resolvedUsername = _displayUsername;
+      var isFriend = false;
+      var friendshipStatus = 'none';
+      String? friendshipId;
+      var canSend = true;
+
+      try {
+        final socialResults = await Future.wait<Object>([
+          _apiClient.getSocialFriends(),
+          _apiClient.getSentFriendRequests(),
+          _apiClient.getReceivedFriendRequests(),
+        ]);
+        final friendsList =
+            ((socialResults[0] as dynamic).data as List<SocialFriend>?) ??
+            const <SocialFriend>[];
+        final sentList =
+            ((socialResults[1] as dynamic).data
+                as List<SocialFriendRequest>?) ??
+            const <SocialFriendRequest>[];
+        final receivedList =
+            ((socialResults[2] as dynamic).data
+                as List<SocialFriendRequest>?) ??
+            const <SocialFriendRequest>[];
+
+        final friendMatch = friendsList
+            .where((f) => f.userId == targetId)
+            .firstOrNull;
+        if (friendMatch != null) {
+          isFriend = true;
+          friendshipStatus = 'friends';
+          friendshipId = friendMatch.friendshipId;
+          canSend = false;
+          if (friendMatch.username.trim().isNotEmpty) {
+            resolvedUsername = friendMatch.username.trim();
+          }
+        } else {
+          final sentMatch = sentList
+              .where((r) => r.receiverId == targetId)
+              .firstOrNull;
+          if (sentMatch != null) {
+            friendshipStatus = 'pending_sent';
+            friendshipId = sentMatch.id;
+            canSend = false;
+            if (sentMatch.username.trim().isNotEmpty) {
+              resolvedUsername = sentMatch.username.trim();
+            }
+          } else {
+            final receivedMatch = receivedList
+                .where((r) => r.senderId == targetId)
+                .firstOrNull;
+            if (receivedMatch != null) {
+              friendshipStatus = 'pending_received';
+              friendshipId = receivedMatch.id;
+              canSend = false;
+              if (receivedMatch.username.trim().isNotEmpty) {
+                resolvedUsername = receivedMatch.username.trim();
+              }
+            }
+          }
+        }
+      } catch (_) {
+        // Conservamos los datos mínimos conocidos de la navegación.
+      }
+
+      fallbackProfile = SocialUserProfile(
+        id: targetId,
+        username: resolvedUsername,
+        isFriend: isFriend,
+        isPrivate: false,
+        friendshipStatus: friendshipStatus,
+        friendshipId: friendshipId,
+        canSendFriendRequest: canSend,
+      );
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _remoteProfile = fallbackProfile;
+      _displayUsername = fallbackProfile!.username;
+      _biography = fallbackProfile.biography;
+      _avatarUrl = fallbackProfile.avatarUrl;
+      _profileStatus = 'public';
+      _isLoadingProfile = false;
+      _profileError = null;
+    });
+    await _fetchInitialPosts();
   }
 
   Future<void> _sendFriendRequest() async {
@@ -881,6 +1016,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     if (isDesktop) {
       setState(() {
         _editorInitialTab = tab;
+        _activeEditorTab = tab;
         _isEditing = !_isEditing;
         if (!_isEditing) _selectedStickerId = null;
       });
@@ -888,7 +1024,10 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
 
     // En móvil abrimos el estudio como hoja inferior para conservar toda la vista
-    setState(() => _isEditing = true);
+    setState(() {
+      _isEditing = true;
+      _activeEditorTab = tab;
+    });
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -909,6 +1048,10 @@ class _ProfileScreenState extends State<ProfileScreen>
             bioController: _bioController,
             selectedStickerId: _selectedStickerId,
             initialTab: tab,
+            onTabChanged: (nextTab) {
+              if (!mounted || _activeEditorTab == nextTab) return;
+              setState(() => _activeEditorTab = nextTab);
+            },
             onConfigChanged: _updateOwnCustomization,
             onProfileTextChanged: _syncProfileTextFields,
             onAddSticker: _addStickerToCanvas,
@@ -918,7 +1061,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 _removeStickerById(_selectedStickerId!);
               }
             },
-            onDemoLevelUp: _demoLevelUp,
+            onDemoLevelUp: _currentSessionUserId == null ? _demoLevelUp : null,
             onResetDefault: () {
               MeloopThemeController.instance.resetToDefault();
               setState(() => _selectedStickerId = null);
@@ -1057,58 +1200,102 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Widget _buildEditModeBanner(Color accent) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-      decoration: BoxDecoration(
-        color: accent,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.14),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 17),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'Modo personalización activo · Arrastra tus stickers sobre cualquier parte del perfil',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: MeloopTypography.lexend(
-                color: Colors.white,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
+    final themeCtrl = MeloopThemeController.instance;
+    final isDark = themeCtrl.isDarkCardStyle;
+    final isStickersTab = _activeEditorTab == ProfileEditorTab.stickers;
+    final statusIcon = isStickersTab
+        ? Icons.open_with_rounded
+        : Icons.auto_awesome_rounded;
+    final statusLabel = isStickersTab
+        ? 'Arrastra tus stickers sobre cualquier parte del perfil'
+        : 'Editando tu perfil';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 2),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? const Color(0xFF151E2B).withValues(alpha: 0.94)
+                  : Colors.white.withValues(alpha: 0.94),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: accent.withValues(alpha: isDark ? 0.45 : 0.30),
+                width: 1.2,
               ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.14),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: isDark ? 0.22 : 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(statusIcon, color: accent, size: 15),
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    child: Text(
+                      statusLabel,
+                      key: ValueKey(statusLabel),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: MeloopTypography.lexend(
+                        color: themeCtrl.cardTitleColor,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                FilledButton(
+                  onPressed: () => setState(() {
+                    _isEditing = false;
+                    _selectedStickerId = null;
+                  }),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: accent,
+                    foregroundColor: Colors.white,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  child: Text(
+                    'Listo',
+                    style: MeloopTypography.lexend(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-          TextButton(
-            onPressed: () => setState(() {
-              _isEditing = false;
-              _selectedStickerId = null;
-            }),
-            style: TextButton.styleFrom(
-              foregroundColor: Colors.white,
-              backgroundColor: Colors.white.withValues(alpha: 0.2),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-              ),
-            ),
-            child: Text(
-              'Listo',
-              style: MeloopTypography.lexend(
-                color: Colors.white,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -1132,6 +1319,10 @@ class _ProfileScreenState extends State<ProfileScreen>
                 bioController: _bioController,
                 selectedStickerId: _selectedStickerId,
                 initialTab: _editorInitialTab,
+                onTabChanged: (nextTab) {
+                  if (!mounted || _activeEditorTab == nextTab) return;
+                  setState(() => _activeEditorTab = nextTab);
+                },
                 onConfigChanged: _updateOwnCustomization,
                 onProfileTextChanged: _syncProfileTextFields,
                 onAddSticker: _addStickerToCanvas,
@@ -1141,7 +1332,9 @@ class _ProfileScreenState extends State<ProfileScreen>
                     _removeStickerById(_selectedStickerId!);
                   }
                 },
-                onDemoLevelUp: _demoLevelUp,
+                onDemoLevelUp: _currentSessionUserId == null
+                    ? _demoLevelUp
+                    : null,
                 onResetDefault: () {
                   MeloopThemeController.instance.resetToDefault();
                   setState(() => _selectedStickerId = null);
@@ -1173,7 +1366,10 @@ class _ProfileScreenState extends State<ProfileScreen>
                 key: _stickerCanvasKey,
                 clipBehavior: Clip.none,
                 children: [
-                  _buildDesktopStructuredContent(config),
+                  IgnorePointer(
+                    ignoring: _isEditing,
+                    child: _buildDesktopStructuredContent(config),
+                  ),
                   if (_profileStatus != 'blocked')
                     Positioned.fill(
                       child: _buildStickersOverlay(
@@ -1335,53 +1531,56 @@ class _ProfileScreenState extends State<ProfileScreen>
           key: _stickerCanvasKey,
           clipBehavior: Clip.none,
           children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: SizedBox(
-                    width: 250,
-                    child: _buildPolaroidProfile(config),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                if (_isLoadingProfile)
-                  _buildProfileLoadingState(config)
-                else if (_profileError != null)
-                  _buildProfileErrorState(config)
-                else if (_profileStatus == 'blocked')
-                  _buildBlockedState(config)
-                else ...[
-                  _buildLevelCard(config),
-                  const SizedBox(height: 14),
-                  _buildStatsAndActionsBar(config, isMobile: true),
-                  if (_profileStatus == 'public' &&
-                      widget.userId != null &&
-                      widget.userId!.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    MutualFriendsRow(
-                      targetUserId: widget.userId!,
-                      apiClient: _apiClient,
+            IgnorePointer(
+              ignoring: _isEditing,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: SizedBox(
+                      width: 250,
+                      child: _buildPolaroidProfile(config),
                     ),
-                  ],
+                  ),
                   const SizedBox(height: 16),
-                  if (_profileStatus == 'private')
-                    _buildPrivateState(config)
+                  if (_isLoadingProfile)
+                    _buildProfileLoadingState(config)
+                  else if (_profileError != null)
+                    _buildProfileErrorState(config)
+                  else if (_profileStatus == 'blocked')
+                    _buildBlockedState(config)
                   else ...[
-                    ..._buildCenterInfoBlocks(config),
-                    if (config.layout.showFavoriteSong) ...[
-                      const SizedBox(height: 16),
-                      _buildFavoriteSongCard(config),
+                    _buildLevelCard(config),
+                    const SizedBox(height: 14),
+                    _buildStatsAndActionsBar(config, isMobile: true),
+                    if (_profileStatus == 'public' &&
+                        widget.userId != null &&
+                        widget.userId!.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      MutualFriendsRow(
+                        targetUserId: widget.userId!,
+                        apiClient: _apiClient,
+                      ),
                     ],
-                    if (config.layout.showFriends) ...[
-                      const SizedBox(height: 16),
-                      _buildFriendsCard(config),
+                    const SizedBox(height: 16),
+                    if (_profileStatus == 'private')
+                      _buildPrivateState(config)
+                    else ...[
+                      ..._buildCenterInfoBlocks(config),
+                      if (config.layout.showFavoriteSong) ...[
+                        const SizedBox(height: 16),
+                        _buildFavoriteSongCard(config),
+                      ],
+                      if (config.layout.showFriends) ...[
+                        const SizedBox(height: 16),
+                        _buildFriendsCard(config),
+                      ],
+                      const SizedBox(height: 20),
+                      _buildBlogsSection(config),
                     ],
-                    const SizedBox(height: 20),
-                    _buildBlogsSection(config),
                   ],
                 ],
-              ],
+              ),
             ),
             if (_profileStatus != 'blocked')
               Positioned.fill(
@@ -1553,7 +1752,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   Widget _buildPolaroidProfile(ProfileCustomizationConfig config) {
     final pinColor = config.activePinOption.color;
     final borderStyle = config.borderStyle;
-    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final isDark = MeloopThemeController.instance.isDarkCardStyle;
     final textColor = isDark ? Colors.white : const Color(0xFF1A2424);
     final mutedColor = isDark
         ? Colors.white.withValues(alpha: 0.72)
@@ -1731,17 +1930,26 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   Widget _buildLevelCard(ProfileCustomizationConfig config) {
     final gamification = GamificationDemoController.instance;
+    final isOwn = _profileStatus == 'own';
+    final displayLevel = isOwn
+        ? gamification.level
+        : (_remoteProfile?.level ?? 1);
+    final displayXp = isOwn
+        ? gamification.xp
+        : (_remoteProfile?.experience ?? 0);
+    final displayXpNeeded = isOwn
+        ? gamification.experienceNeeded
+        : GamificationProgress.nextLevelThreshold(displayLevel);
     final accent = config.colorTheme.primary;
-    final progressRatio = (gamification.xp / gamification.experienceNeeded)
-        .clamp(0.0, 1.0);
-    final rankLabel = gamification.level >= 15
+    final progressRatio = (displayXp / displayXpNeeded).clamp(0.0, 1.0);
+    final rankLabel = displayLevel >= 15
         ? 'Coleccionista'
-        : gamification.level >= 10
+        : displayLevel >= 10
         ? 'Melómano'
-        : gamification.level >= 5
+        : displayLevel >= 5
         ? 'Novato'
         : 'Aún empezando';
-    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final isDark = MeloopThemeController.instance.isDarkCardStyle;
 
     return StackedPaperCard(
       textureAsset: 'assets/textures/paper.png',
@@ -1757,7 +1965,7 @@ class _ProfileScreenState extends State<ProfileScreen>
               const SizedBox(width: 5),
               Flexible(
                 child: Text(
-                  'Nivel ${gamification.level} • $rankLabel',
+                  'Nivel $displayLevel • $rankLabel',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: MeloopTypography.lexend(
@@ -1798,7 +2006,7 @@ class _ProfileScreenState extends State<ProfileScreen>
           ),
           const SizedBox(height: 7),
           Text(
-            '${gamification.xp} / ${gamification.experienceNeeded} EXP',
+            '$displayXp / $displayXpNeeded EXP',
             style: MeloopTypography.lexend(
               fontSize: 11,
               fontWeight: FontWeight.w600,
@@ -1817,7 +2025,9 @@ class _ProfileScreenState extends State<ProfileScreen>
     bool isMobile = false,
   }) {
     final accent = config.colorTheme.primary;
-    final level = GamificationDemoController.instance.level;
+    final level = _profileStatus == 'own'
+        ? GamificationDemoController.instance.level
+        : (_remoteProfile?.level ?? 1);
     final maxStickers = ProfileCustomizationConfig.maxStickersForLevel(level);
     final placedStickers = config.stickers.length;
     final decorationsCount = config.equippedDecorationsCount;
@@ -2055,7 +2265,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     ProfileCustomizationConfig config, {
     VoidCallback? onTap,
   }) {
-    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final isDark = MeloopThemeController.instance.isDarkCardStyle;
     return Material(
       color: isDark ? const Color(0xFF1D2635) : Colors.white,
       borderRadius: BorderRadius.circular(22),
@@ -2088,7 +2298,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Widget _buildAboutMeCard(ProfileCustomizationConfig config) {
-    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final isDark = MeloopThemeController.instance.isDarkCardStyle;
     return StackedPaperCard(
       textureAsset: 'assets/textures/paper.png',
       tintColor: config.appStyle == MeloopAppStyle.paper
@@ -2133,7 +2343,7 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   Widget _buildFavoriteArtistsCard(ProfileCustomizationConfig config) {
     final accent = config.colorTheme.primary;
-    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final isDark = MeloopThemeController.instance.isDarkCardStyle;
 
     return StackedPaperCard(
       textureAsset: 'assets/textures/paper.png',
@@ -2302,7 +2512,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     ProfileCustomizationConfig config,
   ) {
     final themeCtrl = MeloopThemeController.instance;
-    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final isDark = MeloopThemeController.instance.isDarkCardStyle;
     return Material(
       color: isDark
           ? Colors.white.withValues(alpha: 0.06)
@@ -2371,7 +2581,7 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   Widget _buildFavoriteSongCard(ProfileCustomizationConfig config) {
     final accent = config.colorTheme.primary;
-    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final isDark = MeloopThemeController.instance.isDarkCardStyle;
 
     return StackedPaperCard(
       textureAsset: 'assets/textures/paper.png',
@@ -2468,7 +2678,7 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   Widget _buildFriendsCard(ProfileCustomizationConfig config) {
     final accent = config.colorTheme.primary;
-    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final isDark = MeloopThemeController.instance.isDarkCardStyle;
     final previewFriends = _friendsList.take(4).toList();
 
     return StackedPaperCard(
@@ -2605,7 +2815,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   // ---------------------------------------------------------------------------
   Widget _buildBlogsSection(ProfileCustomizationConfig config) {
     final accent = config.colorTheme.primary;
-    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final isDark = MeloopThemeController.instance.isDarkCardStyle;
     final displayedPosts = List<Map<String, dynamic>>.from(_posts);
     if (_blogsFilter == _ProfileBlogsFilter.trending) {
       displayedPosts.sort(
@@ -2792,7 +3002,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   // ESTADOS ESPECIALES (CARGANDO / ERROR / PRIVADO / BLOQUEADO)
   // ---------------------------------------------------------------------------
   Widget _buildProfileLoadingState(ProfileCustomizationConfig config) {
-    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final isDark = MeloopThemeController.instance.isDarkCardStyle;
     return StackedPaperCard(
       textureAsset: 'assets/textures/paper.png',
       padding: const EdgeInsets.all(42),
@@ -2814,7 +3024,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Widget _buildProfileErrorState(ProfileCustomizationConfig config) {
-    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final isDark = MeloopThemeController.instance.isDarkCardStyle;
     return StackedPaperCard(
       textureAsset: 'assets/textures/paper.png',
       padding: const EdgeInsets.all(42),
@@ -2856,7 +3066,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Widget _buildBlockedState(ProfileCustomizationConfig config) {
-    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final isDark = MeloopThemeController.instance.isDarkCardStyle;
     return StackedPaperCard(
       textureAsset: 'assets/textures/paper.png',
       padding: const EdgeInsets.all(42),
@@ -2892,7 +3102,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Widget _buildPrivateState(ProfileCustomizationConfig config) {
-    final isDark = config.appStyle == MeloopAppStyle.neonNight;
+    final isDark = MeloopThemeController.instance.isDarkCardStyle;
     return StackedPaperCard(
       textureAsset: 'assets/textures/paper.png',
       padding: const EdgeInsets.all(42),
