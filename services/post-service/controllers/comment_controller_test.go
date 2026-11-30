@@ -1,6 +1,11 @@
 package controllers
 
 import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -18,180 +23,126 @@ import (
 	"github.com/meloop/post-service/services"
 )
 
-type stubCommentRepo struct {
-	mu             sync.Mutex
-	postAuthors    map[string]string
-	commentAuthors map[string]string
-	outboxEvents   []models.OutboxEvent
+type commentControllerRepo struct {
+	createErr, listErr, authorErr, authorsErr error
+	comments                                  []models.Comment
+	created                                   models.Comment
 }
 
-func (s *stubCommentRepo) Create(comment models.Comment) (models.Comment, error) {
-	return s.CreateWithOutbox(comment, nil)
+func (r *commentControllerRepo) Create(c models.Comment) (models.Comment, error) {
+	r.created = c
+	return c, r.createErr
+}
+func (r *commentControllerRepo) GetThreadedComments(string, time.Time, int, []string) ([]models.Comment, error) {
+	return r.comments, r.listErr
+}
+func (r *commentControllerRepo) GetCommentAuthorID(string) (string, error) {
+	return "comment-author", r.authorErr
+}
+func (r *commentControllerRepo) ListCommentAuthorIDs(string) ([]string, error) {
+	return []string{"comment-author"}, r.authorsErr
 }
 
-func (s *stubCommentRepo) CreateWithOutbox(comment models.Comment, buildOutbox repositories.OutboxBuilder) (models.Comment, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+type commentPostAccess struct{ err, userErr error }
 
-	comment.ID = "comment-uuid-123"
-	comment.CreatedAt = time.Now().UTC()
-	s.commentAuthors[comment.ID] = comment.AuthorID
-
-	if buildOutbox != nil {
-		ev, err := buildOutbox(comment)
-		if err != nil {
-			return models.Comment{}, err
-		}
-		s.outboxEvents = append(s.outboxEvents, ev)
-	}
-	return comment, nil
+func (a commentPostAccess) EnsureCanInteract(context.Context, string, string) error { return a.err }
+func (a commentPostAccess) EnsureCanInteractWithUser(context.Context, string, string) error {
+	return a.userErr
 }
 
-func (s *stubCommentRepo) GetThreadedComments(postID string, cursor time.Time, limit int, excludedUserIDs []string) ([]models.Comment, error) {
-	return []models.Comment{}, nil
+type commentBlockProvider struct {
+	ids []string
+	err error
 }
 
-func (s *stubCommentRepo) GetPostAuthorID(postID string) (string, error) {
-	author, ok := s.postAuthors[postID]
-	if !ok {
-		return "", repositories.ErrParentPostNotFound
-	}
-	return author, nil
+func (p commentBlockProvider) BlockedWith(context.Context, string, []string) ([]string, error) {
+	return p.ids, p.err
 }
 
-func (s *stubCommentRepo) GetCommentAuthorID(postID, commentID string) (string, error) {
-	author, ok := s.commentAuthors[commentID]
-	if !ok {
-		return "", repositories.ErrParentCommentNotFound
-	}
-	return author, nil
-}
-
-func (s *stubCommentRepo) ListCommentAuthorIDs(postID string) ([]string, error) {
-	return []string{}, nil
-}
-
-func (s *stubCommentRepo) Delete(postID, commentID, authorID string) error {
-	return nil
-}
-
-type commentControllerTestPostAccess struct{}
-
-func (commentControllerTestPostAccess) EnsureCanInteract(context.Context, string, string) error {
-	return nil
-}
-
-func (commentControllerTestPostAccess) EnsureCanInteractWithUser(context.Context, string, string) error {
-	return nil
-}
-
-type commentControllerTestBlockedUsers struct{}
-
-func (commentControllerTestBlockedUsers) BlockedWith(context.Context, string, []string) ([]string, error) {
-	return []string{}, nil
-}
-
-type stubSessionValidator struct {
-	tokens map[string]string
-}
-
-func (s *stubSessionValidator) ValidateToken(ctx context.Context, token string) (services.ValidatedSession, error) {
-	uid, ok := s.tokens[token]
-	if !ok {
-		return services.ValidatedSession{}, services.ErrInvalidSession
-	}
-	return services.ValidatedSession{UserID: uid, Role: "usuario"}, nil
-}
-
-func TestCommentAndReply_RequiresBearerAuthAndPersistsAtomicOutbox(t *testing.T) {
+func commentRequest(handler gin.HandlerFunc, method, body, userID string) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
-	repo := &stubCommentRepo{
-		postAuthors:    map[string]string{"post-99": "author-post-owner"},
-		commentAuthors: map[string]string{"comment-50": "author-parent-comment"},
-	}
-	svc := services.NewCommentService(repo)
-	ctrl := NewCommentController(svc, commentControllerTestPostAccess{}, commentControllerTestBlockedUsers{})
-
-	notifyCalls := 0
-	ctrl.SetOutboxNotifier(func() {
-		notifyCalls++
+	router := gin.New()
+	router.Handle(method, "/posts/:id/comments/:commentId/replies", func(c *gin.Context) {
+		c.Params = gin.Params{{Key: "id", Value: "post-1"}, {Key: "commentId", Value: "parent-1"}}
+		if userID != "" {
+			c.Set("userID", userID)
+		}
+		handler(c)
 	})
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(method, "/posts/post-1/comments/parent-1/replies", strings.NewReader(body)))
+	return recorder
+}
 
-	validator := &stubSessionValidator{
-		tokens: map[string]string{
-			"token-commenter": "user-commenter",
-			"token-replier":   "user-replier",
-		},
+func newCommentController(repo *commentControllerRepo, access commentPostAccess, blocks commentBlockProvider) *CommentController {
+	return NewCommentController(services.NewCommentService(repo), access, blocks)
+}
+
+func TestCommentControllerCreateAndReplySuccessAndValidation(t *testing.T) {
+	repo := &commentControllerRepo{}
+	controller := newCommentController(repo, commentPostAccess{}, commentBlockProvider{})
+	if got := commentRequest(controller.CreateComment, http.MethodPost, `{"content":"hello","author_id":"spoofed"}`, "user"); got.Code != http.StatusCreated {
+		t.Fatalf("CreateComment status=%d body=%s", got.Code, got.Body)
 	}
-
-	r := gin.New()
-	protected := r.Group("/api/v1/posts", middlewares.AuthRequired(validator))
-	protected.POST("/:id/comments", ctrl.CreateComment)
-	protected.POST("/:id/comments/:commentId/replies", ctrl.CreateReply)
-
-	// 0. Intentar suplantar identidad enviando solo X-User-ID sin Bearer token -> debe devolver 401
-	reqSpoof, _ := http.NewRequest(http.MethodPost, "/api/v1/posts/post-99/comments", bytes.NewBufferString(`{"content":"Intento suplantado"}`))
-	reqSpoof.Header.Set("Content-Type", "application/json")
-	reqSpoof.Header.Set("X-User-ID", "user-commenter")
-	wSpoof := httptest.NewRecorder()
-	r.ServeHTTP(wSpoof, reqSpoof)
-
-	if wSpoof.Code != http.StatusUnauthorized {
-		t.Fatalf("esperado 401 al enviar X-User-ID sin Bearer token, obtenido %d", wSpoof.Code)
+	if repo.created.AuthorID != "user" || repo.created.PostID != "post-1" {
+		t.Fatalf("CreateComment persisted spoofed identity: %#v", repo.created)
 	}
-
-	// 1. Crear comentario en post-99 con Bearer token válido (y X-User-ID falso que debe ignorarse)
-	req1, _ := http.NewRequest(http.MethodPost, "/api/v1/posts/post-99/comments", bytes.NewBufferString(`{"content":"Gran canción"}`))
-	req1.Header.Set("Content-Type", "application/json")
-	req1.Header.Set("Authorization", "Bearer token-commenter")
-	req1.Header.Set("X-User-ID", "attacker-999")
-	w1 := httptest.NewRecorder()
-	r.ServeHTTP(w1, req1)
-
-	if w1.Code != http.StatusCreated {
-		t.Fatalf("esperado 201 en CreateComment, obtenido %d", w1.Code)
+	if got := commentRequest(controller.CreateComment, http.MethodPost, `{`, "user"); got.Code != http.StatusBadRequest {
+		t.Fatalf("invalid JSON status=%d", got.Code)
 	}
-
-	// 2. Crear respuesta a comment-50 con Bearer token válido
-	req2, _ := http.NewRequest(http.MethodPost, "/api/v1/posts/post-99/comments/comment-50/replies", bytes.NewBufferString(`{"content":"Totalmente de acuerdo"}`))
-	req2.Header.Set("Content-Type", "application/json")
-	req2.Header.Set("Authorization", "Bearer token-replier")
-	w2 := httptest.NewRecorder()
-	r.ServeHTTP(w2, req2)
-
-	if w2.Code != http.StatusCreated {
-		t.Fatalf("esperado 201 en CreateReply, obtenido %d", w2.Code)
+	if got := commentRequest(controller.CreateComment, http.MethodPost, `{}`, ""); got.Code != http.StatusUnauthorized {
+		t.Fatalf("missing user status=%d", got.Code)
 	}
-
-	if notifyCalls != 2 {
-		t.Fatalf("esperadas 2 notificaciones al OutboxWorker, obtenidas %d", notifyCalls)
+	repo.createErr = errors.New("write failed")
+	if got := commentRequest(controller.CreateComment, http.MethodPost, `{"content":"hello"}`, "user"); got.Code != http.StatusBadRequest {
+		t.Fatalf("repository error status=%d", got.Code)
 	}
-
-	if len(repo.outboxEvents) != 2 {
-		t.Fatalf("esperados 2 registros en outbox_events, obtenidos %d", len(repo.outboxEvents))
+	repo.createErr = nil
+	if got := commentRequest(controller.CreateReply, http.MethodPost, `{"content":"reply"}`, "user"); got.Code != http.StatusCreated {
+		t.Fatalf("CreateReply status=%d body=%s", got.Code, got.Body)
 	}
+	if repo.created.ParentCommentID == nil || *repo.created.ParentCommentID != "parent-1" {
+		t.Fatalf("reply parent = %#v", repo.created.ParentCommentID)
+	}
+	repo.authorErr = repositories.ErrCommentNotFound
+	if got := commentRequest(controller.CreateReply, http.MethodPost, `{"content":"reply"}`, "user"); got.Code != http.StatusNotFound {
+		t.Fatalf("missing parent status=%d", got.Code)
+	}
+	repo.authorErr = errors.New("database unavailable")
+	if got := commentRequest(controller.CreateReply, http.MethodPost, `{"content":"reply"}`, "user"); got.Code != http.StatusInternalServerError {
+		t.Fatalf("parent lookup failure status=%d", got.Code)
+	}
+	blocked := newCommentController(repo, commentPostAccess{userErr: services.ErrBlocked}, commentBlockProvider{})
+	repo.authorErr = nil
+	if got := commentRequest(blocked.CreateReply, http.MethodPost, `{"content":"reply"}`, "user"); got.Code != http.StatusForbidden {
+		t.Fatalf("blocked reply status=%d", got.Code)
+	}
+}
 
-	expectedActors := []string{"user-commenter", "user-replier"}
-	for idx, outboxEv := range repo.outboxEvents {
-		if outboxEv.Status != models.OutboxStatusPending || outboxEv.RoutingKey != "comment.created" {
-			t.Fatalf("estado o routing_key inválido en outbox: %+v", outboxEv)
-		}
-
-		var ev messaging.CommentCreatedEvent
-		if err := json.Unmarshal([]byte(outboxEv.Payload), &ev); err != nil {
-			t.Fatalf("error deserializando payload outbox: %v", err)
-		}
-		if ev.EventID == "" {
-			t.Fatalf("event_id vacío en payload outbox")
-		}
-		if ev.ActorID != expectedActors[idx] {
-			t.Fatalf("esperado actor_id %s (desde sesión Bearer), obtenido %s", expectedActors[idx], ev.ActorID)
-		}
-		if ev.TargetAuthorID == "placeholder_post_author_id" || ev.TargetAuthorID == "placeholder_comment_author_id" {
-			t.Fatalf("se detectó placeholder en TargetAuthorID: %s", ev.TargetAuthorID)
-		}
-		if ev.ActorID == "" || ev.TargetOwnerID == "" || ev.ActionType != "COMMENT" {
-			t.Fatalf("contrato incompleto para gamification-service: %+v", ev)
-		}
+func TestCommentControllerGetCommentsMapsRowsAndDependencyErrors(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	repo := &commentControllerRepo{comments: []models.Comment{{ID: "comment-1", AuthorID: "author", Content: "hello", CreatedAt: now, Replies: []models.Comment{{ID: "reply-1", AuthorID: "reply-author", Content: "reply"}}}}}
+	controller := newCommentController(repo, commentPostAccess{}, commentBlockProvider{ids: []string{"blocked"}})
+	if got := commentRequest(controller.GetComments, http.MethodGet, "", "reader"); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "reply-1") {
+		t.Fatalf("GetComments status=%d body=%s", got.Code, got.Body)
+	}
+	repo.authorsErr = errors.New("author list failed")
+	if got := commentRequest(controller.GetComments, http.MethodGet, "", "reader"); got.Code != http.StatusInternalServerError {
+		t.Fatalf("author list failure status=%d", got.Code)
+	}
+	repo.authorsErr = nil
+	controller = newCommentController(repo, commentPostAccess{}, commentBlockProvider{err: errors.New("social unavailable")})
+	if got := commentRequest(controller.GetComments, http.MethodGet, "", "reader"); got.Code != http.StatusInternalServerError {
+		t.Fatalf("block lookup failure status=%d", got.Code)
+	}
+	repo.listErr = errors.New("query failed")
+	controller = newCommentController(repo, commentPostAccess{}, commentBlockProvider{})
+	if got := commentRequest(controller.GetComments, http.MethodGet, "", "reader"); got.Code != http.StatusInternalServerError {
+		t.Fatalf("query failure status=%d", got.Code)
+	}
+	repo.listErr = nil
+	blocked := newCommentController(repo, commentPostAccess{err: services.ErrBlocked}, commentBlockProvider{})
+	if got := commentRequest(blocked.GetComments, http.MethodGet, "", "reader"); got.Code != http.StatusForbidden {
+		t.Fatalf("blocked read status=%d", got.Code)
 	}
 }

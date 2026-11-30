@@ -762,9 +762,10 @@ func (r *SQLPostRepository) SavePost(ctx context.Context, userID, postID string)
 		SELECT $1, $2, $3, 'save', NOW()
 		WHERE NOT EXISTS (
 			SELECT 1 FROM interaccion
-			WHERE id_usuario = $2 AND id_publicacion = $3 AND LOWER(tipo) = 'save'
+			WHERE id_usuario = $4 AND id_publicacion = $5
+				AND LOWER(tipo) = 'save'
 		)
-	`, "save-"+uuid.NewString(), userID, postID)
+	`, "save-"+uuid.NewString(), userID, postID, userID, postID)
 	if err != nil {
 		return fmt.Errorf("save post: %w", err)
 	}

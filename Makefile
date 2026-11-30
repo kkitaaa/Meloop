@@ -1,8 +1,10 @@
-.PHONY: test-social test-ml lint-api
+.PHONY: test-social test-post lint-api test-ml
 
 test-social:
 	cd services/social-service && go test ./... -cover
 
+test-post:
+	bash services/post-service/check-coverage.sh
 test-ml:
 	cd ml-service && python -m pytest -c pytest.ini tests
 
