@@ -54,6 +54,13 @@ func (r *stubPostRepo) DeletePost(_ context.Context, postID, authorID string) (s
 func (r *stubPostRepo) GetPostByID(_ context.Context, _, _ string) (*repositories.Post, error) {
 	return nil, nil
 }
+func (r *stubPostRepo) GetPostAuthorID(_ context.Context, postID string) (string, error) {
+	post, ok := r.posts[postID]
+	if !ok {
+		return "", repositories.ErrPostNotFound
+	}
+	return post.AuthorID, nil
+}
 func (r *stubPostRepo) GetPostsByAuthor(_ context.Context, _, _ string, _, _ int) ([]repositories.Post, error) {
 	return nil, nil
 }
