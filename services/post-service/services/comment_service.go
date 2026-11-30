@@ -84,3 +84,7 @@ func (s *CommentService) CreateReplyWithOutbox(parentCommentID string, postID st
 func (s *CommentService) GetThreadedComments(postID string, cursor time.Time, limit int, excludedUserIDs []string) ([]models.Comment, error) {
 	return s.repo.GetThreadedComments(postID, cursor, limit, excludedUserIDs)
 }
+
+func (s *CommentService) ListCommentAuthorIDs(postID string) ([]string, error) {
+	return s.repo.ListCommentAuthorIDs(postID)
+}

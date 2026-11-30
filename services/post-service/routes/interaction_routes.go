@@ -19,4 +19,14 @@ func setupInteractionRoutes(protected *gin.RouterGroup, ctrl *controllers.Intera
 
 	usersGroup := protected.Group("/api/v1/users")
 	usersGroup.GET("/me/saved", ctrl.GetSavedPosts)
+
+	savedGroup := protected.Group("/v1/me")
+	{
+		savedGroup.GET("/saved", ctrl.GetSavedPosts)
+		savedGroup.POST("/saved", ctrl.SavePost)
+		savedGroup.DELETE("/saved/:id", ctrl.UnsavePost)
+	}
+
+	versionedPosts := protected.Group("/v1/posts")
+	versionedPosts.POST("/:id/share", ctrl.SharePost)
 }

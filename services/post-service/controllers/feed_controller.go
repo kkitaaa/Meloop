@@ -59,6 +59,8 @@ func (c *FeedController) GetMainFeed(ctx *gin.Context) {
 			ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		case errors.Is(err, services.ErrFeedSnapshotExpired):
 			ctx.JSON(http.StatusGone, gin.H{"error": err.Error()})
+		case errors.Is(err, services.ErrFeedSnapshotUnavailable):
+			ctx.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
 		default:
 			slog.Error("feed_request_failed", "user_id", userID, "error", err)
 			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo cargar el feed"})

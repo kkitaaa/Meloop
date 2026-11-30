@@ -191,7 +191,7 @@ func (ctrl *PostController) GetPostByID(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno al obtener publicación"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo cargar la publicación"})
 		return
 	}
 

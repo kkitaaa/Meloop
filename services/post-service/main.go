@@ -111,14 +111,12 @@ func main() {
 	// 5. Inyectar dependencias de Likes y Comentarios
 	likeRepo := repositories.NewPostgresLikeRepository(db)
 	likeService := services.NewLikeService(likeRepo)
-	likeController := controllers.NewLikeController(likeService)
 
 	commentRepo := repositories.NewPostgresCommentRepository(db)
 	outboxContext, cancelOutbox := context.WithCancel(context.Background())
 	defer cancelOutbox()
 	go messaging.RunCommentOutbox(outboxContext, commentRepo)
 	commentService := services.NewCommentService(commentRepo)
-	commentController := controllers.NewCommentController(commentService)
 	commentLikeRepo := repositories.NewPostgresCommentLikeRepository(db)
 	commentLikeService := services.NewCommentLikeService(commentLikeRepo)
 	commentLikeController := controllers.NewCommentLikeController(commentLikeService)
@@ -172,13 +170,19 @@ func main() {
 		authServiceURL = "http://localhost:8083"
 	}
 	postgresTimeout := feedTimeout("FEED_POSTGRES_TIMEOUT", 220*time.Millisecond)
-	socialTimeout := feedTimeout("FEED_SOCIAL_TIMEOUT", 100*time.Millisecond)
+	socialTimeout := feedTimeout("SOCIAL_BLOCKS_TIMEOUT", 400*time.Millisecond)
 	recommendationTimeout := feedTimeout("FEED_RECOMMENDATION_TIMEOUT", 50*time.Millisecond)
 	authTimeout := feedTimeout("AUTH_SERVICE_TIMEOUT", 5*time.Second)
+	socialClient := services.NewSocialFeedClientWithToken(socialServiceURL, os.Getenv("SOCIAL_SERVICE_INTERNAL_TOKEN"), socialTimeout)
+	blockedUsers := services.NewSocialBlockedUsers(socialClient)
+	postService.SetBlockedUsersProvider(blockedUsers)
+	likeController := controllers.NewLikeController(likeService, postService)
+	commentController := controllers.NewCommentController(commentService, postService, blockedUsers)
+	postController = controllers.NewPostController(postService)
 	feedService := services.NewFeedService(
 		repositories.NewPostgresFeedRepository(db, postgresTimeout),
 		repositories.NewRedisFeedSnapshotStore(redisClient, redisTimeout),
-		services.NewSocialFeedClientWithToken(socialServiceURL, os.Getenv("SOCIAL_SERVICE_INTERNAL_TOKEN"), socialTimeout),
+		blockedUsers,
 		services.NewHTTPFeedRecommendationProvider(recommendationServiceURL, recommendationTimeout),
 	)
 	feedService.SetWeights(cfg.FeedWeights)
@@ -220,6 +224,11 @@ func main() {
 	// Rutas protegidas con autenticaci?n y middlewares.
 	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, interactionController, minioClient)
 	routes.SetupCommentLikeRoutes(router, commentLikeController, authMiddleware)
+
+	commentLikeRoutes := router.Group("")
+	commentLikeRoutes.Use(authMiddleware)
+	commentLikeRoutes.POST("/comments/:id/likes", commentLikeController.AddLike)
+	commentLikeRoutes.DELETE("/comments/:id/likes", commentLikeController.RemoveLike)
 
 	logger.Info("http_server_started", "port", cfg.Port)
 	if err := router.Run(":" + cfg.Port); err != nil {

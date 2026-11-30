@@ -67,8 +67,28 @@ func (s *stubCommentRepo) GetCommentAuthorID(postID, commentID string) (string, 
 	return author, nil
 }
 
+func (s *stubCommentRepo) ListCommentAuthorIDs(postID string) ([]string, error) {
+	return []string{}, nil
+}
+
 func (s *stubCommentRepo) Delete(postID, commentID, authorID string) error {
 	return nil
+}
+
+type commentControllerTestPostAccess struct{}
+
+func (commentControllerTestPostAccess) EnsureCanInteract(context.Context, string, string) error {
+	return nil
+}
+
+func (commentControllerTestPostAccess) EnsureCanInteractWithUser(context.Context, string, string) error {
+	return nil
+}
+
+type commentControllerTestBlockedUsers struct{}
+
+func (commentControllerTestBlockedUsers) BlockedWith(context.Context, string, []string) ([]string, error) {
+	return []string{}, nil
 }
 
 type stubSessionValidator struct {
@@ -90,7 +110,7 @@ func TestCommentAndReply_RequiresBearerAuthAndPersistsAtomicOutbox(t *testing.T)
 		commentAuthors: map[string]string{"comment-50": "author-parent-comment"},
 	}
 	svc := services.NewCommentService(repo)
-	ctrl := NewCommentController(svc)
+	ctrl := NewCommentController(svc, commentControllerTestPostAccess{}, commentControllerTestBlockedUsers{})
 
 	notifyCalls := 0
 	ctrl.SetOutboxNotifier(func() {

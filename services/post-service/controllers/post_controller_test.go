@@ -14,6 +14,12 @@ import (
 	"github.com/meloop/post-service/services"
 )
 
+type allowAllPostBlocks struct{}
+
+func (allowAllPostBlocks) BlockedWith(context.Context, string, []string) ([]string, error) {
+	return []string{}, nil
+}
+
 type memoryPostRepo struct {
 	posts map[string]repositories.Post
 }
@@ -71,6 +77,38 @@ func (m *memoryPostRepo) GetPostByID(ctx context.Context, postID string, request
 	return &p, nil
 }
 
+func (m *memoryPostRepo) GetPostAuthorID(_ context.Context, postID string) (string, error) {
+	p, ok := m.posts[postID]
+	if !ok {
+		return "", repositories.ErrPostNotFound
+	}
+	return p.AuthorID, nil
+}
+
+func (m *memoryPostRepo) GetPostByIDExcluding(ctx context.Context, postID, requesterID string, excludedAuthorIDs []string) (*repositories.Post, error) {
+	p, err := m.GetPostByID(ctx, postID, requesterID)
+	if err != nil {
+		return nil, err
+	}
+	for _, excludedID := range excludedAuthorIDs {
+		if p.AuthorID == excludedID {
+			return nil, repositories.ErrPostNotFound
+		}
+	}
+	return p, nil
+}
+func (m *memoryPostRepo) GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) {
+	return []repositories.Post{}, nil
+}
+func (m *memoryPostRepo) SavePost(context.Context, string, string) error   { return nil }
+func (m *memoryPostRepo) UnsavePost(context.Context, string, string) error { return nil }
+func (m *memoryPostRepo) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
+	return []string{}, nil
+}
+func (m *memoryPostRepo) GetSavedPosts(context.Context, string, []string, int, int) ([]repositories.Post, error) {
+	return []repositories.Post{}, nil
+}
+
 func (m *memoryPostRepo) GetPostsByAuthor(ctx context.Context, authorID string, requesterID string, limit int, offset int) ([]repositories.Post, error) {
 	return []repositories.Post{}, nil
 }
@@ -101,6 +139,7 @@ func setupPostTestRouter(repo *memoryPostRepo) *gin.Engine {
 		c.Next()
 	})
 	svc := services.NewPostService(repo, nil)
+	svc.SetBlockedUsersProvider(allowAllPostBlocks{})
 	ctrl := NewPostController(svc)
 	r.POST("/api/v1/posts", ctrl.CreatePost)
 	r.GET("/api/v1/posts/:id", ctrl.GetPostByID)

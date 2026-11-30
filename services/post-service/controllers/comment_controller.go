@@ -1,6 +1,8 @@
 package controllers
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,16 +15,31 @@ import (
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/services"
+	"github.com/meloop/services/common/httpresponse"
 )
 
 type CommentController struct {
-	service      *services.CommentService
+	service    *services.CommentService
+	postAccess interface {
+		EnsureCanInteract(context.Context, string, string) error
+		EnsureCanInteractWithUser(context.Context, string, string) error
+	}
+	blockedUsers services.BlockedUsersProvider
 	notifyOutbox func()
 }
 
-func NewCommentController(service *services.CommentService) *CommentController {
+func NewCommentController(
+	service *services.CommentService,
+	postAccess interface {
+		EnsureCanInteract(context.Context, string, string) error
+		EnsureCanInteractWithUser(context.Context, string, string) error
+	},
+	blockedUsers services.BlockedUsersProvider,
+) *CommentController {
 	return &CommentController{
-		service: service,
+		service:      service,
+		postAccess:   postAccess,
+		blockedUsers: blockedUsers,
 	}
 }
 
@@ -74,11 +91,18 @@ func buildCommentCreatedOutbox(created models.Comment, authorID, targetAuthorID,
 
 // CreateComment persiste el comentario y su evento outbox en una transacción atómica
 func (controller *CommentController) CreateComment(c *gin.Context) {
+	if !controller.ready(c) {
+		return
+	}
 	postID := c.Param("id")
 	authorID := strings.TrimSpace(c.GetString("userID"))
 
 	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
+		return
+	}
+	if err := controller.postAccess.EnsureCanInteract(c.Request.Context(), authorID, postID); err != nil {
+		writeCommentAccessError(c, err)
 		return
 	}
 
@@ -121,12 +145,34 @@ func (controller *CommentController) CreateComment(c *gin.Context) {
 
 // CreateReply persiste la respuesta y su evento outbox en una transacción atómica
 func (controller *CommentController) CreateReply(c *gin.Context) {
+	if !controller.ready(c) {
+		return
+	}
 	postID := c.Param("id")
 	commentID := c.Param("commentId")
 	authorID := strings.TrimSpace(c.GetString("userID"))
 
 	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
+		return
+	}
+	if err := controller.postAccess.EnsureCanInteract(c.Request.Context(), authorID, postID); err != nil {
+		writeCommentAccessError(c, err)
+		return
+	}
+	targetAuthorID, err := controller.service.GetCommentAuthorID(postID, commentID)
+	if err != nil {
+		if errors.Is(err, repositories.ErrParentCommentWrongPost) {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		} else if errors.Is(err, repositories.ErrParentCommentNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		} else {
+			httpresponse.InternalErrorGin(c)
+		}
+		return
+	}
+	if err := controller.postAccess.EnsureCanInteractWithUser(c.Request.Context(), authorID, targetAuthorID); err != nil {
+		writeCommentAccessError(c, err)
 		return
 	}
 
@@ -137,20 +183,6 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 	}
 
 	request.AuthorID = authorID
-
-	targetAuthorID, err := controller.service.GetCommentAuthorID(postID, commentID)
-	if err != nil {
-		if errors.Is(err, repositories.ErrParentCommentWrongPost) {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
-			return
-		}
-		if errors.Is(err, repositories.ErrParentCommentNotFound) {
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "error verificando comentario destino"})
-		return
-	}
 
 	created, err := controller.service.CreateReplyWithOutbox(commentID, postID, request, func(saved models.Comment) (models.OutboxEvent, error) {
 		return buildCommentCreatedOutbox(saved, authorID, targetAuthorID, "comment", commentID)
@@ -198,8 +230,15 @@ func (controller *CommentController) DeleteComment(c *gin.Context) {
 }
 
 func (controller *CommentController) GetComments(c *gin.Context) {
+	if !controller.ready(c) {
+		return
+	}
 	postID := c.Param("id")
 	requestingUserID := c.GetString("userID")
+	if err := controller.postAccess.EnsureCanInteract(c.Request.Context(), requestingUserID, postID); err != nil {
+		writeCommentAccessError(c, err)
+		return
+	}
 
 	limit := 10
 	cursorStr := c.Query("cursor")
@@ -211,7 +250,17 @@ func (controller *CommentController) GetComments(c *gin.Context) {
 		}
 	}
 
-	excludedUserIDs := getExcludedUsers(requestingUserID)
+	// 2. Consultar solo autores que aparecen en los comentarios de esta publicación.
+	candidateAuthorIDs, err := controller.service.ListCommentAuthorIDs(postID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudieron cargar los autores de comentarios"})
+		return
+	}
+	excludedUserIDs, err := controller.blockedUsers.BlockedWith(c.Request.Context(), requestingUserID, candidateAuthorIDs)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudieron cargar los bloqueos"})
+		return
+	}
 
 	comments, err := controller.service.GetThreadedComments(postID, cursor, limit, excludedUserIDs)
 	if err != nil {
@@ -219,7 +268,8 @@ func (controller *CommentController) GetComments(c *gin.Context) {
 		return
 	}
 
-	var responseComments []models.CommentResponse
+	// 4. Mapear a DTO (JSON listo para pintar en Frontend)
+	responseComments := make([]models.CommentResponse, 0, len(comments))
 	var nextCursor string
 
 	for _, c := range comments {
@@ -259,6 +309,22 @@ func mapToCommentResponse(c models.Comment) models.CommentResponse {
 	}
 }
 
-func getExcludedUsers(userID string) []string {
-	return []string{"user-bloqueado-1", "user-inactivo-2"}
+func writeCommentAccessError(c *gin.Context, err error) {
+	if errors.Is(err, services.ErrBlocked) {
+		writeBlockedError(c)
+		return
+	}
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, repositories.ErrPostNotFound) || errors.Is(err, repositories.ErrCommentNotFound) {
+		httpresponse.NotFoundGin(c, "publicación o comentario no encontrado")
+		return
+	}
+	httpresponse.InternalErrorGin(c)
+}
+
+func (controller *CommentController) ready(c *gin.Context) bool {
+	if controller.service == nil || controller.postAccess == nil || controller.blockedUsers == nil {
+		httpresponse.InternalErrorGin(c)
+		return false
+	}
+	return true
 }

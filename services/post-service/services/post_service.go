@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -91,8 +92,9 @@ type CreatePostInput struct {
 }
 
 type PostService struct {
-	repo    repositories.PostRepository
-	storage MediaStorage
+	repo         repositories.PostRepository
+	storage      MediaStorage
+	blockedUsers BlockedUsersProvider
 }
 
 func NewPostService(repo repositories.PostRepository, minioClients ...*minio.Client) *PostService {
@@ -104,6 +106,10 @@ func NewPostService(repo repositories.PostRepository, minioClients ...*minio.Cli
 		repo:    repo,
 		storage: storage,
 	}
+}
+
+func (s *PostService) SetBlockedUsersProvider(provider BlockedUsersProvider) {
+	s.blockedUsers = provider
 }
 
 func NewPostServiceWithStorage(repo repositories.PostRepository, storage MediaStorage) *PostService {
@@ -227,7 +233,18 @@ func (s *PostService) DeletePost(ctx context.Context, postID string, authorID st
 }
 
 func (s *PostService) GetPost(ctx context.Context, postID string, requesterID string) (*repositories.Post, error) {
-	return s.repo.GetPostByID(ctx, postID, requesterID)
+	authorID, err := s.repo.GetPostAuthorID(ctx, postID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, repositories.ErrPostNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	blocked, err := s.blockedWith(ctx, requesterID, []string{authorID})
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.GetPostByIDExcluding(ctx, postID, requesterID, blocked)
 }
 
 func (s *PostService) GetAuthorPosts(ctx context.Context, authorID string, requesterID string, limit int, offset int) ([]repositories.Post, error) {
@@ -237,7 +254,11 @@ func (s *PostService) GetAuthorPosts(ctx context.Context, authorID string, reque
 	if offset < 0 {
 		offset = 0
 	}
-	return s.repo.GetPostsByAuthor(ctx, authorID, requesterID, limit, offset)
+	blocked, err := s.blockedWith(ctx, requesterID, []string{authorID})
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.GetPostsByAuthorExcluding(ctx, authorID, requesterID, limit, offset, blocked)
 }
 
 func (s *PostService) SearchPosts(ctx context.Context, query string, requesterID string, limit int, offset int) ([]repositories.Post, error) {
@@ -256,7 +277,6 @@ func (s *PostService) SearchPostsWithFilters(ctx context.Context, filters reposi
 	if filters.Offset < 0 {
 		filters.Offset = 0
 	}
-
 	normalizedCategory := strings.ToLower(strings.TrimSpace(filters.Category))
 	switch normalizedCategory {
 	case "", "all", "music", "musica", "media", "multimedia", "image", "video", "text", "texto":
@@ -270,7 +290,81 @@ func (s *PostService) SearchPostsWithFilters(ctx context.Context, filters reposi
 
 // RF-20: Agregar Me gusta
 func (s *PostService) AddLike(ctx context.Context, postID string, userID string) error {
+	if err := s.EnsureCanInteract(ctx, userID, postID); err != nil {
+		return err
+	}
 	return s.repo.AddLike(ctx, postID, userID)
+}
+
+var ErrBlocked = errors.New("BLOCKED")
+
+func (s *PostService) EnsureCanInteract(ctx context.Context, userID, postID string) error {
+	authorID, err := s.repo.GetPostAuthorID(ctx, postID)
+	if err != nil {
+		return err
+	}
+	return s.EnsureCanInteractWithUser(ctx, userID, authorID)
+}
+
+func (s *PostService) EnsureCanInteractWithUser(ctx context.Context, userID, targetUserID string) error {
+	blocked, err := s.blockedWith(ctx, userID, []string{targetUserID})
+	if err != nil {
+		return err
+	}
+	for _, blockedID := range blocked {
+		if blockedID == targetUserID {
+			return ErrBlocked
+		}
+	}
+	return nil
+}
+
+func (s *PostService) SavePost(ctx context.Context, userID, postID string) error {
+	if err := s.EnsureCanInteract(ctx, userID, postID); err != nil {
+		return err
+	}
+	return s.repo.SavePost(ctx, userID, postID)
+}
+
+func (s *PostService) UnsavePost(ctx context.Context, userID, postID string) error {
+	return s.repo.UnsavePost(ctx, userID, postID)
+}
+
+func (s *PostService) GetSavedPosts(ctx context.Context, userID string, limit, offset int) ([]repositories.Post, bool, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	candidateAuthors, err := s.repo.ListSavedPostAuthorIDs(ctx, userID)
+	if err != nil {
+		return nil, false, err
+	}
+	blocked, err := s.blockedWith(ctx, userID, candidateAuthors)
+	if err != nil {
+		return nil, false, err
+	}
+	posts, err := s.repo.GetSavedPosts(ctx, userID, blocked, limit+1, offset)
+	if err != nil {
+		return nil, false, err
+	}
+	hasMore := len(posts) > limit
+	if hasMore {
+		posts = posts[:limit]
+	}
+	return posts, hasMore, nil
+}
+
+func (s *PostService) SharePost(ctx context.Context, userID, postID string) error {
+	return s.EnsureCanInteract(ctx, userID, postID)
+}
+
+func (s *PostService) blockedWith(ctx context.Context, userID string, candidateIDs []string) ([]string, error) {
+	if s.blockedUsers == nil {
+		return nil, errors.New("blocked users provider is not configured")
+	}
+	return s.blockedUsers.BlockedWith(ctx, userID, candidateIDs)
 }
 
 // RF-20: Quitar Me gusta

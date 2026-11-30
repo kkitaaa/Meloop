@@ -29,6 +29,7 @@ type CommentRepository interface {
 	GetThreadedComments(postID string, cursor time.Time, limit int, excludedUserIDs []string) ([]models.Comment, error)
 	GetPostAuthorID(postID string) (string, error)
 	GetCommentAuthorID(postID, commentID string) (string, error)
+	ListCommentAuthorIDs(postID string) ([]string, error)
 	Delete(postID, commentID, authorID string) error
 }
 
@@ -187,16 +188,13 @@ func (r *PostgresCommentRepository) GetThreadedComments(postID string, cursor ti
 	if !cursor.IsZero() {
 		query = query.Where("fecha_creacion < ?", cursor)
 	}
+	// Exclusión de usuarios (bloqueados o inactivos) (RF-64, RN-17, RN-05)
+	query = query.Where("id_usuario::text <> ALL(?::text[])", postgresTextArray(excludedUserIDs))
 
-	if len(excludedUserIDs) > 0 {
-		query = query.Where("id_usuario NOT IN ?", excludedUserIDs)
-	}
-
+	// Ejecutar consulta principal y hacer Preload de las respuestas (también filtrando respuestas de usuarios excluidos)
 	preloadQuery := func(db *gorm.DB) *gorm.DB {
-		if len(excludedUserIDs) > 0 {
-			return db.Where("id_usuario NOT IN ?", excludedUserIDs).Order("fecha_creacion ASC")
-		}
-		return db.Order("fecha_creacion ASC")
+		return db.Where("id_usuario::text <> ALL(?::text[])", postgresTextArray(excludedUserIDs)).
+			Order("fecha_creacion ASC")
 	}
 
 	err := query.
@@ -206,4 +204,19 @@ func (r *PostgresCommentRepository) GetThreadedComments(postID string, cursor ti
 		Find(&comments).Error
 
 	return comments, err
+}
+
+func (r *PostgresCommentRepository) ListCommentAuthorIDs(postID string) ([]string, error) {
+	var authorIDs []string
+	err := r.db.Model(&models.Comment{}).
+		Distinct("id_usuario").
+		Where("id_publicacion = ?", postID).
+		Pluck("id_usuario", &authorIDs).Error
+	if err != nil {
+		return nil, err
+	}
+	if authorIDs == nil {
+		authorIDs = []string{}
+	}
+	return authorIDs, nil
 }

@@ -208,8 +208,8 @@ func TestFeedPersonalizationIntegration_PostgreSQL(t *testing.T) {
 
 type integrationAllowAllBlockFilter struct{}
 
-func (integrationAllowAllBlockFilter) ExcludeBlocked(_ context.Context, _ string, authorIDs []string) ([]string, error) {
-	return authorIDs, nil
+func (integrationAllowAllBlockFilter) BlockedWith(_ context.Context, _ string, _ []string) ([]string, error) {
+	return []string{}, nil
 }
 
 func ensureTestDatabaseExists(databaseURL string) error {
