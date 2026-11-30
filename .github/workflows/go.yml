@@ -46,11 +46,11 @@ jobs:
             -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm;'
           shopt -s nullglob
           migrations=(supabase/migrations/*.sql)
-          if [ "\${#migrations[@]}" -eq 0 ]; then
+          if [ "${#migrations[@]}" -eq 0 ]; then
             echo "::error::No Supabase migrations found"
             exit 1
           fi
-          for migration in "\${migrations[@]}"; do
+          for migration in "${migrations[@]}"; do
             psql "postgres://postgres:postgres@localhost:5432/post_service_test?sslmode=disable" \
               -v ON_ERROR_STOP=1 -f "$migration"
           done
@@ -106,11 +106,11 @@ jobs:
             -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm;'
           shopt -s nullglob
           migrations=(supabase/migrations/*.sql)
-          if [ "\${#migrations[@]}" -eq 0 ]; then
+          if [ "${#migrations[@]}" -eq 0 ]; then
             echo "::error::No Supabase migrations found"
             exit 1
           fi
-          for migration in "\${migrations[@]}"; do
+          for migration in "${migrations[@]}"; do
             psql "postgres://postgres:postgres@localhost:5432/auth_service_test?sslmode=disable" \
               -v ON_ERROR_STOP=1 -f "$migration"
           done
