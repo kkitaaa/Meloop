@@ -47,6 +47,11 @@ spec:
                 secretKeyRef:
                   name: meloop-secrets
                   key: DATABASE_URL
+            - name: SOCIAL_SERVICE_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: meloop-secrets
+                  key: SOCIAL_SERVICE_INTERNAL_TOKEN
           startupProbe:
             httpGet:
               path: /health

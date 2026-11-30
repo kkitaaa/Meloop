@@ -3,6 +3,7 @@ package middlewares
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -12,148 +13,179 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// TokenValidator abstrae la validación de tokens Bearer contra auth-service.
+var (
+	ErrMissingAuthHeader = errors.New("encabezado Authorization requerido")
+	ErrInvalidAuthFormat = errors.New("formato de Authorization inválido; se esperaba Bearer <token>")
+	ErrInvalidSession    = errors.New("sesión inválida o expirada")
+	ErrAuthServiceDown   = errors.New("servicio de autenticación no disponible")
+)
+
+// TokenValidator abstrae la verificación de sesiones para permitir pruebas unitarias aisladas
 type TokenValidator interface {
-	ValidateToken(ctx context.Context, token string) (userID string, err error)
+	ValidateToken(ctx context.Context, token string) (string, error)
 }
 
-// AuthServiceTokenValidator valida tokens de sesión llamando al endpoint /auth/validate de auth-service.
+// AuthServiceTokenValidator valida tokens de sesión contra auth-service (GET /auth/validate)
 type AuthServiceTokenValidator struct {
 	baseURL    string
 	httpClient *http.Client
 }
 
 func NewAuthServiceTokenValidator(baseURL string) *AuthServiceTokenValidator {
-	cleanURL := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if cleanURL == "" {
-		cleanURL = strings.TrimRight(strings.TrimSpace(os.Getenv("AUTH_SERVICE_URL")), "/")
+	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if trimmed == "" {
+		trimmed = strings.TrimRight(strings.TrimSpace(os.Getenv("AUTH_SERVICE_URL")), "/")
 	}
-	if cleanURL == "" {
-		cleanURL = "http://localhost:8083"
+	if trimmed == "" {
+		trimmed = "http://localhost:8083"
 	}
 
 	return &AuthServiceTokenValidator{
-		baseURL: cleanURL,
+		baseURL: trimmed,
 		httpClient: &http.Client{
 			Timeout: 3 * time.Second,
 		},
 	}
 }
 
-type authSessionResponse struct {
-	UserID string `json:"user_id"`
-	ID     string `json:"id"`
-	Data   *struct {
-		UserID string `json:"user_id"`
-		ID     string `json:"id"`
-		User   *struct {
-			ID     string `json:"id"`
-			UserID string `json:"user_id"`
-		} `json:"user"`
+type authValidateEnvelope struct {
+	Success bool   `json:"success"`
+	ID      string `json:"id"`
+	Data    *struct {
+		ID string `json:"id"`
 	} `json:"data"`
-	User *struct {
-		ID     string `json:"id"`
-		UserID string `json:"user_id"`
-	} `json:"user"`
 }
 
 func (v *AuthServiceTokenValidator) ValidateToken(ctx context.Context, token string) (string, error) {
+	if strings.TrimSpace(token) == "" {
+		return "", ErrInvalidSession
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.baseURL+"/auth/validate", nil)
 	if err != nil {
-		return "", fmt.Errorf("error creando petición de validación: %w", err)
+		return "", fmt.Errorf("%w: %v", ErrAuthServiceDown, err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 
 	resp, err := v.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("error contactando auth-service: %w", err)
+		return "", fmt.Errorf("%w: %v", ErrAuthServiceDown, err)
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return "", ErrInvalidSession
+	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("sesión inválida (status=%d)", resp.StatusCode)
+		return "", fmt.Errorf("%w: status inesperado %d", ErrAuthServiceDown, resp.StatusCode)
 	}
 
-	var parsed authSessionResponse
+	var parsed authValidateEnvelope
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
-		return "", fmt.Errorf("respuesta inválida de auth-service: %w", err)
+		return "", fmt.Errorf("%w: respuesta inválida de auth-service", ErrAuthServiceDown)
 	}
 
-	candidates := []string{parsed.UserID, parsed.ID}
-	if parsed.User != nil {
-		candidates = append(candidates, parsed.User.ID, parsed.User.UserID)
+	userID := strings.TrimSpace(parsed.ID)
+	if parsed.Data != nil && strings.TrimSpace(parsed.Data.ID) != "" {
+		userID = strings.TrimSpace(parsed.Data.ID)
 	}
-	if parsed.Data != nil {
-		candidates = append(candidates, parsed.Data.UserID, parsed.Data.ID)
-		if parsed.Data.User != nil {
-			candidates = append(candidates, parsed.Data.User.ID, parsed.Data.User.UserID)
-		}
+	if userID == "" {
+		return "", ErrInvalidSession
 	}
 
-	for _, candidate := range candidates {
-		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
-			return trimmed, nil
-		}
-	}
-
-	return "", fmt.Errorf("auth-service no devolvió user_id")
+	return userID, nil
 }
 
-func extractBearerToken(header string) string {
-	parts := strings.SplitN(strings.TrimSpace(header), " ", 2)
+// ExtractBearerToken extrae el token desde Authorization: Bearer <token>
+func ExtractBearerToken(authHeader string) (string, error) {
+	header := strings.TrimSpace(authHeader)
+	if header == "" {
+		return "", ErrMissingAuthHeader
+	}
+
+	parts := strings.SplitN(header, " ", 2)
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		return ""
+		return "", ErrInvalidAuthFormat
 	}
-	return strings.TrimSpace(parts[1])
+
+	token := strings.TrimSpace(parts[1])
+	if token == "" {
+		return "", ErrInvalidAuthFormat
+	}
+
+	return token, nil
 }
 
-// OptionalAuthMiddleware resuelve userID desde el token Bearer sin confiar nunca en X-User-ID.
-func OptionalAuthMiddleware(validator TokenValidator) gin.HandlerFunc {
+// RequireAuthMiddleware exige un token válido de auth-service y descarta cualquier X-User-ID cliente
+func RequireAuthMiddleware(validator TokenValidator) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		token := extractBearerToken(c.GetHeader("Authorization"))
-		if token == "" || validator == nil {
-			c.Next()
+		if validator == nil {
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+				"error": "validador de autenticación no configurado",
+			})
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
-		defer cancel()
-
-		if userID, err := validator.ValidateToken(ctx, token); err == nil && userID != "" {
-			c.Set("userID", userID)
+		token, err := ExtractBearerToken(c.GetHeader("Authorization"))
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+				"error": err.Error(),
+			})
+			return
 		}
+
+		userID, err := validator.ValidateToken(c.Request.Context(), token)
+		if err != nil {
+			if errors.Is(err, ErrInvalidSession) {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+					"error": "sesión inválida o expirada",
+				})
+				return
+			}
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+				"error": "no se pudo verificar la sesión con auth-service",
+			})
+			return
+		}
+
+		c.Set("userID", userID)
 		c.Next()
 	}
 }
 
-// RequireAuthMiddleware exige una sesión Bearer válida y rechaza solicitudes sin autenticar con 401.
-func RequireAuthMiddleware(validator TokenValidator) gin.HandlerFunc {
+// OptionalAuthMiddleware valida Authorization si viene presente (para rutas de lectura públicas),
+// sin confiar jamás en el header X-User-ID.
+func OptionalAuthMiddleware(validator TokenValidator) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if existingUserID := strings.TrimSpace(c.GetString("userID")); existingUserID != "" {
+		authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
+		if authHeader == "" || validator == nil {
 			c.Next()
 			return
 		}
 
-		token := extractBearerToken(c.GetHeader("Authorization"))
-		if token == "" || validator == nil {
+		token, err := ExtractBearerToken(authHeader)
+		if err != nil {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": "Autenticación requerida",
+				"error": err.Error(),
 			})
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
-		defer cancel()
-
-		userID, err := validator.ValidateToken(ctx, token)
-		if err != nil || strings.TrimSpace(userID) == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": "Token de sesión inválido o expirado",
+		userID, err := validator.ValidateToken(c.Request.Context(), token)
+		if err != nil {
+			if errors.Is(err, ErrInvalidSession) {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+					"error": "sesión inválida o expirada",
+				})
+				return
+			}
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+				"error": "no se pudo verificar la sesión con auth-service",
 			})
 			return
 		}
 
-		c.Set("userID", strings.TrimSpace(userID))
+		c.Set("userID", userID)
 		c.Next()
 	}
 }

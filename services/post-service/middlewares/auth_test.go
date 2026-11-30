@@ -2,7 +2,6 @@ package middlewares
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,48 +11,58 @@ import (
 
 type stubTokenValidator struct {
 	tokens map[string]string
+	err    error
 }
 
-func (s *stubTokenValidator) ValidateToken(_ context.Context, token string) (string, error) {
+func (s *stubTokenValidator) ValidateToken(ctx context.Context, token string) (string, error) {
+	if s.err != nil {
+		return "", s.err
+	}
 	if uid, ok := s.tokens[token]; ok {
 		return uid, nil
 	}
-	return "", errors.New("invalid token")
+	return "", ErrInvalidSession
 }
 
 func TestAuthMiddleware_RejectsSpoofedXUserIDAndEnforcesBearerToken(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	validator := &stubTokenValidator{
-		tokens: map[string]string{
-			"valid-token-123": "authenticated-user-1",
-		},
+		tokens: map[string]string{"real-token-abc": "verified-user-42"},
 	}
 
 	r := gin.New()
-	r.Use(OptionalAuthMiddleware(validator))
-	r.POST("/api/v1/posts", RequireAuthMiddleware(validator), func(c *gin.Context) {
-		c.JSON(http.StatusCreated, gin.H{"user_id": c.GetString("userID")})
+	r.POST("/v1/posts/:id/like", RequireAuthMiddleware(validator), func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"userID": c.GetString("userID")})
 	})
 
-	// 1. Solo X-User-ID sin Bearer -> 401
-	reqSpoof, _ := http.NewRequest(http.MethodPost, "/api/v1/posts", nil)
-	reqSpoof.Header.Set("X-User-ID", "attacker-id")
+	// 1. Petición solo con X-User-ID (intento de suplantación) debe rechazarse con 401
+	reqSpoof, _ := http.NewRequest(http.MethodPost, "/v1/posts/post-1/like", nil)
+	reqSpoof.Header.Set("X-User-ID", "attacker-999")
 	wSpoof := httptest.NewRecorder()
 	r.ServeHTTP(wSpoof, reqSpoof)
 	if wSpoof.Code != http.StatusUnauthorized {
-		t.Fatalf("esperado 401 cuando se envía solo X-User-ID, obtenido %d", wSpoof.Code)
+		t.Fatalf("esperado 401 cuando solo se envía X-User-ID, obtenido %d", wSpoof.Code)
 	}
 
-	// 2. Bearer válido + X-User-ID falso -> prevalece el usuario autenticado
-	reqValid, _ := http.NewRequest(http.MethodPost, "/api/v1/posts", nil)
-	reqValid.Header.Set("Authorization", "Bearer valid-token-123")
-	reqValid.Header.Set("X-User-ID", "attacker-id")
+	// 2. Token inválido debe rechazarse con 401
+	reqBad, _ := http.NewRequest(http.MethodPost, "/v1/posts/post-1/like", nil)
+	reqBad.Header.Set("Authorization", "Bearer fake-token")
+	wBad := httptest.NewRecorder()
+	r.ServeHTTP(wBad, reqBad)
+	if wBad.Code != http.StatusUnauthorized {
+		t.Fatalf("esperado 401 con token inválido, obtenido %d", wBad.Code)
+	}
+
+	// 3. Token válido resuelve verified-user-42 e ignora X-User-ID
+	reqValid, _ := http.NewRequest(http.MethodPost, "/v1/posts/post-1/like", nil)
+	reqValid.Header.Set("Authorization", "Bearer real-token-abc")
+	reqValid.Header.Set("X-User-ID", "attacker-999")
 	wValid := httptest.NewRecorder()
 	r.ServeHTTP(wValid, reqValid)
-	if wValid.Code != http.StatusCreated {
-		t.Fatalf("esperado 201 con token válido, obtenido %d", wValid.Code)
+	if wValid.Code != http.StatusOK {
+		t.Fatalf("esperado 200 con token válido, obtenido %d", wValid.Code)
 	}
-	if wValid.Body.String() != `{"user_id":"authenticated-user-1"}` {
-		t.Fatalf("identidad inesperada: %s", wValid.Body.String())
+	if wValid.Body.String() != `{"userID":"verified-user-42"}` {
+		t.Fatalf("identidad inesperada en contexto: %s", wValid.Body.String())
 	}
 }
