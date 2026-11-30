@@ -27,6 +27,9 @@ func (s *stubPostRepo) DeletePost(context.Context, string, string) (string, erro
 func (s *stubPostRepo) GetPostByID(context.Context, string, string) (*repositories.Post, error) {
 	return nil, nil
 }
+func (s *stubPostRepo) GetPostAuthorID(context.Context, string) (string, error) {
+	return "", repositories.ErrPostNotFound
+}
 func (s *stubPostRepo) GetPostsByAuthor(context.Context, string, string, int, int) ([]repositories.Post, error) {
 	return nil, nil
 }
