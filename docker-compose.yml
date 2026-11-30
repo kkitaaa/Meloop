@@ -261,6 +261,9 @@ services:
     build:
       context: .
       dockerfile: services/music-service/Dockerfile
+    depends_on:
+      redis:
+        condition: service_started
     container_name: meloop-music-service
     ports:
       - "127.0.0.1:8091:8091"
@@ -269,6 +272,9 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@host.docker.internal:15422/postgres?sslmode=disable}
       SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
       SPOTIFY_CLIENT_SECRET: ${SPOTIFY_CLIENT_SECRET:-}
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_DB: 0
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
