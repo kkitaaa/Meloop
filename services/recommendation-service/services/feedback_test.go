@@ -15,10 +15,10 @@ type feedbackRepositoryStub struct {
  active []models.RecommendationFeedback
  owner, item, kind, deleted string
 }
-func (stub *feedbackRepositoryStub) CreateOrRefresh(_ context.Context,userID,kind,itemID string,ttl time.Duration)(models.RecommendationFeedback,error){
+func (stub *feedbackRepositoryStub) CreateOrRefresh(_ context.Context,userID,kind,itemID,value string,ttl time.Duration)(models.RecommendationFeedback,error){
  stub.owner,stub.kind,stub.item=userID,kind,itemID
  now:=time.Now().UTC()
- return models.RecommendationFeedback{ID:"feedback-1",RecommendationType:kind,ItemID:itemID,CreatedAt:now,ExpiresAt:now.Add(ttl)},nil
+ return models.RecommendationFeedback{ID:"feedback-1",ItemType:kind,ItemID:itemID,Feedback:value,CreatedAt:now,ExpiresAt:now.Add(ttl)},nil
 }
 func (stub *feedbackRepositoryStub) DeleteForUser(_ context.Context,userID,id string)(models.RecommendationFeedback,error){
  stub.owner,stub.deleted=userID,id
@@ -38,7 +38,7 @@ func TestFeedbackFiltersMLAndCachedRecommendations(t *testing.T){
   }})
  }))
  defer server.Close()
- feedback:=&feedbackRepositoryStub{active:[]models.RecommendationFeedback{{RecommendationType:"music",ItemID:"rejected-track"}}}
+ feedback:=&feedbackRepositoryStub{active:[]models.RecommendationFeedback{{ItemType:"song",ItemID:"rejected-track",Feedback:"not_interested"}}}
  service:=NewRecommendationService(NewMLClient(server.URL),time.Minute)
  service.SetFeedbackRepository(feedback,90*24*time.Hour)
  first,cached,err:=service.GetByTypeForUser(context.Background(),42,"owner-42","music",10)
@@ -63,7 +63,7 @@ func TestFeedbackChangeChangesRecommendationFingerprint(t *testing.T){
  service:=NewRecommendationService(NewMLClient(server.URL),time.Minute)
  service.SetFeedbackRepository(feedback,90*24*time.Hour)
  if _,_,err:=service.GetByTypeForUser(context.Background(),42,"owner-42","music",10);err!=nil{t.Fatal(err)}
- feedback.active=[]models.RecommendationFeedback{{RecommendationType:"music",ItemID:"track-1"}}
+ feedback.active=[]models.RecommendationFeedback{{ItemType:"song",ItemID:"track-1",Feedback:"not_interested"}}
  response,cached,err:=service.GetByTypeForUser(context.Background(),42,"owner-42","music",10)
  if err!=nil||cached||calls!=2 {t.Fatalf("expected cache refresh calls=%d cached=%v err=%v",calls,cached,err)}
  if len(response.Recommendations)!=1||response.Recommendations[0].ItemKey!="track-2"{t.Fatalf("feedback was not applied: %+v",response.Recommendations)}
@@ -74,7 +74,7 @@ func TestFeedbackCreateAndDeleteInvalidateRedisCache(t *testing.T){
  store:=&recommendationStoreFake{}
  service:=NewRecommendationServiceWithRepositoryAndStore(NewMLClient("http://127.0.0.1:1"),time.Minute,nil,store)
  service.SetFeedbackRepository(feedback,48*time.Hour)
- created,err:=service.RecordRecommendationFeedback(context.Background(),"owner-42","user","friend-9")
+ created,err:=service.RecordRecommendationFeedback(context.Background(),"owner-42","user","friend-9","not_interested")
  if err!=nil{t.Fatal(err)}
  if feedback.owner!="owner-42"||feedback.item!="friend-9"||len(store.invalidatedUserIDs)!=1||store.invalidatedUserIDs[0]!="owner-42"{t.Fatalf("create failed: feedback=%+v invalidations=%v",feedback,store.invalidatedUserIDs)}
  if _,err:=service.DeleteRecommendationFeedback(context.Background(),"owner-42",created.ID);err!=nil{t.Fatal(err)}
