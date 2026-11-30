@@ -55,6 +55,22 @@ func (s *spyMediaCleaner) Reset() {
 	s.deletedURLs = nil
 }
 
+type suiteCommentPostAccess struct{}
+
+func (suiteCommentPostAccess) EnsureCanInteract(context.Context, string, string) error {
+	return nil
+}
+
+func (suiteCommentPostAccess) EnsureCanInteractWithUser(context.Context, string, string) error {
+	return nil
+}
+
+type suiteAllowAllBlockedUsers struct{}
+
+func (suiteAllowAllBlockedUsers) BlockedWith(context.Context, string, []string) ([]string, error) {
+	return []string{}, nil
+}
+
 type PostAndFeedSuite struct {
 	suite.Suite
 	db              *gorm.DB
@@ -175,7 +191,7 @@ func (s *PostAndFeedSuite) SetupSuite() {
 
 	s.commentRepo = repositories.NewPostgresCommentRepository(db)
 	commentService := services.NewCommentService(s.commentRepo)
-	commentController := controllers.NewCommentController(commentService)
+	commentController := controllers.NewCommentController(commentService, suiteCommentPostAccess{}, suiteAllowAllBlockedUsers{})
 
 	s.commentLikeRepo = repositories.NewPostgresCommentLikeRepository(db)
 	commentLikeService := services.NewCommentLikeService(s.commentLikeRepo)
