@@ -117,7 +117,7 @@ func main() {
 	feedService := services.NewFeedService(
 		repositories.NewPostgresFeedRepository(db, postgresTimeout),
 		repositories.NewRedisFeedSnapshotStore(redisClient, redisTimeout),
-		services.NewSocialFeedClient(socialServiceURL, socialTimeout),
+		services.NewSocialFeedClientWithToken(socialServiceURL, os.Getenv("SOCIAL_SERVICE_INTERNAL_TOKEN"), socialTimeout),
 		services.NewHTTPFeedRecommendationProvider(recommendationServiceURL, recommendationTimeout),
 	)
 	feedController := controllers.NewFeedController(feedService, feedTimeout("FEED_REQUEST_TIMEOUT", 480*time.Millisecond))

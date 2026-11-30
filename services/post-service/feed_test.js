@@ -102,8 +102,8 @@ export default function (data) {
     const baseUrl = __ENV.BASE_URL || 'http://localhost:8084';
     const token = data.token;
 
-    // 0. Seguridad: intentar suplantar identidad solo con X-User-ID debe fallar con 401
-    const resSpoofed = http.get(`${baseUrl}/v1/feed?algorithm=relevant&page=1&limit=20`, {
+    // La identidad debe provenir de la sesión validada, nunca de un header del cliente.
+    const resSpoofed = http.get(`${baseUrl}/v1/feed?limit=20`, {
         headers: {
             'X-User-ID': '1',
             'Content-Type': 'application/json',
@@ -116,67 +116,25 @@ export default function (data) {
     const params = {
         headers: {
             'Authorization': `Bearer ${token}`,
-            // Se envía un X-User-ID falso para verificar que el servidor lo ignore y use la sesión validada
+            // Este valor debe ignorarse; el servidor deriva la identidad del token.
             'X-User-ID': 'usuario-suplantado-999',
-            'Content-Type': 'application/json',
         },
     };
 
-    // 1. Prueba de carga y ordenamiento: Algoritmo Reciente (Cronológico)
-    const resRecent = http.get(`${baseUrl}/v1/feed?algorithm=recent&page=1&limit=20`, params);
-    const bodyRecent = parseJSON(resRecent);
-
-    check(resRecent, {
-        'Feed recent status 200': (r) => r.status === 200,
-        'Feed recent devuelve algorithm=recent': () => bodyRecent !== null && bodyRecent.algorithm === 'recent',
-        'Feed recent devuelve arreglo data': () => bodyRecent !== null && Array.isArray(bodyRecent.data),
-        'Feed recent ordenado cronológicamente en todo el listado': () => {
-            if (!bodyRecent || !Array.isArray(bodyRecent.data)) return false;
-            for (let i = 0; i < bodyRecent.data.length - 1; i++) {
-                const curr = new Date(bodyRecent.data[i].created_at).getTime();
-                const next = new Date(bodyRecent.data[i + 1].created_at).getTime();
-                if (curr < next) return false;
-            }
-            return true;
-        },
+    const resFeed = http.get(`${baseUrl}/v1/feed?limit=20`, params);
+    const bodyFeed = parseJSON(resFeed);
+    check(resFeed, {
+        'Feed autenticado status 200': (r) => r.status === 200,
+        'Feed devuelve un arreglo data': () => bodyFeed !== null && Array.isArray(bodyFeed.data),
+        'Feed informa el límite solicitado': () => bodyFeed !== null && bodyFeed.limit === 20,
+        'Feed devuelve cursor como texto o vacío': () => bodyFeed !== null &&
+            (typeof bodyFeed.next_cursor === 'string' || bodyFeed.next_cursor === null),
     });
 
     sleep(0.3);
 
-    // 2. Prueba de carga y ordenamiento: Algoritmo Relevante (Popularidad + Preferencias + desempate por ID)
-    const resRelevant = http.get(`${baseUrl}/v1/feed?algorithm=relevant&page=1&limit=20`, params);
-    const bodyRelevant = parseJSON(resRelevant);
-
-    check(resRelevant, {
-        'Feed relevant status 200': (r) => r.status === 200,
-        'Feed relevant devuelve algorithm=relevant': () => bodyRelevant !== null && bodyRelevant.algorithm === 'relevant',
-        'Feed relevant devuelve arreglo data': () => bodyRelevant !== null && Array.isArray(bodyRelevant.data),
-        'Feed relevant incluye relevance_score numérico en cada item': () => {
-            if (!bodyRelevant || !Array.isArray(bodyRelevant.data)) return false;
-            return bodyRelevant.data.every((item) => typeof item.relevance_score === 'number');
-        },
-        'Feed relevant ordenado por relevance_score DESC, created_at DESC e id DESC': () => {
-            if (!bodyRelevant || !Array.isArray(bodyRelevant.data)) return false;
-            for (let i = 0; i < bodyRelevant.data.length - 1; i++) {
-                const curr = bodyRelevant.data[i];
-                const next = bodyRelevant.data[i + 1];
-                if (curr.relevance_score < next.relevance_score) return false;
-                if (curr.relevance_score === next.relevance_score) {
-                    const currTime = new Date(curr.created_at).getTime();
-                    const nextTime = new Date(next.created_at).getTime();
-                    if (currTime < nextTime) return false;
-                    if (currTime === nextTime && String(curr.id) < String(next.id)) return false;
-                }
-            }
-            return true;
-        },
-    });
-
-    sleep(0.3);
-
-    // 3. Validación de parámetros inválidos (debe retornar 400)
-    const resInvalid = http.get(`${baseUrl}/v1/feed?algorithm=invalido`, params);
+    const resInvalid = http.get(`${baseUrl}/v1/feed?limit=1000`, params);
     check(resInvalid, {
-        'Algoritmo inválido rechazado con 400': (r) => r.status === 400,
+        'Límite inválido rechazado con 400': (r) => r.status === 400,
     });
 }

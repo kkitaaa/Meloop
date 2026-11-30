@@ -61,15 +61,3 @@ func SetupCommentLikeRoutes(router *gin.Engine, controller *controllers.CommentL
 	protected.POST("/comments/:id/likes", controller.AddLike)
 	protected.DELETE("/comments/:id/likes/:userId", controller.RemoveLike)
 }
-
-func SetupFeedRoutes(
-	router *gin.Engine,
-	feedController *controllers.FeedController,
-	validator controllers.SessionValidator,
-) {
-	v1 := router.Group("/v1")
-	v1.Use(controllers.AuthRequired(validator))
-	{
-		v1.GET("/feed", feedController.GetMainFeed)
-	}
-}
