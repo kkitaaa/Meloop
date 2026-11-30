@@ -13,6 +13,7 @@ import (
 
 type scriptedSQL struct {
 	queryRows  [][]driver.Value
+	searchRows [][]driver.Value
 	deleteRows [][]driver.Value
 	ownerRows  [][]driver.Value
 	queryErr   error
@@ -61,6 +62,15 @@ func (c scriptedConn) QueryContext(_ context.Context, query string, _ []driver.N
 		columns = []string{"count"}
 	}
 	values := c.script.queryRows
+	if strings.Contains(query, "JOIN usuario u ON p.id_usuario = u.id_usuario") {
+		columns = []string{
+			"id", "author", "username", "content",
+			"music_id", "song_id", "spotify_id", "title",
+			"artist", "media", "created", "likes",
+			"comments", "liked",
+		}
+		values = c.script.searchRows
+	}
 	if strings.Contains(query, "SELECT id_usuario FROM publicacion") {
 		columns = []string{"author"}
 		if c.script.ownerRows != nil {
@@ -69,6 +79,10 @@ func (c scriptedConn) QueryContext(_ context.Context, query string, _ []driver.N
 	}
 	if strings.Contains(query, "SELECT DISTINCT") {
 		columns = []string{"author"}
+	}
+	if strings.Contains(query, "FOR UPDATE") {
+		columns = []string{"author", "created"}
+		values = c.script.ownerRows
 	}
 	return &scriptedRows{columns: columns, values: values}, nil
 }
@@ -112,7 +126,25 @@ func postRow() []driver.Value {
 
 func TestSQLPostRepositoryReadMethods(t *testing.T) {
 	ctx := context.Background()
-	script := &scriptedSQL{queryRows: [][]driver.Value{postRow()}}
+	script := &scriptedSQL{
+		queryRows: [][]driver.Value{postRow()},
+		searchRows: [][]driver.Value{{
+			"post-1",
+			"author-1",
+			"author",
+			"hello",
+			nil,
+			nil,
+			nil,
+			nil,
+			nil,
+			"https://media",
+			time.Now(),
+			int64(2),
+			int64(0),
+			true,
+		}},
+	}
 	repo, closeDB := newScriptedPostRepository(script)
 	defer closeDB()
 	if post, err := repo.GetPostByID(ctx, "post-1", "viewer"); err != nil || post.ID != "post-1" || !post.IsLiked {
@@ -158,7 +190,12 @@ func TestSQLPostRepositoryReadMethods(t *testing.T) {
 
 func TestSQLPostRepositoryMutationSuccessPaths(t *testing.T) {
 	ctx := context.Background()
-	script := &scriptedSQL{rows: 1, queryRows: [][]driver.Value{{int64(0)}}, deleteRows: [][]driver.Value{{""}}}
+	script := &scriptedSQL{
+		rows:       1,
+		queryRows:  [][]driver.Value{{int64(0)}},
+		ownerRows:  [][]driver.Value{{"author-1", time.Now()}},
+		deleteRows: [][]driver.Value{{""}},
+	}
 	repo, closeDB := newScriptedPostRepository(script)
 	defer closeDB()
 	if err := repo.UpdatePost(ctx, "post-1", "author-1", "updated"); err != nil {
@@ -184,7 +221,7 @@ func TestSQLPostRepositoryMutationSuccessPaths(t *testing.T) {
 func TestSQLPostRepositoryMutationErrorsAndNotFound(t *testing.T) {
 	ctx := context.Background()
 	boom := errors.New("database unavailable")
-	script := &scriptedSQL{execErr: boom}
+	script := &scriptedSQL{queryErr: boom, execErr: boom}
 	repo, closeDB := newScriptedPostRepository(script)
 	defer closeDB()
 	if err := repo.UpdatePost(ctx, "post", "user", "text"); !errors.Is(err, boom) {
@@ -203,6 +240,7 @@ func TestSQLPostRepositoryMutationErrorsAndNotFound(t *testing.T) {
 		t.Fatalf("RemoveLike error = %v", err)
 	}
 	script.execErr = nil
+	script.queryErr = nil
 	script.rows = 0
 	script.queryRows = [][]driver.Value{{false}}
 	if err := repo.UpdatePost(ctx, "post", "user", "text"); !errors.Is(err, ErrPostNotFound) {
