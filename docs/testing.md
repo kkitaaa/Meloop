@@ -46,6 +46,8 @@ flutter analyze
 
 GitHub Actions ejecuta las pruebas de cada plataforma en workflows separados. Los módulos Go se validan en un único job: para cada módulo bajo `services/`, CI revisa el formato con `gofmt` y ejecuta `go test ./...`; los fallos de un módulo no impiden revisar los demás. Las pruebas unitarias no requieren Docker. Las pruebas de integración que necesiten Redis, RabbitMQ u otros servicios deberán levantar explícitamente los servicios requeridos con Docker Compose.
 
+Además, el job `social-postgres` ejecuta las pruebas de integración de Social Service contra PostgreSQL 17: aplica `supabase/migrations/*.sql` en orden y falla si se omiten `TestOwnBlockLifecyclePostgres`, `TestOwnBlockCursorPostgres` o `TestSocialCountCacheAsideInvalidationFallbackAndConcurrency`.
+
 ## Reglas para nuevas pruebas
 
 - Probar comportamiento observable y códigos HTTP.

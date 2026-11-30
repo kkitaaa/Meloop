@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -382,11 +383,60 @@ func (r *SQLPostRepository) SearchPosts(ctx context.Context, searchTerm string, 
 	return posts, nil
 }
 
+// CreatePost inserta una nueva publicación en la base de datos
+func (r *SQLPostRepository) CreatePost(ctx context.Context, authorID string, content string, urlMultimedia *string) (*Post, error) {
+	// Generamos un ID simple basado en el timestamp actual (puedes cambiarlo a UUID si tu BD lo usa)
+	newID := uuid.NewString()
+
+	query := `
+		INSERT INTO publicacion (id_publicacion, id_usuario, texto, url_multimedia, fecha_creacion)
+		VALUES ($1, $2, $3, $4, NOW())
+		RETURNING id_publicacion, id_usuario, texto, url_multimedia, fecha_creacion
+	`
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin post transaction: %w", err)
+	}
+	defer tx.Rollback()
+	var post Post
+	err = tx.QueryRowContext(ctx, query, newID, authorID, content, urlMultimedia).Scan(
+		&post.ID, &post.AuthorID, &post.Content, &post.UrlMultimedia, &post.CreatedAt,
+	)
+
+	if err != nil {
+		return nil, fmt.Errorf("error insertando publicación: %w", err)
+	}
+	eventID := uuid.NewString()
+	body, err := json.Marshal(struct {
+		EventID   string `json:"event_id"`
+		UserID    string `json:"user_id"`
+		PostID    string `json:"post_id"`
+		CreatedAt string `json:"fecha"`
+	}{eventID, authorID, post.ID, post.CreatedAt.UTC().Format(time.RFC3339Nano)})
+	if err != nil {
+		return nil, fmt.Errorf("marshal post.created outbox event: %w", err)
+	}
+	if err := insertSQLOutbox(ctx, tx, "post.created", eventID, body); err != nil {
+		return nil, fmt.Errorf("insert post.created outbox event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit post and outbox event: %w", err)
+	}
+
+	return &post, nil
+}
+
 // AddLike inserta una interacción de tipo 'like' validando que no exista previamente (RF-20)
 func (r *SQLPostRepository) AddLike(ctx context.Context, postID string, userID string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin like transaction: %w", err)
+	}
+	defer tx.Rollback()
+	// 1. Verificamos si ya existe para evitar duplicados
 	checkQuery := `SELECT COUNT(1) FROM interaccion WHERE id_usuario = $1 AND id_publicacion = $2 AND tipo = 'like'`
 	var count int
-	if err := r.db.QueryRowContext(ctx, checkQuery, userID, postID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, checkQuery, userID, postID).Scan(&count); err != nil {
 		return fmt.Errorf("error al verificar el estado del like: %w", err)
 	}
 
@@ -394,18 +444,34 @@ func (r *SQLPostRepository) AddLike(ctx context.Context, postID string, userID s
 		return ErrAlreadyLiked
 	}
 
-	interaccionID := fmt.Sprintf("like-%s-%d", userID, time.Now().UnixMilli())
+	// 2. Generamos un ID simple para la interacción y la insertamos
+	interaccionID := uuid.NewString()
 
 	query := `
 		INSERT INTO interaccion (id_interaccion, id_usuario, id_publicacion, tipo, fecha_creacion)
 		VALUES ($1, $2, $3, 'like', NOW())
 	`
 
-	_, err := r.db.ExecContext(ctx, query, interaccionID, userID, postID)
+	_, err = tx.ExecContext(ctx, query, interaccionID, userID, postID)
 	if err != nil {
 		return fmt.Errorf("error al registrar el like: %w", err)
 	}
-
+	eventID := uuid.NewString()
+	body, err := json.Marshal(struct {
+		Event   string `json:"event"`
+		EventID string `json:"event_id"`
+		UserID  string `json:"userId"`
+		PostID  string `json:"postId"`
+	}{"PostLiked", eventID, userID, postID})
+	if err != nil {
+		return fmt.Errorf("marshal post.liked outbox event: %w", err)
+	}
+	if err := insertSQLOutbox(ctx, tx, "post.liked", eventID, body); err != nil {
+		return fmt.Errorf("insert post.liked outbox event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit like and outbox event: %w", err)
+	}
 	return nil
 }
 

@@ -109,6 +109,7 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 	}(authorID, post.ID)
 
 	// 4. Responder 201 Created con el ID real y fecha_creacion del servidor
+	// El evento post.created se escribe en el Outbox dentro de la transacción del repositorio.
 	c.JSON(http.StatusCreated, post)
 }
 
