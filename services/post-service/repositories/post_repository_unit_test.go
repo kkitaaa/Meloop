@@ -12,11 +12,13 @@ import (
 )
 
 type scriptedSQL struct {
-	queryRows [][]driver.Value
-	queryErr  error
-	execErr   error
-	rows      int64
-	query     string
+	queryRows  [][]driver.Value
+	deleteRows [][]driver.Value
+	ownerRows  [][]driver.Value
+	queryErr   error
+	execErr    error
+	rows       int64
+	query      string
 }
 
 type scriptedConnector struct{ script *scriptedSQL }
@@ -45,6 +47,12 @@ func (c scriptedConn) QueryContext(_ context.Context, query string, _ []driver.N
 	if c.script.queryErr != nil {
 		return nil, c.script.queryErr
 	}
+	if strings.Contains(query, "DELETE FROM publicacion") {
+		if c.script.execErr != nil {
+			return nil, c.script.execErr
+		}
+		return &scriptedRows{columns: []string{"media_url"}, values: c.script.deleteRows}, nil
+	}
 	columns := []string{"id", "author", "content", "music", "media", "created", "likes", "liked"}
 	if strings.Contains(query, "SELECT EXISTS") {
 		columns = []string{"exists"}
@@ -52,13 +60,17 @@ func (c scriptedConn) QueryContext(_ context.Context, query string, _ []driver.N
 	if strings.Contains(query, "COUNT(1)") {
 		columns = []string{"count"}
 	}
+	values := c.script.queryRows
 	if strings.Contains(query, "SELECT id_usuario FROM publicacion") {
 		columns = []string{"author"}
+		if c.script.ownerRows != nil {
+			values = c.script.ownerRows
+		}
 	}
 	if strings.Contains(query, "SELECT DISTINCT") {
 		columns = []string{"author"}
 	}
-	return &scriptedRows{columns: columns, values: c.script.queryRows}, nil
+	return &scriptedRows{columns: columns, values: values}, nil
 }
 func (c scriptedConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
 	if c.script.execErr != nil {
@@ -146,7 +158,7 @@ func TestSQLPostRepositoryReadMethods(t *testing.T) {
 
 func TestSQLPostRepositoryMutationSuccessPaths(t *testing.T) {
 	ctx := context.Background()
-	script := &scriptedSQL{rows: 1, queryRows: [][]driver.Value{{int64(0)}}}
+	script := &scriptedSQL{rows: 1, queryRows: [][]driver.Value{{int64(0)}}, deleteRows: [][]driver.Value{{""}}}
 	repo, closeDB := newScriptedPostRepository(script)
 	defer closeDB()
 	if err := repo.UpdatePost(ctx, "post-1", "author-1", "updated"); err != nil {
@@ -196,7 +208,8 @@ func TestSQLPostRepositoryMutationErrorsAndNotFound(t *testing.T) {
 	if err := repo.UpdatePost(ctx, "post", "user", "text"); !errors.Is(err, ErrPostNotFound) {
 		t.Fatalf("missing UpdatePost error = %v", err)
 	}
-	script.queryRows = [][]driver.Value{{true}}
+	script.deleteRows = nil
+	script.ownerRows = [][]driver.Value{{"author-1"}}
 	if _, err := repo.DeletePost(ctx, "post", "user"); !errors.Is(err, ErrPostNotOwned) {
 		t.Fatalf("unauthorized DeletePost error = %v", err)
 	}
