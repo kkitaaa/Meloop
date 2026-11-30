@@ -1,17 +1,23 @@
 package controllers
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/meloop/post-service/messaging"
 	"github.com/meloop/post-service/models"
+	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/services"
 )
 
 type CommentController struct {
-	service *services.CommentService
+	service      *services.CommentService
+	notifyOutbox func()
 }
 
 func NewCommentController(service *services.CommentService) *CommentController {
@@ -20,11 +26,58 @@ func NewCommentController(service *services.CommentService) *CommentController {
 	}
 }
 
-// CreateComment crea un comentario principal en una publicación usando exclusivamente la identidad autenticada.
+func (controller *CommentController) SetOutboxNotifier(notify func()) {
+	controller.notifyOutbox = notify
+}
+
+func buildCommentCreatedOutbox(created models.Comment, authorID, targetAuthorID, targetType, targetID string) (models.OutboxEvent, error) {
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339)
+	eventID := uuid.New().String()
+
+	event := messaging.NormalizeCommentCreatedEvent(messaging.CommentCreatedEvent{
+		EventID:         eventID,
+		Event:           "comment.created",
+		ActionType:      "COMMENT",
+		CommentID:       created.ID,
+		ActorID:         authorID,
+		UserID:          authorID,
+		CommentAuthorID: authorID,
+		TargetOwnerID:   targetAuthorID,
+		TargetAuthorID:  targetAuthorID,
+		TargetType:      targetType,
+		TargetID:        targetID,
+		Timestamp:       nowStr,
+		CreatedAt:       nowStr,
+	})
+
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return models.OutboxEvent{}, err
+	}
+
+	return models.OutboxEvent{
+		EventID:       eventID,
+		Producer:      "post-service",
+		ID:            eventID,
+		AggregateType: "comment",
+		AggregateID:   created.ID,
+		EventType:     "comment.created",
+		RoutingKey:    "comment.created",
+		Payload:       payload,
+		Status:        models.OutboxStatusPending,
+		Attempts:      0,
+		NextRetryAt:   now,
+		NextAttemptAt: now,
+	}, nil
+}
+
+// CreateComment persiste el comentario y su evento outbox en una transacción atómica
 func (controller *CommentController) CreateComment(c *gin.Context) {
 	postID := c.Param("id")
-	userID := strings.TrimSpace(c.GetString("userID"))
-	if userID == "" {
+	authorID := strings.TrimSpace(c.GetString("userID"))
+
+	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
 		return
 	}
@@ -34,24 +87,41 @@ func (controller *CommentController) CreateComment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
-	// Ignorar cualquier author_id enviado por el cliente y asignar el usuario autenticado
-	request.AuthorID = userID
 
-	created, err := controller.service.CreateComment(postID, request)
+	request.AuthorID = authorID
+
+	targetAuthorID, err := controller.service.GetPostAuthorID(postID)
+	if err != nil {
+		if errors.Is(err, repositories.ErrParentPostNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "error verificando publicación destino"})
+		return
+	}
+
+	created, err := controller.service.CreateCommentWithOutbox(postID, request, func(saved models.Comment) (models.OutboxEvent, error) {
+		return buildCommentCreatedOutbox(saved, authorID, targetAuthorID, "post", postID)
+	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
+	if controller.notifyOutbox != nil {
+		controller.notifyOutbox()
+	}
+
 	c.JSON(http.StatusCreated, created)
 }
 
-// CreateReply crea una respuesta asociada a un comentario usando exclusivamente la identidad autenticada.
+// CreateReply persiste la respuesta y su evento outbox en una transacción atómica
 func (controller *CommentController) CreateReply(c *gin.Context) {
 	postID := c.Param("id")
 	commentID := c.Param("commentId")
-	userID := strings.TrimSpace(c.GetString("userID"))
-	if userID == "" {
+	authorID := strings.TrimSpace(c.GetString("userID"))
+
+	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
 		return
 	}
@@ -62,24 +132,59 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 		return
 	}
 
-	// Ignorar cualquier author_id enviado por el cliente y asignar el usuario autenticado
-	request.AuthorID = userID
+	request.AuthorID = authorID
 
-	created, err := controller.service.CreateReply(commentID, postID, request)
+	targetAuthorID, err := controller.service.GetCommentAuthorID(postID, commentID)
+	if err != nil {
+		if errors.Is(err, repositories.ErrParentCommentNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "error verificando comentario destino"})
+		return
+	}
+
+	created, err := controller.service.CreateReplyWithOutbox(commentID, postID, request, func(saved models.Comment) (models.OutboxEvent, error) {
+		return buildCommentCreatedOutbox(saved, authorID, targetAuthorID, "comment", commentID)
+	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
+	if controller.notifyOutbox != nil {
+		controller.notifyOutbox()
+	}
+
 	c.JSON(http.StatusCreated, created)
 }
 
-// GetComments maneja la obtención del listado paginado y anidado
+// DeleteComment elimina un comentario propio
+func (controller *CommentController) DeleteComment(c *gin.Context) {
+	postID := c.Param("id")
+	commentID := c.Param("commentId")
+	authorID := strings.TrimSpace(c.GetString("userID"))
+	if authorID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
+		return
+	}
+
+	if err := controller.service.DeleteComment(postID, commentID, authorID); err != nil {
+		if errors.Is(err, repositories.ErrCommentNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "error al eliminar comentario"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "comentario eliminado correctamente"})
+}
+
 func (controller *CommentController) GetComments(c *gin.Context) {
 	postID := c.Param("id")
 	requestingUserID := c.GetString("userID")
 
-	// 1. Leer parámetros de paginación
 	limit := 10
 	cursorStr := c.Query("cursor")
 	var cursor time.Time
@@ -90,17 +195,14 @@ func (controller *CommentController) GetComments(c *gin.Context) {
 		}
 	}
 
-	// 2. Obtener lista de usuarios excluidos (bloqueados o inactivos)
 	excludedUserIDs := getExcludedUsers(requestingUserID)
 
-	// 3. Consultar a la Base de Datos
 	comments, err := controller.service.GetThreadedComments(postID, cursor, limit, excludedUserIDs)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "error fetching comments"})
 		return
 	}
 
-	// 4. Mapear a DTO (JSON listo para pintar en Frontend)
 	var responseComments []models.CommentResponse
 	var nextCursor string
 
@@ -127,7 +229,6 @@ func (controller *CommentController) GetComments(c *gin.Context) {
 	})
 }
 
-// mapToCommentResponse es un helper para formatear el DTO
 func mapToCommentResponse(c models.Comment) models.CommentResponse {
 	return models.CommentResponse{
 		ID:        c.ID,
@@ -142,7 +243,6 @@ func mapToCommentResponse(c models.Comment) models.CommentResponse {
 	}
 }
 
-// getExcludedUsers simula la llamada al servicio de usuarios para cumplir RF-64, RN-17, RN-05
 func getExcludedUsers(userID string) []string {
 	return []string{"user-bloqueado-1", "user-inactivo-2"}
 }

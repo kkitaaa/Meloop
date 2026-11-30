@@ -33,6 +33,7 @@ func SetupRoutes(
 	protected.POST("/api/v1/posts/:id/comments", commentController.CreateComment)
 	protected.GET("/api/v1/posts/:id/comments", commentController.GetComments)
 	protected.POST("/api/v1/posts/:id/comments/:commentId/replies", commentController.CreateReply)
+	protected.DELETE("/api/v1/posts/:id/comments/:commentId", commentController.DeleteComment)
 	protected.GET("/v1/feed", feedController.GetMainFeed)
 	protected.POST("/v1/posts/:id/like", likeController.AddLike)
 	protected.DELETE("/v1/posts/:id/like", likeController.RemoveLike)
