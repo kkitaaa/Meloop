@@ -24,8 +24,8 @@ type CommentRepository interface {
 	CreateWithOutbox(comment models.Comment, buildOutbox OutboxBuilder) (models.Comment, error)
 	GetThreadedComments(postID string, cursor time.Time, limit int, excludedUserIDs []string) ([]models.Comment, error)
 	GetPostAuthorID(postID string) (string, error)
-	GetCommentAuthorID(commentID string) (string, error)
-	Delete(commentID, authorID string) error
+	GetCommentAuthorID(postID, commentID string) (string, error)
+	Delete(postID, commentID, authorID string) error
 }
 
 type PostgresCommentRepository struct {
@@ -43,6 +43,19 @@ func (r *PostgresCommentRepository) Create(comment models.Comment) (models.Comme
 // CreateWithOutbox persiste el comentario y el evento en outbox_events dentro de la misma transacción SQL
 func (r *PostgresCommentRepository) CreateWithOutbox(comment models.Comment, buildOutbox OutboxBuilder) (models.Comment, error) {
 	err := r.db.Transaction(func(tx *gorm.DB) error {
+		// A reply must belong to the same post as its parent. Without this check,
+		// a caller could attach a reply to a comment from another post.
+		if comment.ParentCommentID != nil {
+			var count int64
+			if err := tx.Table("comentario").
+				Where("id_comentario = ? AND id_publicacion = ?", *comment.ParentCommentID, comment.PostID).
+				Count(&count).Error; err != nil {
+				return err
+			}
+			if count == 0 {
+				return ErrParentCommentNotFound
+			}
+		}
 		if err := tx.Create(&comment).Error; err != nil {
 			return err
 		}
@@ -80,11 +93,11 @@ func (r *PostgresCommentRepository) GetPostAuthorID(postID string) (string, erro
 }
 
 // GetCommentAuthorID recupera el id_usuario dueño del comentario padre
-func (r *PostgresCommentRepository) GetCommentAuthorID(commentID string) (string, error) {
+func (r *PostgresCommentRepository) GetCommentAuthorID(postID, commentID string) (string, error) {
 	var authorID string
 	err := r.db.Table("comentario").
 		Select("id_usuario").
-		Where("id_comentario = ?", commentID).
+		Where("id_comentario = ? AND id_publicacion = ?", commentID, postID).
 		Scan(&authorID).Error
 	if err != nil {
 		return "", err
@@ -96,8 +109,8 @@ func (r *PostgresCommentRepository) GetCommentAuthorID(commentID string) (string
 }
 
 // Delete elimina un comentario verificando autoría
-func (r *PostgresCommentRepository) Delete(commentID, authorID string) error {
-	res := r.db.Where("id_comentario = ? AND id_usuario = ?", commentID, authorID).Delete(&models.Comment{})
+func (r *PostgresCommentRepository) Delete(postID, commentID, authorID string) error {
+	res := r.db.Where("id_publicacion = ? AND id_comentario = ? AND id_usuario = ?", postID, commentID, authorID).Delete(&models.Comment{})
 	if res.Error != nil {
 		return res.Error
 	}

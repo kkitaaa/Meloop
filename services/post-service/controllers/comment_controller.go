@@ -133,7 +133,7 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 
 	request.AuthorID = authorID
 
-	targetAuthorID, err := controller.service.GetCommentAuthorID(commentID)
+	targetAuthorID, err := controller.service.GetCommentAuthorID(postID, commentID)
 	if err != nil {
 		if errors.Is(err, repositories.ErrParentCommentNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -160,6 +160,7 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 
 // DeleteComment elimina un comentario propio
 func (controller *CommentController) DeleteComment(c *gin.Context) {
+	postID := c.Param("id")
 	commentID := c.Param("commentId")
 	authorID := c.GetString("userID")
 	if authorID == "" {
@@ -167,7 +168,7 @@ func (controller *CommentController) DeleteComment(c *gin.Context) {
 		return
 	}
 
-	if err := controller.service.DeleteComment(commentID, authorID); err != nil {
+	if err := controller.service.DeleteComment(postID, commentID, authorID); err != nil {
 		if errors.Is(err, repositories.ErrCommentNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return

@@ -57,7 +57,7 @@ func TestOutboxWorker_RetriesAfterBrokerOrUnroutableFailureAndPublishes(t *testi
 			"ev-1": {
 				ID:          "ev-1",
 				RoutingKey:  "comment.created",
-				Payload:     `{"event":"comment.created","comment_id":"c-1"}`,
+				Payload:     []byte(`{"event":"comment.created","comment_id":"c-1"}`),
 				Status:      models.OutboxStatusPending,
 				NextRetryAt: time.Now().UTC().Add(-time.Second),
 			},

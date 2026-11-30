@@ -19,6 +19,11 @@ func (s *spyXPProcessor) ProcessExperience(ctx context.Context, userID string, a
 	return s.ProcessExperienceIdempotent(ctx, "", "", userID, amount)
 }
 
+func (s *spyXPProcessor) ProcessExperienceEvent(ctx context.Context, eventID, userID string, amount int) (*models.ExperienceResult, bool, error) {
+	result, err := s.ProcessExperienceIdempotent(ctx, eventID, "default", userID, amount)
+	return result, err == nil, err
+}
+
 func (s *spyXPProcessor) ProcessExperienceIdempotent(ctx context.Context, eventID, rewardType, userID string, amount int) (*models.ExperienceResult, error) {
 	if s.failUser != "" && userID == s.failUser {
 		return nil, errors.New("temporary postgres timeout")

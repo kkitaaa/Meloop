@@ -19,12 +19,12 @@ func (s *CommentService) GetPostAuthorID(postID string) (string, error) {
 	return s.repo.GetPostAuthorID(postID)
 }
 
-func (s *CommentService) GetCommentAuthorID(commentID string) (string, error) {
-	return s.repo.GetCommentAuthorID(commentID)
+func (s *CommentService) GetCommentAuthorID(postID, commentID string) (string, error) {
+	return s.repo.GetCommentAuthorID(postID, commentID)
 }
 
-func (s *CommentService) DeleteComment(commentID, authorID string) error {
-	return s.repo.Delete(commentID, authorID)
+func (s *CommentService) DeleteComment(postID, commentID, authorID string) error {
+	return s.repo.Delete(postID, commentID, authorID)
 }
 
 func (s *CommentService) CreateComment(postID string, req models.CreateCommentRequest) (models.Comment, error) {

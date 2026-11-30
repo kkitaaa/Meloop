@@ -59,7 +59,7 @@ func (s *stubCommentRepo) GetPostAuthorID(postID string) (string, error) {
 	return author, nil
 }
 
-func (s *stubCommentRepo) GetCommentAuthorID(commentID string) (string, error) {
+func (s *stubCommentRepo) GetCommentAuthorID(postID, commentID string) (string, error) {
 	author, ok := s.commentAuthors[commentID]
 	if !ok {
 		return "", repositories.ErrParentCommentNotFound
@@ -67,7 +67,7 @@ func (s *stubCommentRepo) GetCommentAuthorID(commentID string) (string, error) {
 	return author, nil
 }
 
-func (s *stubCommentRepo) Delete(commentID, authorID string) error {
+func (s *stubCommentRepo) Delete(postID, commentID, authorID string) error {
 	return nil
 }
 

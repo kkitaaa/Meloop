@@ -39,12 +39,7 @@ func SetupRoutes(
 		api.POST("", middlewares.AuthRequired(authValidator), postController.CreatePost)
 		api.POST("/media", controllers.UploadFile(minioClient))
 
-		// 2. Búsquedas y filtros (deben ir antes de /:id para no confundirse)
-		api.GET("/search", postController.Search)
-		api.GET("/author/:authorId", postController.GetPostsByAuthor)
-
-		// 3. Operaciones sobre una publicación específica (CRUD)
-		api.GET("/:id", postController.GetPostByID)
+		// 2. Operaciones sobre una publicación específica (CRUD)
 		api.PUT("/:id", middlewares.AuthRequired(authValidator), postController.UpdatePost)
 		api.DELETE("/:id", middlewares.AuthRequired(authValidator), postController.DeletePost)
 
