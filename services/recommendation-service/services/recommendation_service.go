@@ -357,11 +357,10 @@ func excludeRecommendationFeedback(response models.RecommendationResponse, recom
 	filtered := make([]models.RecommendationItem, 0, len(response.Recommendations))
 	for _, item := range response.Recommendations {
 		category := recommendationType
-		if category == "friends" { category = "user" } else if category == "music" { category = strings.ToLower(item.Type); if category != "artist" && category != "song" { category = "song" } } else if category == "all" {
-			switch strings.ToLower(item.Type) {
-			case "user", "friend", "friends": category = "user"
-			default: category = "music"
-			}
+		itemType := strings.ToLower(item.Type)
+		if category == "friends" { category = "user" }
+		if category == "music" || category == "all" {
+			if itemType == "user" || itemType == "friend" || itemType == "friends" { category = "user" } else if itemType == "artist" { category = "artist" } else { category = "song" }
 		}
 		itemID := strings.TrimSpace(item.ItemKey)
 		if itemID == "" && item.ItemID > 0 { itemID = strconv.Itoa(item.ItemID) }
