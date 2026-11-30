@@ -76,6 +76,7 @@ type PostRepository interface {
 	UpdatePost(ctx context.Context, postID string, authorID string, newContent string) error
 	DeletePost(ctx context.Context, postID string, authorID string) (string, error)
 	GetPostByID(ctx context.Context, postID string, requesterID string) (*Post, error)
+	GetPostAuthorID(ctx context.Context, postID string) (string, error)
 	GetPostsByAuthor(ctx context.Context, authorID string, requesterID string, limit int, offset int) ([]Post, error)
 	SearchPosts(ctx context.Context, searchTerm string, requesterID string, limit int, offset int) ([]Post, error)
 	SearchPostsWithFilters(ctx context.Context, filters PostSearchFilters) ([]Post, error)
