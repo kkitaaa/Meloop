@@ -44,7 +44,9 @@ func (repo *controllerPostRepositoryFake) UpdatePost(_ context.Context, postID, 
 	return repo.updateErr
 }
 
-func (*controllerPostRepositoryFake) DeletePost(context.Context, string, string) (string, error) { return "", nil }
+func (*controllerPostRepositoryFake) DeletePost(context.Context, string, string) (string, error) {
+	return "", nil
+}
 func (repo *controllerPostRepositoryFake) GetPostByIDExcluding(_ context.Context, postID, _ string, _ []string) (*repositories.Post, error) {
 	if repo.postAccessErr != nil {
 		return nil, repo.postAccessErr
