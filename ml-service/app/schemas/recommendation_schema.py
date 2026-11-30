@@ -27,6 +27,9 @@ class RecommendationRequest(BaseModel):
     user_id: int = Field(..., ge=1, description="ID del usuario para generar recomendaciones.")
     limit: int = Field(default=10, ge=1, le=50, description="Cantidad máxima de sugerencias.")
     type: Literal["all", "music", "friends"] = "all"
+    excluded_ids: list[str] = Field(
+        default_factory=list, description="IDs excluidos por feedback explícito."
+    )
     preferences: list[str] = Field(
         default_factory=list, description="Gustos o categorías del usuario."
     )
@@ -52,6 +55,9 @@ class MusicCatalogItem(BaseModel):
 
 class MusicRecommendationRequest(BaseModel):
     user_id: int = Field(..., ge=1, description="ID del usuario para generar recomendaciones.")
+    excluded_ids: list[str] = Field(
+        default_factory=list, description="IDs excluidos por feedback explícito."
+    )
     limit: int = Field(default=10, ge=1, le=50, description="Cantidad máxima de sugerencias.")
     preferences: list[str] = Field(
         default_factory=list, description="Gustos adicionales del usuario."

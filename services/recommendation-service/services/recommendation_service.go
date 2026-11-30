@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,8 @@ type RecommendationService struct {
 	profiles repositories.UserProfileRepository
 	popular  repositories.PopularityRepository
 	store    RecommendationStore
+	feedback repositories.RecommendationFeedbackRepository
+	feedbackTTL time.Duration
 	mu       sync.RWMutex
 	users    map[int]userState
 }
@@ -46,6 +49,7 @@ func NewRecommendationServiceWithRepositoryAndStore(mlClient *MLClient, cacheTTL
 		profiles: profiles,
 		popular:  popular,
 		store:    store,
+		feedbackTTL: defaultRecommendationFeedbackTTL,
 		users:    make(map[int]userState),
 	}
 }
@@ -54,98 +58,172 @@ func (service *RecommendationService) Get(ctx context.Context, userID, limit int
 	return service.GetByType(ctx, userID, "all", limit)
 }
 
+const defaultRecommendationFeedbackTTL = 90 * 24 * time.Hour
+
+func (service *RecommendationService) SetFeedbackRepository(repository repositories.RecommendationFeedbackRepository, ttl time.Duration) {
+	service.feedback = repository
+	if ttl > 0 { service.feedbackTTL = ttl }
+}
+
+func (service *RecommendationService) RecordRecommendationFeedback(ctx context.Context, userID, itemType, itemID, feedbackValue string) (models.RecommendationFeedback, error) {
+	userID = strings.TrimSpace(userID)
+	itemID = strings.TrimSpace(itemID)
+	itemType = strings.ToLower(strings.TrimSpace(itemType))
+	feedbackValue = strings.ToLower(strings.TrimSpace(feedbackValue))
+	if userID == "" || len(userID) > 64 || strings.ContainsRune(userID, '\x00') {
+		return models.RecommendationFeedback{}, fmt.Errorf("invalid authenticated user id")
+	}
+	if itemType != "artist" && itemType != "song" && itemType != "user" {
+		return models.RecommendationFeedback{}, fmt.Errorf("unsupported feedback item type %q", itemType)
+	}
+	if feedbackValue != "not_interested" {
+		return models.RecommendationFeedback{}, fmt.Errorf("unsupported feedback value %q", feedbackValue)
+	}
+	if itemID == "" || len(itemID) > 64 || strings.ContainsRune(itemID, '\x00') {
+		return models.RecommendationFeedback{}, fmt.Errorf("invalid recommendation item id")
+	}
+	if service.feedback == nil {
+		return models.RecommendationFeedback{}, fmt.Errorf("recommendation feedback repository is not configured")
+	}
+	feedback, err := service.feedback.CreateOrRefresh(ctx, userID, itemType, itemID, feedbackValue, service.feedbackTTL)
+	if err != nil { return models.RecommendationFeedback{}, fmt.Errorf("persist recommendation feedback: %w", err) }
+	if err := service.MarkRecommendationsStale(ctx, userID); err != nil {
+		return models.RecommendationFeedback{}, fmt.Errorf("invalidate recommendations after feedback: %w", err)
+	}
+	return feedback, nil
+}
+
+func (service *RecommendationService) DeleteRecommendationFeedback(ctx context.Context, userID, feedbackID string) (models.RecommendationFeedback, error) {
+	userID = strings.TrimSpace(userID)
+	feedbackID = strings.TrimSpace(feedbackID)
+	if userID == "" || feedbackID == "" {
+		return models.RecommendationFeedback{}, fmt.Errorf("invalid feedback owner or id")
+	}
+	if service.feedback == nil {
+		return models.RecommendationFeedback{}, fmt.Errorf("recommendation feedback repository is not configured")
+	}
+	feedback, err := service.feedback.DeleteForUser(ctx, userID, feedbackID)
+	if err != nil { return models.RecommendationFeedback{}, err }
+	if err := service.MarkRecommendationsStale(ctx, userID); err != nil {
+		return models.RecommendationFeedback{}, fmt.Errorf("invalidate recommendations after feedback deletion: %w", err)
+	}
+	return feedback, nil
+}
+
 func (service *RecommendationService) GetByType(ctx context.Context, userID int, recommendationType string, limit int) (models.RecommendationResponse, bool, error) {
+	return service.GetByTypeForUser(ctx, userID, strconv.Itoa(userID), recommendationType, limit)
+}
+
+// GetByTypeForUser separates the numeric identifier consumed by the ML model
+// from the authenticated identity used to read profile and feedback data.
+func (service *RecommendationService) GetByTypeForUser(ctx context.Context, userID int, ownerID, recommendationType string, limit int) (models.RecommendationResponse, bool, error) {
+	ownerID = strings.TrimSpace(ownerID)
+	if ownerID == "" { return models.RecommendationResponse{}, false, fmt.Errorf("authenticated recommendation owner is required") }
 	service.mu.RLock()
 	state := service.users[userID]
 	service.mu.RUnlock()
 	profile := models.UserProfile{}
 	interactions := state.interactions
 	if service.profiles != nil {
-		persistedProfile, persistedInteractions, err := service.profiles.Get(ctx, strconv.Itoa(userID), recommendationType)
-		if err != nil {
-			return models.RecommendationResponse{}, false, fmt.Errorf("load recommendation profile: %w", err)
-		}
+		persistedProfile, persistedInteractions, err := service.profiles.Get(ctx, ownerID, recommendationType)
+		if err != nil { return models.RecommendationResponse{}, false, fmt.Errorf("load recommendation profile: %w", err) }
 		profile = persistedProfile
 		interactions = append(persistedInteractions, interactions...)
 	}
+	feedbackType := recommendationType
+	if feedbackType == "friends" { feedbackType = "user" }
+	var activeFeedback []models.RecommendationFeedback
+	if service.feedback != nil {
+		var feedbackErr error
+		activeFeedback, feedbackErr = service.feedback.ListActive(ctx, ownerID, feedbackType)
+		if feedbackErr != nil { return models.RecommendationResponse{}, false, fmt.Errorf("load active recommendation feedback: %w", feedbackErr) }
+	}
+	feedbackFingerprint := make([]string, 0, len(activeFeedback))
+	for _, item := range activeFeedback {
+		feedbackFingerprint = append(feedbackFingerprint, item.ItemType+"\x00"+item.ItemID+"\x00"+item.Feedback)
+	}
 	preferences := profilePreferences(profile, state.preferences)
 	filteredInteractions := filterInteractions(interactions, recommendationType)
-	fingerprint, err := recommendationFingerprint(preferences, filteredInteractions, profile.InteractionCount)
-	if err != nil {
-		return models.RecommendationResponse{}, false, fmt.Errorf("fingerprint recommendation inputs: %w", err)
-	}
-	cacheKey := recommendationCacheKey(userID, recommendationType)
-	localCacheKey := localRecommendationCacheKey(userID, recommendationType, fingerprint)
+	fingerprint, err := recommendationFingerprint(preferences, filteredInteractions, profile.InteractionCount, feedbackFingerprint)
+	if err != nil { return models.RecommendationResponse{}, false, fmt.Errorf("fingerprint recommendation inputs: %w", err) }
+
+	cacheKey := recommendationCacheKeyForUser(ownerID, recommendationType)
+	localCacheKey := localRecommendationCacheKeyForUser(ownerID, recommendationType, fingerprint)
 	if cacheStore, ok := service.store.(RecommendationCacheStore); ok {
 		cached, found, cacheErr := cacheStore.GetCached(ctx, cacheKey)
 		if cacheErr != nil {
-			slog.Warn("recommendation_cache_read_failed", "user_id", userID, "type", recommendationType, "error", cacheErr)
+			slog.Warn("recommendation_cache_read_failed", "user_id", ownerID, "type", recommendationType, "error", cacheErr)
 		} else if found && cached.Fingerprint == fingerprint {
 			service.cache.Set(localCacheKey, cached.Response)
-			response, err := service.filterFriendRecommendations(ctx, userID, recommendationType, cached.Response, limit)
-			return response, true, err
+			response, filterErr := service.filterRecommendations(ctx, userID, ownerID, recommendationType, activeFeedback, cached.Response, limit)
+			return response, true, filterErr
 		} else if found {
-			if err := cacheStore.InvalidateCached(ctx, userID); err != nil {
-				slog.Warn("recommendation_cache_invalidate_failed", "user_id", userID, "error", err)
+			if ownerID == strconv.Itoa(userID) {
+				if err := cacheStore.InvalidateCached(ctx, userID); err != nil {
+					slog.Warn("recommendation_cache_invalidate_failed", "user_id", ownerID, "error", err)
+				}
+			} else if userStore, ok := service.store.(interface { InvalidateCachedForUser(context.Context, string) error }); ok {
+				if err := userStore.InvalidateCachedForUser(ctx, ownerID); err != nil {
+					slog.Warn("recommendation_cache_invalidate_failed", "user_id", ownerID, "error", err)
+				}
 			}
-			service.cache.InvalidateUser(userID)
+			service.cache.InvalidateUserID(ownerID)
 		}
 	}
 	if response, ok := service.cache.Get(localCacheKey); ok {
-		filtered, err := service.filterFriendRecommendations(ctx, userID, recommendationType, response, limit)
-		return filtered, true, err
+		filtered, filterErr := service.filterRecommendations(ctx, userID, ownerID, recommendationType, activeFeedback, response, limit)
+		return filtered, true, filterErr
 	}
 
 	if recommendationType != "friends" &&
 		personalSignalCount(preferences, filteredInteractions, profile.InteractionCount) < minimumPersonalSignals &&
 		service.popular != nil {
-		popular, err := service.popular.GetPopular(ctx, strconv.Itoa(userID), recommendationCacheLimit)
-		if err != nil {
-			return models.RecommendationResponse{}, false, fmt.Errorf("load popular recommendations: %w", err)
-		}
+		popular, err := service.popular.GetPopular(ctx, ownerID, recommendationCacheLimit)
+		if err != nil { return models.RecommendationResponse{}, false, fmt.Errorf("load popular recommendations: %w", err) }
 		if len(popular) > 0 {
 			response := popularRecommendationResponse(userID, popular)
-			service.saveRecommendationCache(ctx, userID, recommendationType, fingerprint, response)
+			service.saveRecommendationCache(ctx, ownerID, recommendationType, fingerprint, response)
 			if service.store != nil {
-				if err := service.store.Set(ctx, recommendationStoreKey(userID, recommendationType), response); err != nil {
-					slog.Warn("recommendation_backup_write_failed", "user_id", userID, "type", recommendationType, "error", err)
+				if err := service.store.Set(ctx, recommendationStoreKeyForUser(ownerID, recommendationType), response); err != nil {
+					slog.Warn("recommendation_backup_write_failed", "user_id", ownerID, "type", recommendationType, "error", err)
 				}
 			}
-			return limitRecommendations(response, limit), false, nil
+			filtered, filterErr := service.filterRecommendations(ctx, userID, ownerID, recommendationType, activeFeedback, response, limit)
+			return filtered, false, filterErr
 		}
 	}
 
 	response, err := service.mlClient.Predict(ctx, models.RecommendationRequest{
 		UserID: userID, Limit: recommendationCacheLimit, Type: recommendationType,
-		Preferences: preferences, Profile: profile,
-		Interactions: filteredInteractions,
+		Preferences: preferences, Profile: profile, Interactions: filteredInteractions,
+		ExcludedIDs: recommendationExcludedIDs(recommendationType, activeFeedback),
 	})
 	if err != nil {
-		slog.Warn("recommendation_ml_failed", "user_id", userID, "type", recommendationType, "error", err)
+		slog.Warn("recommendation_ml_failed", "user_id", ownerID, "type", recommendationType, "error", err)
 		if service.store != nil {
-			storedResponse, found, storeErr := service.store.Get(ctx, recommendationStoreKey(userID, recommendationType))
+			storedResponse, found, storeErr := service.store.Get(ctx, recommendationStoreKeyForUser(ownerID, recommendationType))
 			if storeErr != nil {
-				slog.Warn("recommendation_backup_read_failed", "user_id", userID, "type", recommendationType, "error", storeErr)
+				slog.Warn("recommendation_backup_read_failed", "user_id", ownerID, "type", recommendationType, "error", storeErr)
 			} else if found {
 				storedResponse.FromBackup = true
-				filtered, err := service.filterFriendRecommendations(ctx, userID, recommendationType, storedResponse, limit)
-				return filtered, true, err
+				filtered, filterErr := service.filterRecommendations(ctx, userID, ownerID, recommendationType, activeFeedback, storedResponse, limit)
+				return filtered, true, filterErr
 			}
 		}
 		fallback := fallbackResponse(userID, recommendationType, limit)
-		filtered, filterErr := service.filterFriendRecommendations(ctx, userID, recommendationType, fallback, limit)
+		filtered, filterErr := service.filterRecommendations(ctx, userID, ownerID, recommendationType, activeFeedback, fallback, limit)
 		return filtered, false, filterErr
 	}
 	response.CalculatedAt = time.Now().UTC()
 	response.FromBackup = false
-	service.saveRecommendationCache(ctx, userID, recommendationType, fingerprint, response)
+	service.saveRecommendationCache(ctx, ownerID, recommendationType, fingerprint, response)
 	if service.store != nil {
-		if err := service.store.Set(ctx, recommendationStoreKey(userID, recommendationType), response); err != nil {
-			slog.Warn("recommendation_backup_write_failed", "user_id", userID, "type", recommendationType, "error", err)
+		if err := service.store.Set(ctx, recommendationStoreKeyForUser(ownerID, recommendationType), response); err != nil {
+			slog.Warn("recommendation_backup_write_failed", "user_id", ownerID, "type", recommendationType, "error", err)
 		}
 	}
-	filtered, err := service.filterFriendRecommendations(ctx, userID, recommendationType, response, limit)
-	return filtered, false, err
+	filtered, filterErr := service.filterRecommendations(ctx, userID, ownerID, recommendationType, activeFeedback, response, limit)
+	return filtered, false, filterErr
 }
 
 const minimumPersonalSignals = 3
@@ -153,13 +231,17 @@ const recommendationCacheTTL = 24 * time.Hour
 const recommendationCacheLimit = 50
 
 type recommendationFingerprintInput struct {
+	Feedback         []string
 	Preferences      []string
 	Interactions     []models.Interaction
 	InteractionCount int
 }
 
-func recommendationFingerprint(preferences []string, interactions []models.Interaction, interactionCount int) (string, error) {
+func recommendationFingerprint(preferences []string, interactions []models.Interaction, interactionCount int, feedbackValues ...[]string) (string, error) {
+	feedback := []string(nil)
+	if len(feedbackValues) > 0 { feedback = feedbackValues[0] }
 	value, err := json.Marshal(recommendationFingerprintInput{
+		Feedback:         feedback,
 		Preferences:      preferences,
 		Interactions:     interactions,
 		InteractionCount: interactionCount,
@@ -180,13 +262,17 @@ func recommendationCacheKeyForUser(userID, recommendationType string) string {
 }
 
 func localRecommendationCacheKey(userID int, recommendationType, fingerprint string) string {
-	return fmt.Sprintf("user:%d:%s:%s", userID, recommendationType, fingerprint)
+	return localRecommendationCacheKeyForUser(strconv.Itoa(userID), recommendationType, fingerprint)
 }
 
-func (service *RecommendationService) saveRecommendationCache(ctx context.Context, userID int, recommendationType, fingerprint string, response models.RecommendationResponse) {
-	service.cache.Set(localRecommendationCacheKey(userID, recommendationType, fingerprint), response)
+func localRecommendationCacheKeyForUser(userID, recommendationType, fingerprint string) string {
+	return fmt.Sprintf("user:%s:%s:%s", userID, recommendationType, fingerprint)
+}
+
+func (service *RecommendationService) saveRecommendationCache(ctx context.Context, userID, recommendationType, fingerprint string, response models.RecommendationResponse) {
+	service.cache.Set(localRecommendationCacheKeyForUser(userID, recommendationType, fingerprint), response)
 	if cacheStore, ok := service.store.(RecommendationCacheStore); ok {
-		if err := cacheStore.SetCached(ctx, recommendationCacheKey(userID, recommendationType), CachedRecommendation{
+		if err := cacheStore.SetCached(ctx, recommendationCacheKeyForUser(userID, recommendationType), CachedRecommendation{
 			Fingerprint: fingerprint,
 			Response:    response,
 		}, recommendationCacheTTL); err != nil {
@@ -249,7 +335,43 @@ func limitRecommendations(response models.RecommendationResponse, limit int) mod
 	return response
 }
 
-func (service *RecommendationService) filterFriendRecommendations(ctx context.Context, userID int, recommendationType string, response models.RecommendationResponse, limit int) (models.RecommendationResponse, error) {
+func (service *RecommendationService) filterRecommendations(ctx context.Context, userID int, ownerID, recommendationType string, feedback []models.RecommendationFeedback, response models.RecommendationResponse, limit int) (models.RecommendationResponse, error) {
+	response = excludeRecommendationFeedback(response, recommendationType, feedback)
+	return service.filterFriendRecommendations(ctx, userID, ownerID, recommendationType, response, limit)
+}
+
+func recommendationExcludedIDs(recommendationType string, feedback []models.RecommendationFeedback) []string {
+	ids := make([]string, 0, len(feedback))
+	for _, item := range feedback {
+		if recommendationType == "friends" && item.ItemType != "user" { continue }
+		if recommendationType == "music" && item.ItemType == "user" { continue }
+		ids = append(ids, item.ItemID)
+	}
+	return ids
+}
+
+func excludeRecommendationFeedback(response models.RecommendationResponse, recommendationType string, feedback []models.RecommendationFeedback) models.RecommendationResponse {
+	if len(feedback) == 0 || len(response.Recommendations) == 0 { return response }
+	rejected := make(map[string]struct{}, len(feedback))
+	for _, item := range feedback { rejected[item.ItemType+"\x00"+item.ItemID] = struct{}{} }
+	filtered := make([]models.RecommendationItem, 0, len(response.Recommendations))
+	for _, item := range response.Recommendations {
+		category := recommendationType
+		itemType := strings.ToLower(item.Type)
+		if category == "friends" { category = "user" }
+		if category == "music" || category == "all" {
+			if itemType == "user" || itemType == "friend" || itemType == "friends" { category = "user" } else if itemType == "artist" { category = "artist" } else { category = "song" }
+		}
+		itemID := strings.TrimSpace(item.ItemKey)
+		if itemID == "" && item.ItemID > 0 { itemID = strconv.Itoa(item.ItemID) }
+		if _, exists := rejected[category+"\x00"+itemID]; exists { continue }
+		filtered = append(filtered, item)
+	}
+	response.Recommendations = filtered
+	return response
+}
+
+func (service *RecommendationService) filterFriendRecommendations(ctx context.Context, userID int, ownerID, recommendationType string, response models.RecommendationResponse, limit int) (models.RecommendationResponse, error) {
 	if recommendationType != "friends" {
 		return limitRecommendations(response, limit), nil
 	}
@@ -278,7 +400,7 @@ func (service *RecommendationService) filterFriendRecommendations(ctx context.Co
 			return models.RecommendationResponse{}, fmt.Errorf("friend recommendation eligibility repository is not configured")
 		}
 		var err error
-		eligibleIDs, err = repository.FilterEligibleFriendCandidates(ctx, strconv.Itoa(userID), candidateIDs)
+		eligibleIDs, err = repository.FilterEligibleFriendCandidates(ctx, ownerID, candidateIDs)
 		if err != nil {
 			return models.RecommendationResponse{}, fmt.Errorf("validate friend recommendation candidates: %w", err)
 		}

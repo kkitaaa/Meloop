@@ -23,6 +23,7 @@ type PopularContent struct {
 
 type RecommendationRequest struct {
 	UserID       int           `json:"user_id"`
+	ExcludedIDs  []string      `json:"excluded_ids,omitempty"`
 	Limit        int           `json:"limit"`
 	Type         string        `json:"type,omitempty"`
 	Preferences  []string      `json:"preferences"`
@@ -47,4 +48,13 @@ type RecommendationResponse struct {
 	InteractionCount int                  `json:"interaction_count"`
 	CalculatedAt     time.Time            `json:"calculated_at,omitempty"`
 	FromBackup       bool                 `json:"from_backup"`
+}
+
+type RecommendationFeedback struct {
+	ID        string    `json:"id"`
+	ItemType  string    `json:"item_type"`
+	ItemID    string    `json:"item_id"`
+	Feedback  string    `json:"feedback"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
 }

@@ -1978,6 +1978,72 @@ paths:
         '200': {description: Bloqueo propio eliminado}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {description: No existe un bloqueo propio}
+  /v1/recommendations/feedback:
+    post:
+      tags: [Social]
+      operationId: createRecommendationFeedback
+      summary: Rechazar una recomendación de artista, canción o usuario
+      description: La identidad se obtiene de la sesión autenticada. La vigencia predeterminada del rechazo es de 90 días.
+      security:
+        - bearerAuth: []
+      x-required-roles: user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [item_type, item_id, feedback]
+              properties:
+                item_type:
+                  type: string
+                  enum: [artist, song, user]
+                item_id:
+                  type: string
+                  maxLength: 64
+                feedback:
+                  type: string
+                  enum: [not_interested]
+            example:
+              item_type: song
+              item_id: spotify-track-id
+              feedback: not_interested
+      responses:
+        '201':
+          description: Feedback creado o renovado
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/InternalError'
+  /v1/recommendations/feedback/{id}:
+    delete:
+      tags: [Social]
+      operationId: deleteRecommendationFeedback
+      summary: Revertir un rechazo propio de recomendación
+      security:
+        - bearerAuth: []
+      x-required-roles: user
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            maxLength: 64
+      responses:
+        '200':
+          description: Feedback eliminado
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/InternalError'
+
   /friends/suggestions:
     get:
       tags: [Social]

@@ -40,6 +40,11 @@ func main() {
 		defer databasePool.Close()
 	}
 	recommendationService := services.NewRecommendationServiceWithRepositoryAndStore(mlClient, 30*time.Second, profileRepository, recommendationStore)
+	if databasePool != nil {
+		recommendationService.SetFeedbackRepository(repositories.NewRecommendationFeedbackRepository(databasePool), feedbackTTLFromEnv(logger))
+	} else {
+		logger.Warn("recommendation_feedback_disabled", "reason", "DATABASE_URL is not configured")
+	}
 	if activityRepository != nil {
 		processor := services.NewActivityProcessor(activityRepository, recommendationService)
 		go func() {
@@ -65,6 +70,9 @@ func main() {
 	mux.HandleFunc("/health", healthHandler)
 	mux.HandleFunc("/ready", readinessHandler(mlClient))
 	mux.HandleFunc("/recommendations/", recommendationHandler(recommendationService))
+	mux.HandleFunc("/v1/recommendations/", recommendationHandler(recommendationService))
+	mux.HandleFunc("/v1/recommendations/feedback", recommendationFeedbackCollectionHandler(recommendationService))
+	mux.HandleFunc("/v1/recommendations/feedback/", recommendationFeedbackItemHandler(recommendationService))
 	mux.HandleFunc("/interactions", interactionHandler(recommendationService))
 
 	address := getenv("RECOMMENDATION_SERVICE_ADDRESS", ":8087")
@@ -126,7 +134,11 @@ func recommendationHandler(service *services.RecommendationService) http.Handler
 			http.Error(writer, "invalid user id", http.StatusBadRequest)
 			return
 		}
-		response, cached, err := service.GetByType(request.Context(), userID, recommendationType, queryLimit(request))
+		ownerID := authenticatedRecommendationUserID(request)
+		if ownerID == "" {
+			ownerID = strconv.Itoa(userID)
+		}
+		response, cached, err := service.GetByTypeForUser(request.Context(), userID, ownerID, recommendationType, queryLimit(request))
 		if err != nil {
 			http.Error(writer, "recommendations unavailable", http.StatusBadGateway)
 			return
@@ -146,6 +158,7 @@ func recommendationHandler(service *services.RecommendationService) http.Handler
 }
 
 func parseRecommendationPath(path string) (int, string, error) {
+	path = strings.TrimPrefix(path, "/v1")
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if len(parts) == 2 && parts[0] == "recommendations" {
 		userID, err := strconv.Atoi(parts[1])

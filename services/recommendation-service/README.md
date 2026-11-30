@@ -27,3 +27,22 @@ actions in one batched database query. Recommendations from ML, cache, and
 backup are all revalidated before being returned. The service keeps the ML
 ranking order and takes later eligible candidates from the fetched candidate
 batch to satisfy the requested limit.
+
+## Explicit recommendation feedback
+
+The authenticated API Gateway exposes:
+
+- `POST /v1/recommendations/feedback` with
+  `{"item_type":"artist|song|user","item_id":"...","feedback":"not_interested"}`.
+- `DELETE /v1/recommendations/feedback/{id}` to undo a rejection owned by
+  the authenticated user.
+
+The feedback value is currently `not_interested`; supported item types are
+artists, songs, and users. The identity is taken from the Gateway-validated
+`X-User-ID` header; clients must not send a user ID in the request body.
+Feedback is stored in `recommendation_feedback` and remains active for 90 days
+by default. Set `RECOMMENDATION_FEEDBACK_TTL_DAYS` to configure another
+positive retention period. Active feedback is included in the recommendation
+cache fingerprint, sent to ML as `excluded_ids`, and filtered again from
+popularity, cached, and backup responses. Creating or deleting feedback
+invalidates the user's in-memory and Redis recommendation caches.
