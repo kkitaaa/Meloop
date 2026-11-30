@@ -123,7 +123,7 @@ func TestOutboxRetriesPostAndCommentCreatedAfterRabbitMQRecovery(t *testing.T) {
 	t.Setenv("OUTBOX_MAX_RETRY_DELAY", "1s")
 
 	postRepository := repositories.NewPostRepository(sqlDB)
-	post, err := postRepository.CreatePost(ctx, postOwnerID, "Outbox retry integration post", nil)
+	post, err := postRepository.CreatePost(ctx, repositories.CreatePostParams{AuthorID: postOwnerID, Content: "Outbox retry integration post"})
 	if err != nil {
 		t.Fatalf("create post while RabbitMQ publisher is unavailable: %v", err)
 	}

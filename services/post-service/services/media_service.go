@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"mime/multipart"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -162,12 +164,32 @@ func UploadMediaForOwner(ctx context.Context, minioClient *minio.Client, ownerID
 	}
 
 	contentType := file.Header.Get("Content-Type")
+	src, err := file.Open()
+	if err != nil {
+		return "", "", err
+	}
+	defer src.Close()
+	var header [512]byte
+	n, readErr := io.ReadFull(src, header[:])
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return "", "", readErr
+	}
+	detectedType := http.DetectContentType(header[:n])
 	switch contentType {
 	case "image/jpeg", "image/png":
+		if detectedType != contentType {
+			return "", "", fmt.Errorf("el contenido del archivo no coincide con %s", contentType)
+		}
 		if file.Size > maxImageSize {
 			return "", "", errors.New("la imagen supera el tamaño máximo de 5MB")
 		}
 	case "audio/mpeg", "audio/wav":
+		if contentType == "audio/mpeg" && detectedType != "audio/mpeg" {
+			return "", "", errors.New("el contenido del archivo no es audio MPEG")
+		}
+		if contentType == "audio/wav" && detectedType != "audio/wave" && detectedType != "audio/wav" {
+			return "", "", errors.New("el contenido del archivo no es WAV")
+		}
 		if file.Size > maxAudioSize {
 			return "", "", errors.New("el audio supera el tamaño máximo de 15MB")
 		}
@@ -175,11 +197,9 @@ func UploadMediaForOwner(ctx context.Context, minioClient *minio.Client, ownerID
 		return "", "", fmt.Errorf("formato no soportado: %s", contentType)
 	}
 
-	src, err := file.Open()
-	if err != nil {
+	if _, err := src.Seek(0, io.SeekStart); err != nil {
 		return "", "", err
 	}
-	defer src.Close()
 
 	_, err = minioClient.PutObject(ctx, bucketName, objectName, src, file.Size, minio.PutObjectOptions{
 		ContentType: contentType,

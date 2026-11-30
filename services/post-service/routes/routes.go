@@ -5,7 +5,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/post-service/controllers"
-	"github.com/meloop/post-service/middlewares"
 	"github.com/minio/minio-go/v7"
 )
 
@@ -18,10 +17,7 @@ func SetupRoutes(
 	postController *controllers.PostController,
 	interactionController *controllers.InteractionController,
 	minioClient *minio.Client,
-	authValidator middlewares.TokenValidator,
 ) {
-	requireAuth := middlewares.RequireAuthMiddleware(authValidator)
-
 	router.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"service": "post-service", "status": "ok"})
 	})
@@ -34,8 +30,8 @@ func SetupRoutes(
 	api := protected.Group("/api/v1/posts")
 	{
 		// 1. Creación de publicaciones y carga de medios (requieren sesión Bearer)
-		api.POST("", requireAuth, postController.CreatePost)
-		api.POST("/media", requireAuth, controllers.UploadFile(minioClient))
+		api.POST("", postController.CreatePost)
+		api.POST("/media", controllers.UploadFile(minioClient))
 
 		// 2. Búsquedas y filtros (deben ir antes de /:id para no confundirse)
 		api.GET("/search", postController.Search)
@@ -43,20 +39,19 @@ func SetupRoutes(
 
 		// 3. Operaciones sobre una publicación específica (CRUD)
 		api.GET("/:id", postController.GetPostByID)
-		api.PUT("/:id", requireAuth, postController.UpdatePost)
-		api.DELETE("/:id", requireAuth, postController.DeletePost)
+		api.PUT("/:id", postController.UpdatePost)
+		api.DELETE("/:id", postController.DeletePost)
 
 		// 4. Comentarios y respuestas
-		api.POST("/:id/comments", requireAuth, commentController.CreateComment)
+		api.POST("/:id/comments", commentController.CreateComment)
 		api.GET("/:id/comments", commentController.GetComments)
-		api.POST("/:id/comments/:commentId/replies", requireAuth, commentController.CreateReply)
+		api.POST("/:id/comments/:commentId/replies", commentController.CreateReply)
 	}
 
 	protected.GET("/v1/feed", feedController.GetMainFeed)
 	protected.POST("/v1/posts/:id/like", likeController.AddLike)
 	protected.DELETE("/v1/posts/:id/like", likeController.RemoveLike)
 
-	setupPostRoutes(protected.Group("/api/v1"), postController)
 	setupInteractionRoutes(protected, interactionController)
 }
 

@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
@@ -15,7 +16,6 @@ import (
 	infraMinio "github.com/meloop/infrastructure/minio"
 	"github.com/meloop/post-service/controllers"
 	"github.com/meloop/post-service/messaging"
-	"github.com/meloop/post-service/middlewares"
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/routes"
@@ -152,16 +152,12 @@ func main() {
 	)
 	feedController := controllers.NewFeedController(feedService, feedTimeout("FEED_REQUEST_TIMEOUT", 480*time.Millisecond))
 
-	// 9. Inicializar validador de sesiones contra auth-service (sin confiar en X-User-ID)
-	authValidator := middlewares.NewAuthServiceTokenValidator(os.Getenv("AUTH_SERVICE_URL"))
-
-	// 10. Configurar Rutas
+	// 9. Configurar Rutas
 	router := gin.Default()
-	router.Use(middlewares.OptionalAuthMiddleware(authValidator))
 	authMiddleware := controllers.AuthRequired(services.NewHTTPFeedIdentityVerifier(authServiceURL, authTimeout))
 
 	// Rutas de módulos protegidas con validación de sesión Bearer
-	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, controllers.NewInteractionController(), minioClient, authValidator)
+	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, controllers.NewInteractionController(), minioClient)
 
 	routes.SetupCommentLikeRoutes(router, commentLikeController, authMiddleware)
 

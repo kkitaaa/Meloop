@@ -72,6 +72,7 @@ type PostRepository interface {
 	GetPostByID(ctx context.Context, postID string, requesterID string) (*Post, error)
 	GetPostsByAuthor(ctx context.Context, authorID string, requesterID string, limit int, offset int) ([]Post, error)
 	SearchPosts(ctx context.Context, searchTerm string, requesterID string, limit int, offset int) ([]Post, error)
+	SearchPostsWithFilters(ctx context.Context, filters PostSearchFilters) ([]Post, error)
 	AddLike(ctx context.Context, postID string, userID string) error
 	RemoveLike(ctx context.Context, postID string, userID string) error
 }
@@ -186,6 +187,20 @@ func (r *SQLPostRepository) CreatePost(ctx context.Context, params CreatePostPar
 	)
 	if err != nil {
 		return nil, fmt.Errorf("error insertando publicación: %w", err)
+	}
+
+	eventID := uuid.NewString()
+	payload, err := json.Marshal(struct {
+		EventID   string `json:"event_id"`
+		UserID    string `json:"user_id"`
+		PostID    string `json:"post_id"`
+		CreatedAt string `json:"fecha"`
+	}{eventID, params.AuthorID, post.ID, post.CreatedAt.UTC().Format(time.RFC3339Nano)})
+	if err != nil {
+		return nil, fmt.Errorf("marshal post.created outbox event: %w", err)
+	}
+	if err := insertSQLOutbox(ctx, tx, "post.created", eventID, payload); err != nil {
+		return nil, fmt.Errorf("insert post.created outbox event: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -375,6 +390,12 @@ func (r *SQLPostRepository) SearchPosts(ctx context.Context, searchTerm string, 
 
 // SearchPostsWithFilters busca publicaciones por texto, canción, categoría o autor
 // filtrando por privacidad del autor y bloqueos bidireccionales (RF-50, CU-10, RF-13, RF-52).
+func escapeLikePattern(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, `%`, `\%`)
+	return strings.ReplaceAll(value, `_`, `\_`)
+}
+
 func (r *SQLPostRepository) SearchPostsWithFilters(ctx context.Context, filters PostSearchFilters) ([]Post, error) {
 	trimmedQuery := strings.TrimSpace(filters.Query)
 	category := strings.ToLower(strings.TrimSpace(filters.Category))
@@ -609,10 +630,36 @@ func (r *SQLPostRepository) RemoveLike(ctx context.Context, postID string, userI
 		DELETE FROM interaccion 
 		WHERE id_publicacion = $1 AND id_usuario = $2 AND tipo = 'like'
 	`
-
-	_, err := r.db.ExecContext(ctx, query, postID, userID)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin unlike transaction: %w", err)
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, query, postID, userID)
 	if err != nil {
 		return fmt.Errorf("error al eliminar el like: %w", err)
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("error al comprobar el like eliminado: %w", err)
+	}
+	if rowsAffected > 0 {
+		eventID := uuid.NewString()
+		body, err := json.Marshal(struct {
+			Event   string `json:"event"`
+			EventID string `json:"event_id"`
+			UserID  string `json:"userId"`
+			PostID  string `json:"postId"`
+		}{"PostUnliked", eventID, userID, postID})
+		if err != nil {
+			return fmt.Errorf("marshal post.unliked outbox event: %w", err)
+		}
+		if err := insertSQLOutbox(ctx, tx, "post.unliked", eventID, body); err != nil {
+			return fmt.Errorf("insert post.unliked outbox event: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit unlike and outbox event: %w", err)
 	}
 
 	return nil

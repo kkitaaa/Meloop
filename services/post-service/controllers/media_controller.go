@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -19,8 +20,14 @@ func UploadFile(minioClient *minio.Client) gin.HandlerFunc {
 		}
 
 		// 1. Extraer el archivo enviado bajo la llave "file"
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxPostRequestBytes)
 		file, err := c.FormFile("file")
 		if err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "la solicitud supera el tamaño máximo permitido"})
+				return
+			}
 			c.JSON(http.StatusBadRequest, gin.H{"error": "No se recibió ningún archivo. Usa form-data con la llave 'file'"})
 			return
 		}

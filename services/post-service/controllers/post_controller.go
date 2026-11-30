@@ -2,13 +2,11 @@ package controllers
 
 import (
 	"errors"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/meloop/post-service/messaging"
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/services"
@@ -33,6 +31,8 @@ type UpdatePostRequest struct {
 	Content string `json:"content" binding:"required"`
 }
 
+const maxPostRequestBytes = 16 << 20
+
 // CreatePost maneja la creación transaccional de publicaciones (RF-16, PST-02, RN-04)
 func (ctrl *PostController) CreatePost(c *gin.Context) {
 	// 1. El autor sale estrictamente del contexto autenticado (PST-02), nunca del body
@@ -47,10 +47,16 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 
 	contentType := c.ContentType()
 	if strings.HasPrefix(contentType, "multipart/form-data") {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxPostRequestBytes)
 		input.Content = c.PostForm("content")
 
 		file, err := c.FormFile("file")
 		if err != nil && !errors.Is(err, http.ErrMissingFile) {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "la solicitud supera el tamaño máximo permitido"})
+				return
+			}
 			c.JSON(http.StatusBadRequest, gin.H{"error": "archivo adjunto inválido"})
 			return
 		}
@@ -101,14 +107,6 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 		return
 	}
 
-	// 3. Publicar evento asíncronamente tras confirmar la transacción (RNF-05)
-	go func(uID, pID string) {
-		if pubErr := messaging.PublishPostCreated(uID, pID); pubErr != nil {
-			log.Printf("[Alerta] El post %s fue creado, pero falló la publicación en RabbitMQ: %v", pID, pubErr)
-		}
-	}(authorID, post.ID)
-
-	// 4. Responder 201 Created con el ID real y fecha_creacion del servidor
 	// El evento post.created se escribe en el Outbox dentro de la transacción del repositorio.
 	c.JSON(http.StatusCreated, post)
 }
@@ -234,6 +232,10 @@ func (ctrl *PostController) Search(c *gin.Context) {
 		Offset:      offset,
 	})
 	if err != nil {
+		if errors.Is(err, services.ErrInvalidSearchCategory) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno en búsqueda"})
 		return
 	}
@@ -260,12 +262,6 @@ func (ctrl *PostController) LikePost(c *gin.Context) {
 		return
 	}
 
-	go func(uID, pID string) {
-		if pubErr := messaging.PublishPostLiked(uID, pID); pubErr != nil {
-			log.Printf("ERROR: No se pudo publicar el evento de Like en RabbitMQ: %v", pubErr)
-		}
-	}(userID, postID)
-
 	c.JSON(http.StatusOK, gin.H{"message": "like registrado correctamente"})
 }
 
@@ -283,12 +279,6 @@ func (ctrl *PostController) UnlikePost(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno al eliminar el like"})
 		return
 	}
-
-	go func(uID, pID string) {
-		if pubErr := messaging.PublishPostUnliked(uID, pID); pubErr != nil {
-			log.Printf("ERROR: No se pudo publicar el evento de Unlike en RabbitMQ: %v", pubErr)
-		}
-	}(userID, postID)
 
 	c.JSON(http.StatusOK, gin.H{"message": "like eliminado correctamente"})
 }

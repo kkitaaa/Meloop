@@ -60,6 +60,9 @@ func (r *stubPostRepo) GetPostsByAuthor(_ context.Context, _, _ string, _, _ int
 func (r *stubPostRepo) SearchPosts(_ context.Context, _, _ string, _, _ int) ([]repositories.Post, error) {
 	return nil, nil
 }
+func (r *stubPostRepo) SearchPostsWithFilters(_ context.Context, _ repositories.PostSearchFilters) ([]repositories.Post, error) {
+	return nil, nil
+}
 func (r *stubPostRepo) AddLike(_ context.Context, _, _ string) error    { return nil }
 func (r *stubPostRepo) RemoveLike(_ context.Context, _, _ string) error { return nil }
 

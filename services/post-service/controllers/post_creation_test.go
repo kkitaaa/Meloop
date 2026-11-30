@@ -95,6 +95,10 @@ func (r *fakePostRepo) SearchPosts(ctx context.Context, searchTerm, requesterID 
 	return []repositories.Post{}, nil
 }
 
+func (r *fakePostRepo) SearchPostsWithFilters(ctx context.Context, filters repositories.PostSearchFilters) ([]repositories.Post, error) {
+	return []repositories.Post{}, nil
+}
+
 func (r *fakePostRepo) AddLike(ctx context.Context, postID, userID string) error    { return nil }
 func (r *fakePostRepo) RemoveLike(ctx context.Context, postID, userID string) error { return nil }
 
@@ -177,7 +181,7 @@ func TestCreatePost_LifecycleAndCompensation(t *testing.T) {
 	partHeader.Set("Content-Disposition", `form-data; name="file"; filename="cover.png"`)
 	partHeader.Set("Content-Type", "image/png")
 	part, _ := mw.CreatePart(partHeader)
-	_, _ = part.Write([]byte("fake-png-binary"))
+	_, _ = part.Write([]byte("\x89PNG\r\n\x1a\n"))
 	_ = mw.Close()
 
 	req3, _ := http.NewRequest(http.MethodPost, "/api/v1/posts", &buf)
@@ -201,7 +205,7 @@ func TestCreatePost_LifecycleAndCompensation(t *testing.T) {
 	partHeaderFail.Set("Content-Disposition", `form-data; name="file"; filename="orphan.png"`)
 	partHeaderFail.Set("Content-Type", "image/png")
 	partFail, _ := mwFail.CreatePart(partHeaderFail)
-	_, _ = partFail.Write([]byte("fake-png-binary"))
+	_, _ = partFail.Write([]byte("\x89PNG\r\n\x1a\n"))
 	_ = mwFail.Close()
 
 	req4, _ := http.NewRequest(http.MethodPost, "/api/v1/posts", &bufFail)
