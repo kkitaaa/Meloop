@@ -33,8 +33,6 @@ type CommentRepository interface {
 	Delete(postID, commentID, authorID string) error
 }
 
-var ErrCommentNotFound = errors.New("comment not found")
-
 type PostgresCommentRepository struct {
 	db *gorm.DB
 }
@@ -208,17 +206,6 @@ func (r *PostgresCommentRepository) GetThreadedComments(postID string, cursor ti
 	return comments, err
 }
 
-func (r *PostgresCommentRepository) GetCommentAuthorID(commentID string) (string, error) {
-	var comment models.Comment
-	err := r.db.Select("id_usuario").Where("id_comentario = ?", commentID).First(&comment).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", ErrCommentNotFound
-	}
-	if err != nil {
-		return "", err
-	}
-	return comment.AuthorID, nil
-}
 
 func (r *PostgresCommentRepository) ListCommentAuthorIDs(postID string) ([]string, error) {
 	var authorIDs []string
