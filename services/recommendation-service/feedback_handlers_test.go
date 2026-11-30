@@ -18,10 +18,10 @@ type feedbackHTTPRepositoryStub struct {
  owner,item,kind,deleted string
  notFound bool
 }
-func (stub *feedbackHTTPRepositoryStub) CreateOrRefresh(_ context.Context,userID,kind,item string,ttl time.Duration)(models.RecommendationFeedback,error){
+func (stub *feedbackHTTPRepositoryStub) CreateOrRefresh(_ context.Context,userID,kind,item,value string,ttl time.Duration)(models.RecommendationFeedback,error){
  stub.owner,stub.kind,stub.item=userID,kind,item
  now:=time.Now().UTC()
- return models.RecommendationFeedback{ID:"feedback-123",RecommendationType:kind,ItemID:item,CreatedAt:now,ExpiresAt:now.Add(ttl)},nil
+ return models.RecommendationFeedback{ID:"feedback-123",ItemType:kind,ItemID:item,Feedback:value,CreatedAt:now,ExpiresAt:now.Add(ttl)},nil
 }
 func (stub *feedbackHTTPRepositoryStub) DeleteForUser(_ context.Context,userID,id string)(models.RecommendationFeedback,error){
  stub.owner,stub.deleted=userID,id
@@ -32,7 +32,7 @@ func (*feedbackHTTPRepositoryStub) ListActive(context.Context,string,string)([]m
 
 func TestFeedbackPostRequiresGatewayIdentity(t *testing.T){
  service:=services.NewRecommendationService(services.NewMLClient("http://127.0.0.1:1"),time.Minute)
- req:=httptest.NewRequest(http.MethodPost,"/v1/recommendations/feedback",strings.NewReader(`{"recommendation_type":"music","item_id":"track-1"}`))
+ req:=httptest.NewRequest(http.MethodPost,"/v1/recommendations/feedback",strings.NewReader(`{"item_type":"song","item_id":"track-1","feedback":"not_interested"}`))
  res:=httptest.NewRecorder()
  recommendationFeedbackCollectionHandler(service).ServeHTTP(res,req)
  if res.Code!=http.StatusUnauthorized{t.Fatalf("expected 401, got %d",res.Code)}
@@ -42,7 +42,7 @@ func TestFeedbackPostUsesAuthenticatedOwnerAndValidatesBody(t *testing.T){
  repo:=&feedbackHTTPRepositoryStub{}
  service:=services.NewRecommendationService(services.NewMLClient("http://127.0.0.1:1"),time.Minute)
  service.SetFeedbackRepository(repo,90*24*time.Hour)
- req:=httptest.NewRequest(http.MethodPost,"/v1/recommendations/feedback",strings.NewReader(`{"recommendation_type":"music","item_id":"track-1","user_id":"victim"}`))
+ req:=httptest.NewRequest(http.MethodPost,"/v1/recommendations/feedback",strings.NewReader(`{"item_type":"song","item_id":"track-1","feedback":"not_interested","user_id":"victim"}`))
  req.Header.Set("X-User-ID","trusted-owner")
  res:=httptest.NewRecorder()
  recommendationFeedbackCollectionHandler(service).ServeHTTP(res,req)
@@ -52,7 +52,7 @@ func TestFeedbackPostUsesAuthenticatedOwnerAndValidatesBody(t *testing.T){
  res=httptest.NewRecorder()
  recommendationFeedbackCollectionHandler(service).ServeHTTP(res,req)
  if res.Code!=http.StatusCreated{t.Fatalf("expected 201, got %d: %s",res.Code,res.Body.String())}
- if repo.owner!="trusted-owner"||repo.item!="track-1"||repo.kind!="music"{t.Fatalf("wrong feedback owner or item: %+v",repo)}
+ if repo.owner!="trusted-owner"||repo.item!="track-1"||repo.kind!="song"{t.Fatalf("wrong feedback owner or item: %+v",repo)}
 }
 
 func TestFeedbackDeleteIsScopedToAuthenticatedOwner(t *testing.T){
