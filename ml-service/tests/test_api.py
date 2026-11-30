@@ -370,14 +370,6 @@ def test_music_recommendations_learn_more_than_one_artist_from_likes():
                 {"type": "like", "target_id": "deftones-liked"},
                 {"type": "like", "target_id": "radiohead-liked"},
             ],
-<<<<<<< Updated upstream
-            "catalog": [
-                {"item_id": "deftones-liked", "profile": {"genres": ["metal"], "artists": ["Deftones"]}},
-                {"item_id": "radiohead-liked", "profile": {"genres": ["alternative"], "artists": ["Radiohead"]}},
-                {"item_id": "deftones-next", "profile": {"genres": ["metal"], "artists": ["Deftones"]}},
-                {"item_id": "radiohead-next", "profile": {"genres": ["alternative"], "artists": ["Radiohead"]}},
-                {"item_id": "unrelated-pop", "profile": {"genres": ["pop"], "artists": ["Dua Lipa"]}},
-=======
             "liked_items": [
                 {
                     "item_id": "deftones-liked",
@@ -401,7 +393,6 @@ def test_music_recommendations_learn_more_than_one_artist_from_likes():
                     "item_id": "unrelated-pop",
                     "profile": {"genres": ["pop"], "artists": ["Dua Lipa"]},
                 },
->>>>>>> Stashed changes
             ],
         },
     )
@@ -467,25 +458,6 @@ def test_music_recommendations_handle_liked_songs_without_genres():
 
     assert response.status_code == 200
     assert [item["item_id"] for item in response.json()["recommendations"]] == ["same-artist"]
-<<<<<<< Updated upstream
-            ],
-        },
-    )
-
-    assert response.status_code == 200
-def test_request_logs_include_correlation_and_recommendation_metrics(json_log_output):
-    request_id = "ml-request-123"
-    response = client.post(
-        "/recommendations/music",
-        headers={"X-Request-ID": request_id},
-        json={
-            "user_id": 42,
-            "limit": 2,
-            "profile": {"genres": ["rock"], "artists": ["private@example.com"]},
-            "catalog": [
-                {"item_id": 101, "profile": {"genres": ["rock"]}},
-                {"item_id": 102, "profile": {"genres": ["jazz"]}},
-=======
 
 
 def test_music_recommendations_drop_zero_similarity_candidates():
@@ -499,13 +471,59 @@ def test_music_recommendations_drop_zero_similarity_candidates():
                 {"item_id": "matching", "profile": {"genres": ["metal"]}},
                 {"item_id": "unrelated-1", "profile": {"genres": ["pop"]}},
                 {"item_id": "unrelated-2", "profile": {"genres": ["jazz"]}},
->>>>>>> Stashed changes
             ],
         },
     )
 
-<<<<<<< Updated upstream
+    assert response.status_code == 200
+    assert [item["item_id"] for item in response.json()["recommendations"]] == ["matching"]
+    assert all(item["score"] > 0.0 for item in response.json()["recommendations"])
+
+
+def test_music_recommendations_use_discovery_fallback_if_every_similarity_is_zero():
+    response = client.post(
+        "/recommendations/music",
+        json={
+            "user_id": "auth-user-no-matches",
+            "limit": 2,
+            "profile": {"genres": ["metal"]},
+            "catalog": [
+                {"item_id": "unrelated-pop", "profile": {"genres": ["pop"]}},
+                {"item_id": "unrelated-jazz", "profile": {"genres": ["jazz"]}},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["model"] == "music_catalog_fallback"
+    assert [item["item_id"] for item in response.json()["recommendations"]] == [
+        "unrelated-pop",
+        "unrelated-jazz",
+    ]
+
+
+def test_request_logs_include_correlation_and_recommendation_metrics(json_log_output):
+    request_id = "ml-request-123"
+    response = client.post(
+        "/recommendations/music",
+        headers={"X-Request-ID": request_id},
+        json={
+            "user_id": "auth-user-42",
+            "limit": 2,
+            "profile": {
+                "genres": ["rock"],
+                "artists": ["private@example.com"],
+            },
+            "catalog": [
+                {"item_id": "spotify-track-101", "profile": {"genres": ["rock"]}},
+                {"item_id": "spotify-track-102", "profile": {"genres": ["jazz"]}},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
     assert response.headers["X-Request-ID"] == request_id
+
     log_record = _request_log(json_log_output)
     assert log_record["level"] == "INFO"
     assert log_record["request_id"] == request_id
@@ -533,9 +551,10 @@ def test_failed_request_logs_trace_without_exception_message(json_log_output, mo
     monkeypatch.setattr(main_module.recommendation_service, "generate", fail_generation)
 
     error_client = TestClient(app, raise_server_exceptions=False)
-    response = error_client.post("/predict", json={"user_id": 42})
+    response = error_client.post("/predict", json={"user_id": "auth-user-42"})
 
     assert response.status_code == 500
+
     log_record = _request_log(json_log_output)
     assert log_record["level"] == "ERROR"
     assert log_record["event"] == "http_request_failed"
@@ -543,30 +562,3 @@ def test_failed_request_logs_trace_without_exception_message(json_log_output, mo
     assert log_record["exception"]["type"] == "RuntimeError"
     assert log_record["exception"]["traceback"]
     assert "private@example.com" not in json_log_output.getvalue()
-=======
-    assert response.status_code == 200
-    assert [item["item_id"] for item in response.json()["recommendations"]] == ["matching"]
-    assert all(item["score"] > 0.0 for item in response.json()["recommendations"])
-
-
-def test_music_recommendations_use_discovery_fallback_if_every_similarity_is_zero():
-    response = client.post(
-        "/recommendations/music",
-        json={
-            "user_id": "auth-user-no-matches",
-            "limit": 2,
-            "profile": {"genres": ["metal"]},
-            "catalog": [
-                {"item_id": "unrelated-pop", "profile": {"genres": ["pop"]}},
-                {"item_id": "unrelated-jazz", "profile": {"genres": ["jazz"]}},
-            ],
-        },
-    )
-
-    assert response.status_code == 200
-    assert response.json()["model"] == "music_catalog_fallback"
-    assert [item["item_id"] for item in response.json()["recommendations"]] == [
-        "unrelated-pop",
-        "unrelated-jazz",
-    ]
->>>>>>> Stashed changes
