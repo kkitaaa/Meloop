@@ -42,6 +42,7 @@ func main() {
 	router.Use(httpresponse.GinRecoveryWithLogger(logger))
 
 	routes.SetupRoutes(router, mediaCtrl)
+	routes.SetupInternalRoutes(router, mediaCtrl, cfg.MediaServiceInternalToken)
 
 	logger.Info("service_listening", "port", cfg.Port)
 	if err := router.Run(":" + cfg.Port); err != nil {

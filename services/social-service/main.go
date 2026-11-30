@@ -2,11 +2,17 @@ package main
 
 import (
 	"context"
-	"log"
+	"errors"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/services/common/httpresponse"
 	"github.com/meloop/services/common/logging"
+	"github.com/meloop/social-service/client"
 	"github.com/meloop/social-service/config"
 	"github.com/meloop/social-service/controllers"
 	"github.com/meloop/social-service/messaging"
@@ -16,28 +22,71 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	logger := logging.New("social-service")
 	cfg := config.Load()
-	dbPool, err := repositories.InitDB(context.Background(), cfg.DatabaseURL)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	dbPool, err := repositories.InitDB(ctx, cfg.DatabaseURL)
 	if err != nil {
-		logger.Warn("database_connection_failed", "error", err, "url", cfg.DatabaseURL)
-	} else {
-		defer dbPool.Close()
-		logger.Info("database_connected", "url", cfg.DatabaseURL)
+		logger.Error("database_connection_failed", "component", "postgres")
+		return err
 	}
+	defer dbPool.Close()
+	logger.Info("database_connected", "component", "postgres")
 
-	repository := repositories.NewFriendshipRepository(dbPool)
+	repository := repositories.NewFriendshipRepository(dbPool, cfg.RedisURL)
 	compatRepository := repositories.NewCompatibilityRepository(dbPool)
-	service := services.NewFriendshipService(repository, messaging.NewPublisher(cfg.RabbitMQURL), compatRepository)
-	controller := controllers.NewFriendshipController(service)
+	publisher := messaging.NewPublisher(cfg.RabbitMQURL)
+	outboxCtx, cancelOutbox := context.WithCancel(ctx)
+	outboxDone := make(chan struct{})
+	go func() {
+		defer close(outboxDone)
+		messaging.RunOutbox(outboxCtx, publisher, repositories.NewOutboxRepository(dbPool))
+	}()
+	service := services.NewFriendshipService(repository, publisher, compatRepository)
+	mediaResolver := client.NewMediaClient(cfg.MediaServiceURL, cfg.MediaServiceInternalToken)
+	controller := controllers.NewFriendshipController(service, mediaResolver)
+	authClient := client.NewAuthClient(cfg.AuthServiceURL)
 	router := gin.New()
 	router.Use(logging.GinMiddleware(logger))
 	router.Use(httpresponse.GinRecoveryWithLogger(logger))
-	routes.SetupRoutes(router, controller)
+	routes.SetupRoutes(router, controller, authClient)
+	routes.SetupInternalRoutes(router, controller, cfg.InternalServiceToken)
 
 	logger.Info("service_listening", "port", cfg.Port)
-	if err := router.Run(":" + cfg.Port); err != nil {
-		logger.Error("service_stopped", "error", err)
-		log.Fatal(err)
+	server := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
 	}
+	serverErrors := make(chan error, 1)
+	go func() {
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErrors <- err
+		}
+	}()
+
+	var runErr error
+	select {
+	case <-ctx.Done():
+	case runErr = <-serverErrors:
+	}
+
+	shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	if err := server.Shutdown(shutdownContext); err != nil && runErr == nil {
+		runErr = err
+	}
+	cancelShutdown()
+	cancelOutbox()
+	<-outboxDone
+	if runErr != nil {
+		logger.Error("service_stopped", "component", "http", "error", runErr)
+	}
+	return runErr
 }

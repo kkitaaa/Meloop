@@ -2,12 +2,10 @@ package controllers
 
 import (
 	"errors"
-	"log"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/meloop/post-service/messaging"
 	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/services"
 )
@@ -30,7 +28,7 @@ type UpdatePostRequest struct {
 	Content string `json:"content" binding:"required"`
 }
 
-// CreatePost maneja la petición POST para crear una publicación y guardarla en BD
+// CreatePost maneja la peticiÃ³n POST para crear una publicaciÃ³n y guardarla en BD
 func (ctrl *PostController) CreatePost(c *gin.Context) {
 	authorID := c.GetString("userID")
 	if authorID == "" {
@@ -40,27 +38,22 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 
 	var req CreatePostRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "datos inválidos o incompletos"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "datos invÃ¡lidos o incompletos"})
 		return
 	}
 
 	post, err := ctrl.postService.CreatePost(c.Request.Context(), authorID, req.Content, req.MediaURLs)
 	if err != nil {
 		log.Printf("ERROR AL GUARDAR POST: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo guardar la publicación en la base de datos"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "no se pudo guardar la publicaciÃ³n en la base de datos"})
 		return
 	}
 
-	go func() {
-		if err := messaging.PublishPostCreated(authorID, post.ID); err != nil {
-			log.Printf("[Alerta] El post %s fue creado, pero falló la publicación en RabbitMQ: %v", post.ID, err)
-		}
-	}()
-
+	// El evento post.created se escribe en el Outbox dentro de la transacciÃ³n del repositorio.
 	c.JSON(http.StatusCreated, post)
 }
 
-// UpdatePost maneja la petición PUT/PATCH para editar contenido (RF-17)
+// UpdatePost maneja la peticiÃ³n PUT/PATCH para editar contenido (RF-17)
 func (ctrl *PostController) UpdatePost(c *gin.Context) {
 	postID := c.Param("id")
 
@@ -72,7 +65,7 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 
 	var req UpdatePostRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "datos inválidos o incompletos"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "datos invÃ¡lidos o incompletos"})
 		return
 	}
 
@@ -82,7 +75,7 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		if errors.Is(err, repositories.ErrUnauthorized) {
+		if errors.Is(err, repositories.ErrUnauthorized) || errors.Is(err, repositories.ErrPostNotOwned) || errors.Is(err, repositories.ErrPostNotFoundOrUnauthorized) {
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
@@ -90,10 +83,10 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "publicación actualizada correctamente"})
+	c.JSON(http.StatusOK, gin.H{"message": "publicaciÃ³n actualizada correctamente"})
 }
 
-// DeletePost maneja la petición DELETE para eliminar la publicación (RF-18)
+// DeletePost maneja la peticiÃ³n DELETE para eliminar la publicaciÃ³n (RF-18)
 func (ctrl *PostController) DeletePost(c *gin.Context) {
 	postID := c.Param("id")
 
@@ -109,7 +102,7 @@ func (ctrl *PostController) DeletePost(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		if errors.Is(err, repositories.ErrUnauthorized) {
+		if errors.Is(err, repositories.ErrUnauthorized) || errors.Is(err, repositories.ErrPostNotOwned) || errors.Is(err, repositories.ErrPostNotFoundOrUnauthorized) {
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
@@ -117,7 +110,7 @@ func (ctrl *PostController) DeletePost(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "publicación eliminada correctamente"})
+	c.JSON(http.StatusOK, gin.H{"message": "publicaciÃ³n eliminada correctamente"})
 }
 
 func getPaginationParams(c *gin.Context) (int, int) {
@@ -157,68 +150,38 @@ func (ctrl *PostController) GetPostsByAuthor(c *gin.Context) {
 	c.JSON(http.StatusOK, posts)
 }
 
+// Search busca posts por texto, canciÃ³n o categorÃ­a (paginado)
 func (ctrl *PostController) Search(c *gin.Context) {
 	query := c.Query("q")
+	category := c.Query("category")
+	if category == "" {
+		category = c.Query("type")
+	}
+	musicID := c.Query("music_id")
+	if musicID == "" {
+		musicID = c.Query("song_id")
+	}
+	authorID := c.Query("author_id")
 	requesterID := c.GetString("userID")
 	limit, offset := getPaginationParams(c)
 
-	posts, err := ctrl.postService.SearchPosts(c.Request.Context(), query, requesterID, limit, offset)
+	posts, err := ctrl.postService.SearchPostsWithFilters(c.Request.Context(), repositories.PostSearchFilters{
+		Query:       query,
+		Category:    category,
+		MusicID:     musicID,
+		AuthorID:    authorID,
+		RequesterID: requesterID,
+		Limit:       limit,
+		Offset:      offset,
+	})
 	if err != nil {
+		if errors.Is(err, services.ErrInvalidSearchCategory) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, posts)
-}
-
-func (ctrl *PostController) LikePost(c *gin.Context) {
-	postID := c.Param("id")
-	userID := c.GetString("userID")
-
-	if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
-		return
-	}
-
-	err := ctrl.postService.AddLike(c.Request.Context(), postID, userID)
-	if err != nil {
-		if errors.Is(err, repositories.ErrAlreadyLiked) {
-			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno al registrar el like"})
-		return
-	}
-
-	go func(uID, pID string) {
-		if pubErr := messaging.PublishPostLiked(uID, pID); pubErr != nil {
-			log.Printf("ERROR: No se pudo publicar el evento de Like en RabbitMQ: %v", pubErr)
-		}
-	}(userID, postID)
-
-	c.JSON(http.StatusOK, gin.H{"message": "like registrado correctamente"})
-}
-
-func (ctrl *PostController) UnlikePost(c *gin.Context) {
-	postID := c.Param("id")
-	userID := c.GetString("userID")
-
-	if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
-		return
-	}
-
-	err := ctrl.postService.RemoveLike(c.Request.Context(), postID, userID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno al eliminar el like"})
-		return
-	}
-
-	go func(uID, pID string) {
-		if pubErr := messaging.PublishPostUnliked(uID, pID); pubErr != nil {
-			log.Printf("ERROR: No se pudo publicar el evento de Unlike en RabbitMQ: %v", pubErr)
-		}
-	}(userID, postID)
-
-	c.JSON(http.StatusOK, gin.H{"message": "like eliminado correctamente"})
 }

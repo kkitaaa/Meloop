@@ -1,13 +1,10 @@
 package controllers
 
 import (
-	"log"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
-	"github.com/meloop/post-service/messaging"
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/services"
 )
@@ -25,42 +22,24 @@ func NewCommentController(service *services.CommentService) *CommentController {
 // CreateComment crea un comentario principal en una publicación.
 func (controller *CommentController) CreateComment(c *gin.Context) {
 	postID := c.Param("id")
+	authorID := c.GetString("userID")
+	if authorID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
+		return
+	}
 
 	var request models.CreateCommentRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
-
-	if request.AuthorID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "author id is required"})
-		return
-	}
+	request.AuthorID = authorID
 
 	created, err := controller.service.CreateComment(postID, request)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-
-	// PUBLICAR EVENTO ASÍNCRONAMENTE (RNF-05, RF-21)
-	go func() {
-		targetAuthorID := "placeholder_post_author_id"
-
-		event := messaging.CommentCreatedEvent{
-			EventID:         uuid.New().String(),
-			CommentID:       created.ID,
-			CommentAuthorID: request.AuthorID,
-			TargetAuthorID:  targetAuthorID,
-			TargetType:      "post",
-			TargetID:        postID,
-			CreatedAt:       time.Now().Format(time.RFC3339),
-		}
-
-		if err := messaging.PublishCommentCreated(event); err != nil {
-			log.Printf("[Alerta] El comentario %s fue creado, pero falló RabbitMQ: %v", created.ID, err)
-		}
-	}()
 
 	c.JSON(http.StatusCreated, created)
 }
@@ -69,6 +48,11 @@ func (controller *CommentController) CreateComment(c *gin.Context) {
 func (controller *CommentController) CreateReply(c *gin.Context) {
 	postID := c.Param("id")           // ID del post en la URL (ej: /posts/:id/comments/:commentId/replies)
 	commentID := c.Param("commentId") // Asumimos que agregas commentId a la ruta
+	authorID := c.GetString("userID")
+	if authorID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
+		return
+	}
 
 	var request models.CreateCommentRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
@@ -76,35 +60,13 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 		return
 	}
 
-	if request.AuthorID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "author id is required"})
-		return
-	}
+	request.AuthorID = authorID
 
 	created, err := controller.service.CreateReply(commentID, postID, request)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-
-	// PUBLICAR EVENTO ASÍNCRONAMENTE (RNF-05, RF-22)
-	go func() {
-		targetAuthorID := "placeholder_comment_author_id"
-
-		event := messaging.CommentCreatedEvent{
-			EventID:         uuid.New().String(),
-			CommentID:       created.ID,
-			CommentAuthorID: request.AuthorID,
-			TargetAuthorID:  targetAuthorID,
-			TargetType:      "comment",
-			TargetID:        commentID,
-			CreatedAt:       time.Now().Format(time.RFC3339),
-		}
-
-		if err := messaging.PublishCommentCreated(event); err != nil {
-			log.Printf("[Alerta] La respuesta %s fue creada, pero falló RabbitMQ: %v", created.ID, err)
-		}
-	}()
 
 	c.JSON(http.StatusCreated, created)
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"log"
+	"log/slog"
+	"os"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/auth-service/config"
@@ -11,10 +13,15 @@ import (
 	"github.com/meloop/auth-service/services"
 	"github.com/meloop/services/common/httpresponse"
 	"github.com/meloop/services/common/logging"
+	"github.com/meloop/services/common/security"
 )
 
 func main() {
 	logger := logging.New("auth-service")
+	if _, err := security.LoadInternalGatewayToken(); err != nil {
+		logger.Error("internal_gateway_token_invalid", "error", err)
+		os.Exit(1)
+	}
 	logger.Info("service_started", "port", 8083)
 
 	ctx := context.Background()
@@ -22,28 +29,40 @@ func main() {
 
 	dbPool, err := repositories.InitDB(ctx, cfg.DatabaseURL)
 	if err != nil {
-		logger.Warn("database_connection_failed", "error", err, "url", cfg.DatabaseURL)
+		logConnectionResult(logger, "database", err)
 	} else {
 		defer dbPool.Close()
-		logger.Info("database_connected", "url", cfg.DatabaseURL)
+		logConnectionResult(logger, "database", nil)
 	}
 
 	rdbClient, err := repositories.InitRedis(ctx, cfg.RedisURL)
 	if err != nil {
-		logger.Warn("redis_connection_failed", "error", err, "url", cfg.RedisURL)
+		logConnectionResult(logger, "redis", err)
 	} else {
 		defer rdbClient.Close()
-		logger.Info("redis_connected", "url", cfg.RedisURL)
+		logConnectionResult(logger, "redis", nil)
 	}
 
 	sessionRepo := repositories.NewSessionRepository(rdbClient)
+	loginAttempts := repositories.NewLoginAttemptRepository(
+		rdbClient,
+		cfg.LoginAccountThreshold,
+		cfg.LoginIPThreshold,
+		cfg.LoginWindow,
+		cfg.LoginBlockDuration,
+	)
 	userRepo := repositories.NewUserRepository(dbPool)
 	recoveryRepo := repositories.NewPasswordRecoveryRepository(dbPool)
 	emailService := services.NewEmailService(cfg)
-	authSrv := services.NewAuthService(cfg, userRepo, sessionRepo, recoveryRepo, emailService)
+	authSrv := services.NewAuthService(cfg, userRepo, sessionRepo, recoveryRepo, emailService, loginAttempts)
 	authCtrl := controllers.NewAuthController(authSrv)
 
 	router := gin.New()
+	// Auth Service no confía en cabeceras de reenvío: usa X-Client-IP firmada
+	// por el Gateway o, en su defecto, la IP peer de la conexión.
+	if err := router.SetTrustedProxies(nil); err != nil {
+		logger.Warn("trusted_proxies_disable_failed", "error", err)
+	}
 	router.Use(logging.GinMiddleware(logger))
 	router.Use(httpresponse.GinRecoveryWithLogger(logger))
 
@@ -60,6 +79,7 @@ func main() {
 	{
 		protected.POST("/auth/logout", authCtrl.Logout)
 		protected.GET("/auth/validate", authCtrl.Validate)
+		protected.POST("/auth/refresh", authCtrl.Refresh)
 		protected.POST("/auth/change-password", authCtrl.ChangePassword)
 		protected.PATCH("/auth/password", authCtrl.ChangePassword)
 	}
@@ -69,4 +89,13 @@ func main() {
 		logger.Error("service_stopped", "error", err)
 		log.Fatal(err)
 	}
+}
+
+func logConnectionResult(logger *slog.Logger, component string, err error) {
+	if err != nil {
+		logger.Warn(component+"_connection_failed", "component", component, "result", "failed")
+		return
+	}
+
+	logger.Info(component+"_connected", "component", component, "result", "connected")
 }
