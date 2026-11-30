@@ -112,7 +112,7 @@ func TestCommentControllerCreateAndReplySuccessAndValidation(t *testing.T) {
 	if repo.created.ParentCommentID == nil || *repo.created.ParentCommentID != "parent-1" {
 		t.Fatalf("reply parent = %#v", repo.created.ParentCommentID)
 	}
-	repo.authorErr = repositories.ErrCommentNotFound
+	repo.authorErr = repositories.ErrParentCommentNotFound
 	if got := commentRequest(controller.CreateReply, http.MethodPost, `{"content":"reply"}`, "user"); got.Code != http.StatusNotFound {
 		t.Fatalf("missing parent status=%d", got.Code)
 	}
