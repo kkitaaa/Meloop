@@ -65,10 +65,51 @@ func (suiteCommentPostAccess) EnsureCanInteractWithUser(context.Context, string,
 	return nil
 }
 
-type suiteAllowAllBlockedUsers struct{}
+type suiteDatabaseBlockedUsers struct {
+	db *sql.DB
+}
 
-func (suiteAllowAllBlockedUsers) BlockedWith(context.Context, string, []string) ([]string, error) {
-	return []string{}, nil
+func (provider suiteDatabaseBlockedUsers) BlockedWith(ctx context.Context, userID string, _ []string) ([]string, error) {
+	if provider.db == nil {
+		return nil, fmt.Errorf("test blocked-users database is not configured")
+	}
+	rows, err := provider.db.QueryContext(ctx, `
+		SELECT CASE
+			WHEN id_usuario_bloqueador = $1 THEN id_usuario_bloqueado
+			ELSE id_usuario_bloqueador
+		END
+		FROM bloqueo
+		WHERE id_usuario_bloqueador = $1 OR id_usuario_bloqueado = $1
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	blocked := make([]string, 0)
+	for rows.Next() {
+		var blockedID string
+		if err := rows.Scan(&blockedID); err != nil {
+			return nil, err
+		}
+		blocked = append(blocked, blockedID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return blocked, nil
+}
+
+type suiteFriendshipValidator struct{}
+
+func (suiteFriendshipValidator) ValidateFriendship(context.Context, string, string, string) error {
+	return nil
+}
+
+type suitePostShareSender struct{}
+
+func (suitePostShareSender) SendPostShare(context.Context, string, string, string) (string, error) {
+	return "test-message-id", nil
 }
 
 type PostAndFeedSuite struct {
@@ -185,27 +226,31 @@ func (s *PostAndFeedSuite) SetupSuite() {
 
 	s.mediaSpy = &spyMediaCleaner{}
 
+	blockedUsers := suiteDatabaseBlockedUsers{db: sqlDB}
+
+	s.postRepo = repositories.NewPostRepository(sqlDB)
+	s.postService = services.NewPostService(s.postRepo)
+	s.postService.SetBlockedUsersProvider(blockedUsers)
+	s.postService.SetSharingDependencies(suiteFriendshipValidator{}, suitePostShareSender{})
+	postController := controllers.NewPostController(s.postService)
+
 	s.likeRepo = repositories.NewPostgresLikeRepository(db)
 	s.likeService = services.NewLikeService(s.likeRepo)
-	likeController := controllers.NewLikeController(s.likeService)
+	likeController := controllers.NewLikeController(s.likeService, s.postService)
 
 	s.commentRepo = repositories.NewPostgresCommentRepository(db)
 	commentService := services.NewCommentService(s.commentRepo)
-	commentController := controllers.NewCommentController(commentService, suiteCommentPostAccess{}, suiteAllowAllBlockedUsers{})
+	commentController := controllers.NewCommentController(commentService, suiteCommentPostAccess{}, blockedUsers)
 
 	s.commentLikeRepo = repositories.NewPostgresCommentLikeRepository(db)
 	commentLikeService := services.NewCommentLikeService(s.commentLikeRepo)
 	commentLikeController := controllers.NewCommentLikeController(commentLikeService)
 
-	s.postRepo = repositories.NewPostRepository(sqlDB)
-	s.postService = services.NewPostService(s.postRepo)
-	postController := controllers.NewPostController(s.postService)
-
 	feedRepo := repositories.NewPostgresFeedRepository(db)
-	feedService := services.NewFeedService(feedRepo, nil, suiteAllowAllBlockedUsers{}, nil)
+	feedService := services.NewFeedService(feedRepo, nil, blockedUsers, nil)
 	feedController := controllers.NewFeedController(feedService, 480*time.Millisecond)
 
-	interactionController := controllers.NewInteractionController()
+	interactionController := controllers.NewInteractionController(s.postService)
 
 	router := gin.New()
 	router.Use(gin.Recovery())

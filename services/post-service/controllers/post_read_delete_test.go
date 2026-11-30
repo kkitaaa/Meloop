@@ -20,18 +20,17 @@ type broadPostRepo struct {
 	posts               []repositories.Post
 }
 
-func (r *broadPostRepo) DeletePost(context.Context, string, string) error { return r.deleteErr }
+func (r *broadPostRepo) DeletePost(context.Context, string, string) (string, error) {
+	return "", r.deleteErr
+}
 func (r *broadPostRepo) GetPostByIDExcluding(context.Context, string, string, []string) (*repositories.Post, error) {
 	return r.post, r.queryErr
 }
 func (r *broadPostRepo) GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) {
 	return r.posts, r.queryErr
 }
-func (r *broadPostRepo) SearchPostsExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) {
+func (r *broadPostRepo) SearchPostsWithFilters(context.Context, repositories.PostSearchFilters) ([]repositories.Post, error) {
 	return r.posts, r.queryErr
-}
-func (r *broadPostRepo) ListSearchPostAuthorIDs(context.Context, string) ([]string, error) {
-	return []string{"author-1"}, r.queryErr
 }
 func (r *broadPostRepo) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
 	return []string{"author-1"}, r.queryErr
@@ -79,7 +78,9 @@ func TestPostControllerDeleteMapsAuthorizationAndPersistenceErrors(t *testing.T)
 
 func TestPostControllerReadsMapServiceResultsAndErrors(t *testing.T) {
 	repo := &broadPostRepo{controllerPostRepositoryFake: &controllerPostRepositoryFake{authorID: "author-1"}, post: &repositories.Post{ID: "post-1"}, posts: []repositories.Post{{ID: "post-1"}}}
-	controller := NewPostController(services.NewPostService(repo, testBlockedUsers{}))
+	service := services.NewPostService(repo)
+	service.SetBlockedUsersProvider(testBlockedUsers{})
+	controller := NewPostController(service)
 	if got := runPostHandler(controller.GetPostByID, http.MethodGet, "/posts/post-1", "reader"); got.Code != http.StatusOK {
 		t.Fatalf("GetPostByID status=%d body=%s", got.Code, got.Body)
 	}

@@ -45,7 +45,7 @@ func loadDotEnvIfPresent(paths ...string) {
 			}
 			key := strings.TrimSpace(parts[0])
 			val := strings.Trim(strings.TrimSpace(parts[1]), `"'`)
-			if (strings.HasPrefix(key, "REDIS_") || key == "AUTH_SERVICE_URL" || key == "SOCIAL_SERVICE_URL" || key == "SOCIAL_SERVICE_INTERNAL_TOKEN") && os.Getenv(key) == "" {
+			if (strings.HasPrefix(key, "REDIS_") || key == "AUTH_SERVICE_URL" || key == "SOCIAL_SERVICE_URL" || key == "SOCIAL_SERVICE_INTERNAL_TOKEN" || key == "CHAT_SERVICE_URL" || key == "CHAT_SERVICE_INTERNAL_TOKEN" || key == "POST_SHARING_TIMEOUT") && os.Getenv(key) == "" {
 				_ = os.Setenv(key, val)
 			}
 		}
@@ -131,8 +131,6 @@ func main() {
 	postRepo := repositories.NewPostRepository(sqlDB)
 	go services.RunMediaCleanup(outboxContext, postRepo, minioClient)
 	postService := services.NewPostService(postRepo, minioClient)
-	postController := controllers.NewPostController(postService)
-	interactionController := controllers.NewInteractionController()
 
 	// 8. Inyectar dependencias del nuevo FEED PRINCIPAL
 	redisURL := cfg.RedisURL
@@ -176,9 +174,22 @@ func main() {
 	socialClient := services.NewSocialFeedClientWithToken(socialServiceURL, os.Getenv("SOCIAL_SERVICE_INTERNAL_TOKEN"), socialTimeout)
 	blockedUsers := services.NewSocialBlockedUsers(socialClient)
 	postService.SetBlockedUsersProvider(blockedUsers)
+
+	postController := controllers.NewPostController(postService)
+	interactionController := controllers.NewInteractionController(postService)
 	likeController := controllers.NewLikeController(likeService, postService)
 	commentController := controllers.NewCommentController(commentService, postService, blockedUsers)
-	postController = controllers.NewPostController(postService)
+
+	// Compartir se habilita cuando chat-service está desplegado y configurado.
+	chatServiceURL := strings.TrimSpace(os.Getenv("CHAT_SERVICE_URL"))
+	chatServiceToken := strings.TrimSpace(os.Getenv("CHAT_SERVICE_INTERNAL_TOKEN"))
+	if chatServiceURL != "" && chatServiceToken != "" {
+		sharingTimeout := feedTimeout("POST_SHARING_TIMEOUT", 3*time.Second)
+		postService.SetSharingDependencies(
+			services.NewHTTPFriendshipValidator(socialServiceURL, sharingTimeout),
+			services.NewHTTPPostShareSender(chatServiceURL, chatServiceToken, sharingTimeout),
+		)
+	}
 	feedService := services.NewFeedService(
 		repositories.NewPostgresFeedRepository(db, postgresTimeout),
 		repositories.NewRedisFeedSnapshotStore(redisClient, redisTimeout),

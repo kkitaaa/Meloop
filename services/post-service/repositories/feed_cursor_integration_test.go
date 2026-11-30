@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/services"
 	"gorm.io/driver/postgres"
@@ -31,6 +32,9 @@ func TestPostgresFeedCursorReturnsExpectedPages(t *testing.T) {
 	db, err := gorm.Open(postgres.Open(databaseURL), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open test PostgreSQL connection: %v", err)
+	}
+	if err := db.AutoMigrate(&models.Like{}, &models.Comment{}, &models.CommentLike{}, &models.Post{}, &models.OutboxEvent{}); err != nil {
+		t.Fatalf("prepare post-service runtime schema: %v", err)
 	}
 	sqlDB, err := db.DB()
 	if err != nil {

@@ -127,7 +127,8 @@ La Post Card permite guardar y compartir. Desde el perfil propio se abre
 **Guardados**, que consulta `GET /v1/me/saved?offset=<n>&limit=20`; la respuesta
 espera `data.items` y `data.hasMore`. Guardar usa
 `POST /v1/me/saved` con `post_id`; quitar usa
-`DELETE /v1/me/saved/{post_id}`. Los elementos eliminados se devuelven con
+`DELETE /v1/me/saved/{post_id}`. La API devuelve 404 si la publicación o el
+guardado ya no existe. Los elementos eliminados se devuelven con
 `post: null` o `is_available: false` para mostrar el aviso y permitir quitarlos.
 
 La hoja Compartir carga amigos mediante

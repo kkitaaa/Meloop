@@ -149,6 +149,25 @@ func ExtractOwnedMinioObjectKey(rawMedia string, expectedOwnerID string, minioHo
 	return candidateKey, true
 }
 
+func validateMediaMetadata(contentType string, size int64) error {
+	if size < 0 {
+		return errors.New("tamaño de archivo inválido")
+	}
+	switch contentType {
+	case "image/jpeg", "image/png":
+		if size > maxImageSize {
+			return errors.New("la imagen supera el tamaño máximo de 5MB")
+		}
+	case "audio/mpeg", "audio/wav":
+		if size > maxAudioSize {
+			return errors.New("el audio supera el tamaño máximo de 15MB")
+		}
+	default:
+		return fmt.Errorf("formato no soportado: %s", contentType)
+	}
+	return nil
+}
+
 // UploadMediaForOwner valida formato/tamaño y sube el archivo a MinIO bajo users/<ownerID>/<uuid>.<ext>
 func UploadMediaForOwner(ctx context.Context, minioClient *minio.Client, ownerID string, file *multipart.FileHeader) (string, string, error) {
 	if minioClient == nil {
@@ -156,6 +175,10 @@ func UploadMediaForOwner(ctx context.Context, minioClient *minio.Client, ownerID
 	}
 	if file == nil {
 		return "", "", errors.New("archivo multimedia requerido")
+	}
+
+	if err := validateMediaMetadata(file.Header.Get("Content-Type"), file.Size); err != nil {
+		return "", "", err
 	}
 
 	objectName, err := buildOwnedObjectKey(ownerID, file.Filename)
@@ -180,9 +203,6 @@ func UploadMediaForOwner(ctx context.Context, minioClient *minio.Client, ownerID
 		if detectedType != contentType {
 			return "", "", fmt.Errorf("el contenido del archivo no coincide con %s", contentType)
 		}
-		if file.Size > maxImageSize {
-			return "", "", errors.New("la imagen supera el tamaño máximo de 5MB")
-		}
 	case "audio/mpeg", "audio/wav":
 		if contentType == "audio/mpeg" && detectedType != "audio/mpeg" {
 			return "", "", errors.New("el contenido del archivo no es audio MPEG")
@@ -190,11 +210,6 @@ func UploadMediaForOwner(ctx context.Context, minioClient *minio.Client, ownerID
 		if contentType == "audio/wav" && detectedType != "audio/wave" && detectedType != "audio/wav" {
 			return "", "", errors.New("el contenido del archivo no es WAV")
 		}
-		if file.Size > maxAudioSize {
-			return "", "", errors.New("el audio supera el tamaño máximo de 15MB")
-		}
-	default:
-		return "", "", fmt.Errorf("formato no soportado: %s", contentType)
 	}
 
 	if _, err := src.Seek(0, io.SeekStart); err != nil {

@@ -128,7 +128,7 @@ func (s *PostAndFeedSuite) TestCommentLikesAndSavedShareInteractions() {
 	unsaveRec := s.performJSON(http.MethodDelete, "/api/v1/posts/"+post.ID+"/save?user_id="+fanID, fanID, "")
 	s.assertStatus(unsaveRec, http.StatusOK)
 
-	shareRec := s.performJSON(http.MethodPost, "/api/v1/posts/"+post.ID+"/share", fanID, `{"target_user_id":"`+authorID+`","platform":"internal"}`)
+	shareRec := s.performJSON(http.MethodPost, "/api/v1/posts/"+post.ID+"/share", fanID, `{"recipient_id":"`+authorID+`","platform":"internal"}`)
 	s.assertStatus(shareRec, http.StatusOK)
 }
 

@@ -7,7 +7,7 @@ import (
 )
 
 func TestModelTableNamesAndPostUUIDHook(t *testing.T) {
-	if (Post{}).TableName() != "publicacion" || (Like{}).TableName() != "megusta" ||
+	if (Post{}).TableName() != "publicacion" || (Like{}).TableName() != "interaccion" ||
 		(Comment{}).TableName() != "comentario" || (CommentLike{}).TableName() != "comentario_megusta" ||
 		(OutboxEvent{}).TableName() != "event_outbox" {
 		t.Fatal("model table name does not match the database schema")

@@ -59,7 +59,9 @@ func TestSaveAndUnsaveMapRepositoryErrorsToHTTPStatuses(t *testing.T) {
 				saveErr:   test.saveErr,
 				unsaveErr: test.unsaveErr,
 			}
-			controller := NewInteractionController(services.NewPostService(repo, testBlockedUsers{}))
+			service := services.NewPostService(repo)
+			service.SetBlockedUsersProvider(testBlockedUsers{})
+			controller := NewInteractionController(service)
 			router := gin.New()
 			router.Handle(test.method, "/posts/:id/save", func(c *gin.Context) {
 				c.Set("userID", "reader-1")
