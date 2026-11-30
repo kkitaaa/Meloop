@@ -124,6 +124,7 @@ func (ctrl *InteractionController) SharePost(c *gin.Context) {
 	var req struct {
 		FriendID    string `json:"friend_id"`
 		RecipientID string `json:"recipient_id"`
+		Platform    string `json:"platform,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "recipient_id es obligatorio"})
@@ -159,7 +160,6 @@ func (ctrl *InteractionController) SharePost(c *gin.Context) {
 		"friend_id":  req.FriendID,
 		"message_id": messageID,
 		"user_id":    userID,
-		"share_link": "https://meloop.app/p/" + c.Param("id"),
 		"shared_via": req.Platform,
 	})
 }
