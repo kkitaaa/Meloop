@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,12 @@ import (
 	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/services"
 )
+
+type allowLikePostAccess struct{}
+
+func (allowLikePostAccess) EnsureCanInteract(_ context.Context, _, _ string) error {
+	return nil
+}
 
 type stubLikeRepo struct {
 	liked             map[string]bool
@@ -57,7 +64,7 @@ func TestLegacyLikeRoutes_UseAuthenticatedContextAndIgnoreClientUserID(t *testin
 	repo := newStubLikeRepo()
 	noopPublisher := func(string, string) error { return nil }
 	svc := services.NewLikeServiceWithPublishers(repo, noopPublisher, noopPublisher)
-	ctrl := NewLikeController(svc)
+	ctrl := NewLikeController(svc, allowLikePostAccess{})
 
 	r := gin.New()
 	r.POST("/posts/:postId/likes", func(c *gin.Context) {
