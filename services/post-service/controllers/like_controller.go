@@ -15,7 +15,9 @@ type LikeController struct {
 }
 
 func NewLikeController(service *services.LikeService) *LikeController {
-	return &LikeController{service: service}
+	return &LikeController{
+		service: service,
+	}
 }
 
 func (c *LikeController) AddLike(ctx *gin.Context) {

@@ -84,12 +84,12 @@ func (ctrl *PostController) UpdatePost(c *gin.Context) {
 
 	err := ctrl.postService.EditPost(c.Request.Context(), postID, authorID, req.Content)
 	if err != nil {
-		if errors.Is(err, repositories.ErrPostNotFoundOrUnauthorized) || errors.Is(err, repositories.ErrEditWindowExpired) {
-			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		if errors.Is(err, repositories.ErrPostNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		if errors.Is(err, services.ErrInvalidPostContent) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		if errors.Is(err, repositories.ErrPostNotOwned) || errors.Is(err, repositories.ErrPostNotFoundOrUnauthorized) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno al actualizar"})
@@ -111,7 +111,11 @@ func (ctrl *PostController) DeletePost(c *gin.Context) {
 
 	err := ctrl.postService.DeletePost(c.Request.Context(), postID, authorID)
 	if err != nil {
-		if errors.Is(err, repositories.ErrPostNotFoundOrUnauthorized) {
+		if errors.Is(err, repositories.ErrPostNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, repositories.ErrPostNotOwned) || errors.Is(err, repositories.ErrPostNotFoundOrUnauthorized) {
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
@@ -157,14 +161,36 @@ func (ctrl *PostController) GetPostsByAuthor(c *gin.Context) {
 	c.JSON(http.StatusOK, posts)
 }
 
-// Search busca posts por texto (paginado)
+// Search busca posts por texto, canción o categoría (paginado)
 func (ctrl *PostController) Search(c *gin.Context) {
 	query := c.Query("q")
+	category := c.Query("category")
+	if category == "" {
+		category = c.Query("type")
+	}
+	musicID := c.Query("music_id")
+	if musicID == "" {
+		musicID = c.Query("song_id")
+	}
+	authorID := c.Query("author_id")
 	requesterID := c.GetString("userID")
 	limit, offset := getPaginationParams(c)
 
-	posts, err := ctrl.postService.SearchPosts(c.Request.Context(), query, requesterID, limit, offset)
+	posts, err := ctrl.postService.SearchPostsWithFilters(c.Request.Context(), repositories.PostSearchFilters{
+		Query:       query,
+		Category:    category,
+		MusicID:     musicID,
+		AuthorID:    authorID,
+		RequesterID: requesterID,
+		Limit:       limit,
+		Offset:      offset,
+	})
 	if err != nil {
+		if errors.Is(err, services.ErrInvalidSearchCategory) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		println("ERROR REAL DE BD (Search):", err.Error())
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
