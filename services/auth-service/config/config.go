@@ -18,6 +18,40 @@ type Config struct {
 	SMTPUser          string
 	SMTPPassword      string
 	SMTPFrom          string
+
+	// Límite de intentos fallidos de login (RF-02).
+	LoginAccountThreshold int
+	LoginIPThreshold      int
+	LoginWindow           time.Duration
+	LoginBlockDuration    time.Duration
+}
+
+// positiveIntEnv devuelve el valor positivo de la variable de entorno o el
+// predeterminado cuando está ausente, no es numérico o no es positivo.
+func positiveIntEnv(name string, fallback int) int {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
+}
+
+// positiveMinutesEnv admite minutos fraccionarios para poder reducir las
+// duraciones en pruebas de integración sin esperar 15 minutos reales.
+func positiveMinutesEnv(name string, fallback time.Duration) time.Duration {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseFloat(value, 64)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return time.Duration(parsed * float64(time.Minute))
 }
 
 func Load() *Config {
@@ -77,16 +111,20 @@ func Load() *Config {
 	}
 
 	return &Config{
-		DatabaseURL:       dbURL,
-		PasswordMinLength: minLen,
-		RedisURL:          redisURL,
-		SessionTTL:        sessionTTL,
-		RecoveryTokenTTL:  recoveryTTL,
-		RecoveryURLBase:   recoveryURLBase,
-		SMTPHost:          smtpHost,
-		SMTPPort:          smtpPort,
-		SMTPUser:          smtpUser,
-		SMTPPassword:      smtpPass,
-		SMTPFrom:          smtpFrom,
+		DatabaseURL:           dbURL,
+		PasswordMinLength:     minLen,
+		RedisURL:              redisURL,
+		SessionTTL:            sessionTTL,
+		RecoveryTokenTTL:      recoveryTTL,
+		RecoveryURLBase:       recoveryURLBase,
+		SMTPHost:              smtpHost,
+		SMTPPort:              smtpPort,
+		SMTPUser:              smtpUser,
+		SMTPPassword:          smtpPass,
+		SMTPFrom:              smtpFrom,
+		LoginAccountThreshold: positiveIntEnv("AUTH_LOGIN_MAX_ACCOUNT_FAILURES", 5),
+		LoginIPThreshold:      positiveIntEnv("AUTH_LOGIN_MAX_IP_FAILURES", 20),
+		LoginWindow:           positiveMinutesEnv("AUTH_LOGIN_WINDOW_MINUTES", 15*time.Minute),
+		LoginBlockDuration:    positiveMinutesEnv("AUTH_LOGIN_BLOCK_MINUTES", 15*time.Minute),
 	}
 }

@@ -1,7 +1,11 @@
-.PHONY: test-ml test-social
 
-test-ml:
-	cd ml-service && python -m pytest
+.PHONY: test-social test-ml lint-api
 
 test-social:
 	cd services/social-service && go test ./... -cover
+
+test-ml:
+	cd ml-service && python -m pytest -c pytest.ini tests
+
+lint-api:
+	npx --yes @redocly/cli lint services/api-gateway/openapi.yaml

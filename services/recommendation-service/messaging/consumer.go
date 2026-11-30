@@ -40,6 +40,18 @@ func Run(ctx context.Context, rabbitURL string, processor ActivityProcessor) err
 	}
 	defer channel.Close()
 
+	if err := channel.ExchangeDeclare(
+		eventsExchange,
+		"topic",
+		true,
+		false,
+		false,
+		false,
+		nil,
+	); err != nil {
+		return fmt.Errorf("declare events exchange: %w", err)
+	}
+
 	queue, err := declareActivityTopology(channel)
 	if err != nil {
 		return err
@@ -66,9 +78,6 @@ func Run(ctx context.Context, rabbitURL string, processor ActivityProcessor) err
 }
 
 func declareActivityTopology(channel *amqp.Channel) (amqp.Queue, error) {
-	if err := channel.ExchangeDeclare(eventsExchange, "topic", true, false, false, false, nil); err != nil {
-		return amqp.Queue{}, fmt.Errorf("declare events exchange: %w", err)
-	}
 	if err := channel.ExchangeDeclare(deadLetterExchange, "direct", true, false, false, false, nil); err != nil {
 		return amqp.Queue{}, fmt.Errorf("declare recommendation dead-letter exchange: %w", err)
 	}

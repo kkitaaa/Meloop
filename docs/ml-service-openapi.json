@@ -2,21 +2,59 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Meloop ML Service",
-    "description": "Servicio de machine learning para recomendaciones y análisis de contenido.",
-    "version": "0.1.0"
+    "version": "0.1.0",
+    "description": "API interna para ranking de recomendaciones musicales y de perfiles. El ranking activo es basado en contenido/perfiles mediante similitud coseno; /predict es una ruta demostrativa."
   },
   "paths": {
+    "/": {
+      "get": {
+        "summary": "Información del servicio",
+        "operationId": "root__get",
+        "responses": {
+          "200": {
+            "description": "Mensaje de bienvenida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "docs": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "docs"
+                  ]
+                },
+                "example": {
+                  "message": "Bienvenido al servicio de ML de Meloop",
+                  "docs": "/docs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
-        "summary": "Health Check",
+        "summary": "Health check",
         "operationId": "health_check_health_get",
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "El proceso está activo",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HealthResponse"
+                },
+                "example": {
+                  "status": "ok",
+                  "service": "ml-service"
                 }
               }
             }
@@ -26,11 +64,28 @@
     },
     "/ready": {
       "get": {
-        "summary": "Readiness Check",
+        "summary": "Readiness check",
         "operationId": "readiness_check_ready_get",
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "Modelo y pipeline inicializados",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                },
+                "example": {
+                  "status": "ready",
+                  "service": "ml-service",
+                  "model_loaded": true,
+                  "data_pipeline_loaded": true,
+                  "model_version": "1.0.0"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Modelo o pipeline no disponible",
             "content": {
               "application/json": {
                 "schema": {
@@ -42,39 +97,33 @@
         }
       }
     },
-    "/": {
-      "get": {
-        "summary": "Root",
-        "operationId": "root__get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        }
-      }
-    },
     "/predict": {
       "post": {
-        "summary": "Predict Demo",
+        "summary": "Predicción demostrativa",
         "operationId": "predict_demo_predict_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/RecommendationRequest"
+              },
+              "example": {
+                "user_id": 42,
+                "limit": 2,
+                "interactions": [
+                  {
+                    "type": "like",
+                    "target_id": 7
+                  }
+                ]
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "Respuesta demostrativa",
             "content": {
               "application/json": {
                 "schema": {
@@ -84,7 +133,7 @@
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "Error de validación",
             "content": {
               "application/json": {
                 "schema": {
@@ -98,22 +147,60 @@
     },
     "/recommendations/friends": {
       "post": {
-        "summary": "Recommend Friends",
-        "description": "Return the best compatible friend candidates for a user profile.",
+        "summary": "Recomendaciones de amigos por compatibilidad de perfil",
         "operationId": "recommend_friends_recommendations_friends_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/RecommendationRequest"
+              },
+              "example": {
+                "user_id": 42,
+                "limit": 2,
+                "profile": {
+                  "genres": [
+                    "rock"
+                  ],
+                  "artists": [
+                    "Arctic Monkeys"
+                  ],
+                  "songs": []
+                },
+                "candidate_profiles": [
+                  {
+                    "user_id": 7,
+                    "profile": {
+                      "genres": [
+                        "rock"
+                      ],
+                      "artists": [
+                        "Radiohead"
+                      ],
+                      "songs": []
+                    }
+                  },
+                  {
+                    "user_id": 8,
+                    "profile": {
+                      "genres": [
+                        "jazz"
+                      ],
+                      "artists": [
+                        "Miles Davis"
+                      ],
+                      "songs": []
+                    }
+                  }
+                ]
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "Candidatos ordenados",
             "content": {
               "application/json": {
                 "schema": {
@@ -123,7 +210,7 @@
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "Error de validación",
             "content": {
               "application/json": {
                 "schema": {
@@ -137,21 +224,60 @@
     },
     "/recommendations/music": {
       "post": {
-        "summary": "Recommend Music",
+        "summary": "Ranking de catálogo musical por similitud de contenido",
         "operationId": "recommend_music_recommendations_music_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/MusicRecommendationRequest"
+              },
+              "example": {
+                "user_id": 42,
+                "limit": 2,
+                "profile": {
+                  "genres": [
+                    "rock"
+                  ],
+                  "artists": [
+                    "Arctic Monkeys"
+                  ],
+                  "songs": []
+                },
+                "catalog": [
+                  {
+                    "item_id": 101,
+                    "profile": {
+                      "genres": [
+                        "rock"
+                      ],
+                      "artists": [
+                        "Arctic Monkeys"
+                      ],
+                      "songs": []
+                    }
+                  },
+                  {
+                    "item_id": 102,
+                    "profile": {
+                      "genres": [
+                        "jazz"
+                      ],
+                      "artists": [
+                        "Miles Davis"
+                      ],
+                      "songs": []
+                    }
+                  }
+                ]
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "Elementos del catálogo ordenados",
             "content": {
               "application/json": {
                 "schema": {
@@ -161,7 +287,7 @@
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "Error de validación",
             "content": {
               "application/json": {
                 "schema": {
@@ -176,56 +302,9 @@
   },
   "components": {
     "schemas": {
-      "CandidateProfile": {
-        "properties": {
-          "user_id": {
-            "type": "integer",
-            "minimum": 1.0,
-            "title": "User Id"
-          },
-          "profile": {
-            "$ref": "#/components/schemas/UserProfile"
-          }
-        },
-        "type": "object",
-        "required": [
-          "user_id"
-        ],
-        "title": "CandidateProfile"
-      },
-      "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "type": "array",
-            "title": "Detail"
-          }
-        },
-        "type": "object",
-        "title": "HTTPValidationError"
-      },
-      "HealthResponse": {
-        "properties": {
-          "status": {
-            "type": "string",
-            "const": "ok",
-            "title": "Status"
-          },
-          "service": {
-            "type": "string",
-            "title": "Service"
-          }
-        },
-        "type": "object",
-        "required": [
-          "status",
-          "service"
-        ],
-        "title": "HealthResponse"
-      },
       "Interaction": {
+        "title": "Interaction",
+        "type": "object",
         "properties": {
           "type": {
             "type": "string",
@@ -234,171 +313,76 @@
               "friend_added",
               "comment",
               "post_interaction"
-            ],
-            "title": "Type"
+            ]
           },
           "target_id": {
             "type": "integer",
-            "minimum": 1.0,
-            "title": "Target Id"
+            "minimum": 1
           }
         },
-        "type": "object",
         "required": [
           "type",
           "target_id"
-        ],
-        "title": "Interaction"
+        ]
       },
-      "MusicCatalogItem": {
-        "properties": {
-          "item_id": {
-            "type": "integer",
-            "minimum": 1.0,
-            "title": "Item Id"
-          },
-          "profile": {
-            "$ref": "#/components/schemas/UserProfile"
-          }
-        },
+      "UserProfile": {
+        "title": "UserProfile",
         "type": "object",
-        "required": [
-          "item_id"
-        ],
-        "title": "MusicCatalogItem"
-      },
-      "MusicRecommendationRequest": {
         "properties": {
-          "user_id": {
-            "type": "integer",
-            "minimum": 1.0,
-            "title": "User Id",
-            "description": "ID del usuario para generar recomendaciones."
-          },
-          "limit": {
-            "type": "integer",
-            "maximum": 50.0,
-            "minimum": 1.0,
-            "title": "Limit",
-            "description": "Cantidad máxima de sugerencias.",
-            "default": 10
-          },
-          "preferences": {
+          "genres": {
+            "type": "array",
             "items": {
               "type": "string"
             },
+            "default": []
+          },
+          "artists": {
             "type": "array",
-            "title": "Preferences",
-            "description": "Gustos adicionales del usuario."
-          },
-          "profile": {
-            "$ref": "#/components/schemas/UserProfile"
-          },
-          "interactions": {
             "items": {
-              "$ref": "#/components/schemas/Interaction"
+              "type": "string"
             },
-            "type": "array",
-            "title": "Interactions"
+            "default": []
           },
-          "catalog": {
+          "songs": {
+            "type": "array",
             "items": {
-              "$ref": "#/components/schemas/MusicCatalogItem"
+              "type": "string"
             },
-            "type": "array",
-            "minItems": 1,
-            "title": "Catalog",
-            "description": "Canciones o artistas candidatos que se deben ordenar."
+            "default": []
           }
-        },
-        "type": "object",
-        "required": [
-          "user_id",
-          "catalog"
-        ],
-        "title": "MusicRecommendationRequest"
+        }
       },
-      "ReadinessResponse": {
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "ready",
-              "not_ready"
-            ],
-            "title": "Status"
-          },
-          "service": {
-            "type": "string",
-            "title": "Service"
-          },
-          "model_loaded": {
-            "type": "boolean",
-            "title": "Model Loaded"
-          },
-          "data_pipeline_loaded": {
-            "type": "boolean",
-            "title": "Data Pipeline Loaded"
-          },
-          "model_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model Version"
-          }
-        },
+      "CandidateProfile": {
+        "title": "CandidateProfile",
         "type": "object",
-        "required": [
-          "status",
-          "service",
-          "model_loaded",
-          "data_pipeline_loaded"
-        ],
-        "title": "ReadinessResponse"
-      },
-      "RecommendationItem": {
-        "properties": {
-          "item_id": {
-            "type": "integer",
-            "title": "Item Id"
-          },
-          "score": {
-            "type": "number",
-            "title": "Score"
-          },
-          "reason": {
-            "type": "string",
-            "title": "Reason"
-          }
-        },
-        "type": "object",
-        "required": [
-          "item_id",
-          "score",
-          "reason"
-        ],
-        "title": "RecommendationItem"
-      },
-      "RecommendationRequest": {
         "properties": {
           "user_id": {
             "type": "integer",
-            "minimum": 1.0,
-            "title": "User Id",
+            "minimum": 1
+          },
+          "profile": {
+            "$ref": "#/components/schemas/UserProfile"
+          }
+        },
+        "required": [
+          "user_id"
+        ]
+      },
+      "RecommendationRequest": {
+        "title": "RecommendationRequest",
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "minimum": 1,
             "description": "ID del usuario para generar recomendaciones."
           },
           "limit": {
             "type": "integer",
-            "maximum": 50.0,
-            "minimum": 1.0,
-            "title": "Limit",
-            "description": "Cantidad máxima de sugerencias.",
-            "default": 10
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "Cantidad máxima de sugerencias."
           },
           "type": {
             "type": "string",
@@ -407,109 +391,225 @@
               "music",
               "friends"
             ],
-            "title": "Type",
             "default": "all"
           },
           "preferences": {
+            "type": "array",
             "items": {
               "type": "string"
             },
-            "type": "array",
-            "title": "Preferences",
+            "default": [],
             "description": "Gustos o categorías del usuario."
           },
           "profile": {
             "$ref": "#/components/schemas/UserProfile"
           },
           "candidate_profiles": {
+            "type": "array",
             "items": {
               "$ref": "#/components/schemas/CandidateProfile"
             },
-            "type": "array",
-            "title": "Candidate Profiles",
+            "default": [],
             "description": "Perfiles candidatos que el modelo debe ordenar."
           },
           "interactions": {
+            "type": "array",
             "items": {
               "$ref": "#/components/schemas/Interaction"
             },
-            "type": "array",
-            "title": "Interactions",
+            "default": [],
             "description": "Interacciones recientes que pueden cambiar las sugerencias."
           }
         },
-        "type": "object",
         "required": [
           "user_id"
-        ],
-        "title": "RecommendationRequest"
+        ]
       },
-      "RecommendationResponse": {
+      "MusicCatalogItem": {
+        "title": "MusicCatalogItem",
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "profile": {
+            "$ref": "#/components/schemas/UserProfile"
+          }
+        },
+        "required": [
+          "item_id"
+        ]
+      },
+      "MusicRecommendationRequest": {
+        "title": "MusicRecommendationRequest",
+        "type": "object",
         "properties": {
           "user_id": {
             "type": "integer",
-            "title": "User Id"
+            "minimum": 1,
+            "description": "ID del usuario para generar recomendaciones."
           },
-          "recommendations": {
-            "items": {
-              "$ref": "#/components/schemas/RecommendationItem"
-            },
-            "type": "array",
-            "title": "Recommendations"
-          },
-          "model": {
-            "type": "string",
-            "title": "Model"
-          },
-          "model_version": {
-            "type": "string",
-            "title": "Model Version"
-          },
-          "interaction_count": {
+          "limit": {
             "type": "integer",
-            "title": "Interaction Count"
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "Cantidad máxima de sugerencias."
+          },
+          "preferences": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Gustos adicionales del usuario."
+          },
+          "profile": {
+            "$ref": "#/components/schemas/UserProfile"
+          },
+          "interactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Interaction"
+            },
+            "default": []
+          },
+          "catalog": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MusicCatalogItem"
+            },
+            "minItems": 1,
+            "description": "Canciones o artistas candidatos que se deben ordenar."
           }
         },
+        "required": [
+          "user_id",
+          "catalog"
+        ]
+      },
+      "RecommendationItem": {
+        "title": "RecommendationItem",
         "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "integer"
+          },
+          "score": {
+            "type": "number"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "score",
+          "reason"
+        ]
+      },
+      "RecommendationResponse": {
+        "title": "RecommendationResponse",
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer"
+          },
+          "recommendations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecommendationItem"
+            }
+          },
+          "model": {
+            "type": "string"
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "interaction_count": {
+            "type": "integer"
+          }
+        },
         "required": [
           "user_id",
           "recommendations",
           "model",
           "model_version",
           "interaction_count"
-        ],
-        "title": "RecommendationResponse"
+        ]
       },
-      "UserProfile": {
+      "HealthResponse": {
+        "title": "HealthResponse",
+        "type": "object",
         "properties": {
-          "genres": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Genres"
+          "status": {
+            "type": "string",
+            "const": "ok"
           },
-          "artists": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Artists"
-          },
-          "songs": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Songs"
+          "service": {
+            "type": "string"
           }
         },
+        "required": [
+          "status",
+          "service"
+        ]
+      },
+      "ReadinessResponse": {
+        "title": "ReadinessResponse",
         "type": "object",
-        "title": "UserProfile"
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "not_ready"
+            ]
+          },
+          "service": {
+            "type": "string"
+          },
+          "model_loaded": {
+            "type": "boolean"
+          },
+          "data_pipeline_loaded": {
+            "type": "boolean"
+          },
+          "model_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "status",
+          "service",
+          "model_loaded",
+          "data_pipeline_loaded"
+        ]
+      },
+      "HTTPValidationError": {
+        "title": "HTTPValidationError",
+        "type": "object",
+        "properties": {
+          "detail": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            }
+          }
+        }
       },
       "ValidationError": {
+        "title": "ValidationError",
+        "type": "object",
         "properties": {
           "loc": {
+            "type": "array",
             "items": {
               "anyOf": [
                 {
@@ -519,33 +619,20 @@
                   "type": "integer"
                 }
               ]
-            },
-            "type": "array",
-            "title": "Location"
+            }
           },
           "msg": {
-            "type": "string",
-            "title": "Message"
+            "type": "string"
           },
           "type": {
-            "type": "string",
-            "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "loc",
           "msg",
           "type"
-        ],
-        "title": "ValidationError"
+        ]
       }
     }
   }

@@ -18,6 +18,33 @@ por su cuenta, no decide reglas de negocio ni aplica filtros de privacidad o
 bloqueos. El backend debe validar permisos, construir el perfil y proporcionar
 los candidatos permitidos. El servicio no entrena un modelo durante el
 arranque: procesa las entradas recibidas y aplica un modelo de similitud.
+Servicio HTTP de recomendaciones de Meloop. Está desarrollado con Python 3.11+, FastAPI y Pydantic. Recibe perfiles y catálogos preparados por el backend, normaliza sus preferencias y devuelve candidatos ordenados por similitud.
+
+> **Alcance actual:** el servicio implementa principalmente similitud basada en contenido/perfiles mediante similitud coseno. No entrena un modelo con un dataset, no consulta directamente la base de datos de usuarios y no implementa actualmente un recomendador colaborativo en producción. El backend debe enviar los perfiles y el catálogo que se evaluarán.
+
+## Contenido
+
+- [Requisitos e instalación](#requisitos-e-instalación)
+- [Configuración](#configuración)
+- [Ejecución local](#ejecución-local)
+- [Ejecución con Docker Compose](#ejecución-con-docker-compose)
+- [Endpoints](#endpoints)
+- [Ejemplos de uso](#ejemplos-de-uso)
+- [Cómo funciona el recomendador](#cómo-funciona-el-recomendador)
+- [Pruebas y calidad](#pruebas-y-calidad)
+- [OpenAPI](#openapi)
+- [Estructura](#estructura)
+- [Problemas frecuentes](#problemas-frecuentes)
+- [Arquitectura](#arquitectura)
+
+## Requisitos e instalación
+
+- Python 3.11 o superior.
+- pip y un entorno virtual.
+- GNU Make solo si se quiere utilizar `make test-ml`.
+- Docker y Docker Compose para ejecutar el contenedor integrado.
+
+Desde la raíz del repositorio:
 
 > **Alcance del modelo:** el código actual no define los pesos de una
 > especificación denominada “ML-12”. Las características de género, artista y
@@ -39,108 +66,115 @@ Desde la raíz del repositorio, crea y activa un entorno virtual. En PowerShell:
 ```powershell
 cd ml-service
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements-dev.txt
 ```
 
-En Linux o macOS:
-
-```bash
-cd ml-service
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-pip install -r requirements-dev.txt
-```
-
-`requirements-dev.txt` instala las dependencias de ejecución, pytest, HTTPX y
-Ruff. Para ejecutar solamente la API, también se puede instalar
-`requirements.txt`.
-
-### Iniciar la API localmente
-
-Desde el directorio `ml-service`, con el entorno virtual activado:
-
-```bash
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
-```
-
-La API queda disponible en `http://127.0.0.1:8001`; la documentación
-interactiva de FastAPI está en `http://127.0.0.1:8001/docs`. Para comprobar que
-el servicio está listo:
-
-```bash
-curl http://127.0.0.1:8001/ready
-```
-
-En PowerShell se puede usar `Invoke-RestMethod`:
+Activar el entorno virtual:
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:8001/ready
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
 ```
 
-### Docker Compose
+```bash
+# macOS / Linux
+source .venv/bin/activate
+```
+
+Instalar dependencias de desarrollo (incluye las dependencias de ejecución):
+
+```bash
+python -m pip install --upgrade pip
+pip install -r requirements-dev.txt
+```
+
+Para ejecutar únicamente la API, basta con `pip install -r requirements.txt`.
+
+## Configuración
+
+El servicio no requiere credenciales de base de datos ni variables de conexión para generar recomendaciones: los perfiles, interacciones y candidatos se reciben en el cuerpo JSON de cada petición.
+
+| Variable | Obligatoria | Predeterminado | Descripción |
+| --- | --- | --- | --- |
+| `LOG_LEVEL` | No | `INFO` | Nivel del logger de la aplicación. Valores habituales: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`. |
+| `MELOOP_WEIGHTS__GENRES` | No | `0.35` | Peso de similitud por géneros. |
+| `MELOOP_WEIGHTS__ARTISTS` | No | `0.35` | Peso de similitud por artistas. |
+| `MELOOP_WEIGHTS__SONGS` | No | `0.15` | Peso de similitud por canciones. |
+| `MELOOP_WEIGHTS__INTERACTIONS` | No | `0.15` | Peso de similitud por interacciones. |
+
+Los pesos predeterminados se encuentran en `config/weights.yaml`. Se cargan al iniciar mediante Pydantic Settings y se validan: cada valor debe estar entre 0 y 1 y la suma debe ser 1.0. Las variables de entorno `MELOOP_WEIGHTS__*` tienen prioridad sobre el YAML. Una configuración inválida impide iniciar el servicio.
+
+La configuración de logging se realiza en `app/logging_config.py`. Un valor no reconocido utiliza `INFO` como nivel efectivo. El servicio escucha en el puerto indicado por el comando de Uvicorn (8001 en los comandos de este documento y en Docker Compose); el puerto no se lee desde una variable de entorno.
+
+Ejemplo de configuración:
+
+```yaml
+weights:
+  genres: 0.35
+  artists: 0.35
+  songs: 0.15
+  interactions: 0.15
+```
+
+También se pueden sobrescribir los valores mediante variables de entorno, por ejemplo `MELOOP_WEIGHTS__GENRES=0.50`, ajustando los otros pesos para conservar la suma total de 1.0.
+
+No se debe copiar al ML Service variables que pertenecen a otros microservicios o al archivo raíz `.env` si el código de este servicio no las consume.
+
+## Ejecución local
+
+Desde la carpeta `ml-service`, con el entorno virtual activo:
+
+```bash
+python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8001
+```
+
+Direcciones locales:
+
+- API: http://localhost:8001
+- Swagger UI: http://localhost:8001/docs
+- ReDoc: http://localhost:8001/redoc
+- Esquema OpenAPI dinámico: http://localhost:8001/openapi.json
+
+Comprobar disponibilidad:
+
+```bash
+curl http://localhost:8001/health
+curl -i http://localhost:8001/ready
+```
+
+En PowerShell también se puede usar `Invoke-RestMethod http://localhost:8001/health`.
+
+## Ejecución con Docker Compose
 
 Desde la raíz del repositorio:
 
 ```bash
-docker compose up --build -d ml-service
-docker compose ps ml-service
+docker compose up --build ml-service
 ```
 
-La API se publica en `http://localhost:8001`. Para detener el contenedor:
+El servicio queda disponible en http://localhost:8001. Para revisar logs:
 
 ```bash
-docker compose stop ml-service
+docker compose logs -f ml-service
 ```
 
-No se necesita levantar el resto de Meloop para probar la API de ML. Compose
-incluye un healthcheck contra `/ready`.
-
-## Variables de entorno
-
-| Variable | Obligatoria | Valor predeterminado | Descripción |
-|---|---:|---|---|
-| `LOG_LEVEL` | No | `INFO` | Nivel del log estructurado: `DEBUG`, `INFO`, `WARNING`, `ERROR` o `CRITICAL`. |
-
-El servicio no requiere credenciales ni acceso a una base de datos para iniciar.
-Las preferencias y candidatos se reciben en cada petición. En la configuración
-actual de Docker Compose no se sobrescribe `LOG_LEVEL`.
+El contenedor utiliza el Dockerfile de `ml-service`, ejecuta Uvicorn en el puerto 8001 y define un healthcheck contra `/ready`. En la red interna de Compose, el servicio es accesible como `http://ml-service:8001`. El `recommendation-service` usa esa dirección mediante `ML_SERVICE_URL` configurada en el propio Compose; no es una variable que lea el proceso Python.
 
 ## Endpoints
 
-Todos los endpoints aceptan y devuelven JSON cuando corresponde. Los ejemplos y
-respuestas siguientes se obtuvieron ejecutando la aplicación actual con
-FastAPI TestClient.
+Todos los endpoints usan JSON cuando reciben o devuelven un cuerpo. FastAPI valida las peticiones con Pydantic; los errores de validación se responden con HTTP 422.
 
-### `GET /`
+| Método | Ruta | Descripción | Respuestas principales |
+| --- | --- | --- | --- |
+| GET | `/` | Mensaje de bienvenida y ruta a la documentación. | 200 |
+| GET | `/health` | Comprueba que el proceso responde. | 200 |
+| GET | `/ready` | Comprueba que modelo y pipeline están inicializados. | 200, 503 |
+| POST | `/predict` | Endpoint de demostración con recomendaciones sintéticas basadas en ID e interacciones. | 200, 422 |
+| POST | `/recommendations/friends` | Ordena perfiles candidatos por similitud de preferencias. | 200, 422 |
+| POST | `/recommendations/music` | Ordena elementos del catálogo por similitud de contenido musical. | 200, 422 |
 
-Información breve del servicio y ruta de la documentación interactiva.
+### GET /health
 
-```http
-GET /
-```
-
-Respuesta `200`:
-
-```json
-{
-  "message": "Bienvenido al servicio de ML de Meloop",
-  "docs": "/docs"
-}
-```
-
-### `GET /health`
-
-Comprueba que el proceso responde. No garantiza por sí solo que el modelo esté
-listo para procesar solicitudes.
-
-```http
-GET /health
-```
-
-Respuesta `200`:
+Respuesta 200:
 
 ```json
 {
@@ -149,16 +183,11 @@ Respuesta `200`:
 }
 ```
 
-### `GET /ready`
+Este endpoint indica que el proceso está vivo. No reemplaza la comprobación de preparación.
 
-Comprueba que el modelo y el pipeline de preferencias están inicializados.
-Devuelve `200` cuando está listo y `503` si no lo está.
+### GET /ready
 
-```http
-GET /ready
-```
-
-Respuesta `200`:
+Respuesta 200 cuando las instancias del modelo y del pipeline están inicializadas:
 
 ```json
 {
@@ -166,18 +195,26 @@ Respuesta `200`:
   "service": "ml-service",
   "model_loaded": true,
   "data_pipeline_loaded": true,
-  "model_version": "1.0.0"
+  "model_version": "1.1.0"
 }
 ```
 
-### `POST /predict`
+Si no están disponibles, responde HTTP 503 y `status: "not_ready"`. La versión se informa como `null` si el modelo no está cargado.
 
-Endpoint de demostración y compatibilidad con payloads básicos. No compara los
-perfiles musicales ni consulta un catálogo: con este código genera IDs y
-puntuaciones de ejemplo en función del `user_id` y la cantidad de
-interacciones. Para resultados reales de compatibilidad musical usa
-`/recommendations/music`; para compatibilidad entre usuarios usa
-`/recommendations/friends`.
+### GET /
+
+Respuesta 200:
+
+```json
+{
+  "message": "Bienvenido al servicio de ML de Meloop",
+  "docs": "/docs"
+}
+```
+
+### POST /predict
+
+Este endpoint es demostrativo. Acepta `user_id`, `limit`, `type`, `preferences`, `profile`, `candidate_profiles` e `interactions`. Si se incluyen candidatos, delega en la comparación de perfiles; si no, genera IDs y puntuaciones sintéticas a partir del ID del usuario y del número de interacciones. No debe interpretarse como una recomendación de catálogo real ni como evidencia de entrenamiento de un modelo.
 
 Petición:
 
@@ -186,15 +223,12 @@ Petición:
   "user_id": 42,
   "limit": 2,
   "interactions": [
-    {
-      "type": "like",
-      "target_id": 101
-    }
+    { "type": "like", "target_id": 7 }
   ]
 }
 ```
 
-Respuesta `200`:
+Respuesta ilustrativa de la implementación actual:
 
 ```json
 {
@@ -212,17 +246,16 @@ Respuesta `200`:
     }
   ],
   "model": "profile_compatibility",
-  "model_version": "1.0.0",
+  "model_version": "1.1.0",
   "interaction_count": 1
 }
 ```
 
-### `POST /recommendations/friends`
+Los IDs y puntuaciones de este ejemplo corresponden al cálculo determinista de la ruta de demostración para ese payload.
 
-Compara el perfil musical/social del usuario con los perfiles candidatos
-enviados. Excluye al propio usuario de los candidatos y ordena por puntuación
-descendente; en caso de empate, usa el ID ascendente. `limit` está entre 1 y 50
-y tiene valor predeterminado 10.
+### POST /recommendations/friends
+
+Compara el perfil musical del usuario con perfiles candidatos enviados por el backend. El usuario no puede aparecer como candidato a sí mismo. Los resultados se ordenan por puntuación descendente y, en caso de empate, por ID ascendente. Devuelve como máximo `limit` resultados.
 
 Petición:
 
@@ -256,7 +289,7 @@ Petición:
 }
 ```
 
-Respuesta `200`:
+Respuesta:
 
 ```json
 {
@@ -264,7 +297,7 @@ Respuesta `200`:
   "recommendations": [
     {
       "item_id": 7,
-      "score": 0.5,
+      "score": 1.0,
       "reason": "Ambos escuchan a Rock"
     },
     {
@@ -274,20 +307,16 @@ Respuesta `200`:
     }
   ],
   "model": "profile_compatibility",
-  "model_version": "1.0.0",
+  "model_version": "1.1.0",
   "interaction_count": 0
 }
 ```
 
-La puntuación está entre 0 y 1. Si el usuario no tiene preferencias musicales,
-la respuesta es `200` con `recommendations: []`.
+La puntuación es similitud coseno expresada entre 0 y 1. Si el perfil del usuario no contiene preferencias, la respuesta es 200 con una lista vacía.
 
-### `POST /recommendations/music`
+### POST /recommendations/music
 
-Ordena canciones o artistas del catálogo enviado según su similitud de
-contenido con el perfil musical del usuario. El catálogo es obligatorio y debe
-contener al menos un elemento. `limit` está entre 1 y 50, con valor
-predeterminado 10.
+Ordena el catálogo proporcionado por el backend según la similitud coseno entre las preferencias del usuario y las características de cada elemento. El catálogo debe incluir al menos un elemento.
 
 Petición:
 
@@ -321,7 +350,7 @@ Petición:
 }
 ```
 
-Respuesta `200`:
+Respuesta:
 
 ```json
 {
@@ -339,123 +368,123 @@ Respuesta `200`:
     }
   ],
   "model": "music_content_similarity",
-  "model_version": "1.0.0",
+  "model_version": "1.1.0",
   "interaction_count": 0
 }
 ```
 
-### Validación de solicitudes
+Si el usuario no tiene preferencias musicales suficientes, devuelve una lista vacía. La razón se construye con los géneros, artistas o canciones que coinciden.
 
-Los IDs de usuario, candidatos y catálogo deben ser enteros positivos. Los
-tipos de interacción admitidos son `like`, `friend_added`, `comment` y
-`post_interaction`; cada interacción requiere un `target_id` positivo. Los
-campos de perfil (`genres`, `artists`, `songs`) son listas de texto opcionales.
-Una petición que no cumple el esquema, incluyendo un catálogo vacío para música,
-recibe `422 Unprocessable Entity` con los detalles de validación.
+## Cómo funciona el recomendador
 
-### Esquema OpenAPI
+1. FastAPI valida la estructura de entrada mediante los modelos Pydantic.
+2. `UserPreferencesPipeline` normaliza texto (Unicode NFKC, espacios y minúsculas), elimina duplicados y genera matrices dispersas de características.
+3. Las características se representan con etiquetas como `genre:rock`, `artist:arctic monkeys` y `song:...`.
+4. `RecommendationModel` calcula similitud coseno por categoría y combina los resultados con los pesos configurados.
+5. El servicio devuelve IDs, puntuaciones, razones y metadatos con `meta.weights_used` y `meta.model_version`.
 
-FastAPI publica el esquema de ejecución en `/openapi.json` y la interfaz
-interactiva en `/docs`. La copia versionada del esquema exportado está en
-[`docs/ml-service-openapi.json`](../docs/ml-service-openapi.json).
+Los pesos se aplican tanto a recomendaciones musicales como a compatibilidad de perfiles. Las interacciones se comparan mediante pares de tipo y objetivo, por lo que los candidatos pueden incluir una lista opcional `interactions`. Una categoría solo participa cuando ambos perfiles contienen datos para compararla. Si ambos tienen datos pero no comparten características, su similitud para esa categoría es cero y el peso sí se incluye en el promedio. Si falta información en cualquiera de los dos perfiles, la categoría se excluye tanto del numerador como del denominador, porque la ausencia de datos no demuestra incompatibilidad. Las explicaciones musicales muestran únicamente preferencias compartidas y presentan las señales de interacción por separado. En `/predict` sin candidatos, la respuesta sigue siendo demostrativa y sus puntuaciones sintéticas no representan un ranking del modelo.
 
-Para regenerarla desde el directorio `ml-service`, usando las dependencias
-instaladas:
+El backend conserva la responsabilidad de obtener usuarios, aplicar reglas de negocio y seleccionar el catálogo elegible. El ML Service no consulta Supabase ni otros microservicios durante estas rutas.
 
-```bash
-python -c "import json; from pathlib import Path; from app.main import app; Path('../docs/ml-service-openapi.json').write_text(json.dumps(app.openapi(), ensure_ascii=False, indent=2) + '\n', encoding='utf-8')"
-```
+## Pruebas y calidad
 
-Regenera el archivo si cambian rutas, modelos de entrada/salida o metadatos de
-FastAPI.
-
-## Cómo funciona el modelo
-
-### Preparación de perfiles
-
-`UserPreferencesPipeline` limpia los valores de género, artista y canción:
-normaliza Unicode, elimina espacios sobrantes, convierte texto a minúsculas y
-quita duplicados. Después representa cada preferencia como una característica
-binaria, por ejemplo `genre:rock` o `artist:arctic monkeys`. Las características
-se alinean entre el perfil y los candidatos para que las posiciones
-comparadas representen el mismo dato.
-
-### Compatibilidad de perfiles y contenido
-
-El modelo compara los vectores binarios mediante **similitud coseno**. En
-términos simples, mide qué proporción de las preferencias representadas apunta
-en la misma dirección entre dos perfiles. Un resultado cercano a `1` indica
-muchas preferencias en común; `0` significa que no comparten ninguna de las
-características representadas. Para amistades la puntuación se expresa como
-porcentaje en la lógica interna y se devuelve normalizada de `0` a `1`. Para
-música se ordena el catálogo y se devuelve la puntuación coseno, también de `0`
-a `1`.
-
-La respuesta incluye una explicación basada en las características coincidentes
-detectadas. Si no hay coincidencias, devuelve una razón explícita de que no se
-encontraron preferencias en común.
-
-### Pesos y alcance de ML-12
-
-En la implementación actual, cada característica de género, artista y canción
-se codifica como `0` o `1` y recibe el mismo peso. No hay una configuración ni
-una constante que defina ponderaciones de ML-12 en el servicio, así que las
-puntuaciones actuales **no aplican pesos diferenciados** por tipo de dato. Si
-ML-12 define pesos de negocio, deben especificarse e implementarse antes de
-presentar esta salida como una recomendación ponderada.
-
-Las interacciones se cuentan y se incluyen en la respuesta; en el endpoint
-musical no alteran todavía el cálculo de similitud. El score mide semejanza de
-características, no probabilidad de que una persona escuche o prefiera un
-elemento.
-
-## Cómo ejecutar las pruebas
-
-Desde la raíz del repositorio, con dependencias instaladas:
+Instalar dependencias de desarrollo y ejecutar desde la raíz:
 
 ```bash
 make test-ml
 ```
 
-En una instalación de Windows con MinGW, el equivalente es:
+En Windows PowerShell sin GNU Make:
 
 ```powershell
-mingw32-make test-ml
+python -m pytest -c ml-service/pytest.ini ml-service/tests
 ```
 
-O desde el directorio `ml-service`:
+O desde `ml-service/`:
 
 ```bash
-python -m pytest
+python -m pytest -c pytest.ini tests
 ```
 
-Las pruebas cubren el procesamiento de preferencias, los cálculos del modelo,
-los endpoints con `TestClient`, los esquemas de entrada y los rechazos `422`,
-además de la demostración reproducible con perfiles sintéticos. Para ejecutar
-formato y lint de forma manual:
+Pruebas por archivo:
 
 ```bash
-ruff format --check .
+python -m pytest tests/test_api.py
+python -m pytest tests/test_data_processing.py
+python -m pytest tests/test_recommendation_model.py
+```
+
+Validaciones de estilo desde `ml-service/`:
+
+```bash
 ruff check .
+ruff format --check .
+```
+
+La suite cubre health/readiness, validación de entradas, ranking de candidatos, similitud musical, normalización y extracción HTTP de preferencias con respuesta simulada. Para reproducir la CI, utiliza Python 3.11 y las dependencias fijadas en `requirements-dev.txt`.
+
+## OpenAPI
+
+El contrato versionado está en [`docs/ml-service-openapi.json`](../docs/ml-service-openapi.json). FastAPI también sirve el contrato dinámico en `/openapi.json`.
+
+Para regenerar el archivo desde la definición efectiva de la aplicación, con las dependencias instaladas y desde `ml-service/`:
+
+```bash
+python scripts/export_openapi.py
+```
+
+El script escribe en `docs/ml-service-openapi.json` y no requiere iniciar el servidor. La UI interactiva está disponible en `/docs` y ReDoc en `/redoc`.
+
+Respuesta `200`:
+
+```text
+ml-service/
+├── app/
+│   ├── logging_config.py
+│   ├── main.py
+│   ├── settings.py
+│   ├── models/recommendation_model.py
+│   ├── schemas/recommendation_schema.py
+│   └── services/recommendation_service.py
+├── config/
+│   └── weights.yaml
+├── data_processing/
+│   ├── pipeline.py
+│   └── source.py
+├── scripts/
+│   └── export_openapi.py
+├── tests/
+│   └── test_settings.py
+├── Dockerfile
+├── pyproject.toml
+├── pytest.ini
+├── requirements.txt
+├── requirements-dev.txt
+└── README.md
 ```
 
 ## Problemas frecuentes
 
-| Problema | Causa probable | Solución |
-|---|---|---|
-| `ModuleNotFoundError` al iniciar | Dependencias instaladas fuera del entorno virtual o entorno no activado. | Activa `.venv` y ejecuta `pip install -r requirements-dev.txt` desde `ml-service`. |
-| `uvicorn` no se reconoce | No se instaló `requirements.txt` o el entorno virtual no está activo. | Activa el entorno y reinstala las dependencias; inicia con `python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8001`. |
-| El puerto 8001 está ocupado | Otro proceso ya usa el puerto. | Detén ese proceso o elige otro puerto en el comando de Uvicorn y ajusta la URL usada para probarlo. |
-| La API devuelve `422` | El JSON no cumple el esquema, un ID no es positivo, el tipo de interacción no está permitido o el catálogo musical está vacío. | Revisa la respuesta `detail`, el esquema en `/docs` y los ejemplos de esta guía. |
-| `/health` responde pero el healthcheck falla | `/health` solo comprueba que el proceso vive; el healthcheck de Compose verifica `/ready`. | Consulta `GET /ready` y revisa los logs del contenedor con `docker compose logs ml-service`. |
-| `docker compose up` no encuentra archivos o servicio | El comando se ejecutó fuera de la raíz del repositorio o Docker Desktop no está iniciado. | Cambia a la raíz de Meloop e inicia Docker Desktop antes de levantar el servicio. |
-| Cambió la API pero el JSON documentado no | El archivo OpenAPI versionado no se regeneró. | Ejecuta el comando de exportación de OpenAPI descrito arriba y revisa el diff. |
-| No aparecen candidatos con perfil vacío | No hay características que comparar; el servicio devuelve una lista vacía. | Envía preferencias válidas en el perfil y, para amigos, una lista de candidatos. |
+| Síntoma | Causa probable | Solución |
+| --- | --- | --- |
+| `ModuleNotFoundError: No module named 'app'` | Uvicorn o pytest se ejecuta desde una carpeta incorrecta. | Ejecuta Uvicorn desde `ml-service/`; para pytest usa los comandos de este README. |
+| `No module named 'uvicorn'` o `No module named 'fastapi'` | Dependencias instaladas en otro Python o entorno virtual inactivo. | Activa `.venv` y ejecuta `python -m pip install -r requirements-dev.txt`. |
+| PowerShell bloquea `Activate.ps1` | Política de ejecución de scripts. | Ejecuta `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` y vuelve a activar el entorno, o usa `.venv\Scripts\activate.bat` en CMD. |
+| Puerto 8001 ocupado | Otro proceso utiliza el puerto. | Identifica el proceso con `netstat -ano | findstr :8001` en Windows o `lsof -i :8001` en macOS/Linux; deténlo o utiliza otro puerto en Uvicorn. |
+| `/ready` responde 503 | El modelo o el pipeline no está inicializado. | Revisa el log de inicio y confirma que la aplicación puede importar sus dependencias. |
+| POST responde 422 | El JSON no cumple el esquema. | Revisa los campos requeridos, IDs positivos, `limit` entre 1 y 50 y que `catalog` no esté vacío para música. |
+| Docker no publica el servicio | Contenedor detenido, build fallido o puerto ocupado. | Ejecuta `docker compose ps`, `docker compose logs ml-service` y `docker compose up --build ml-service`. |
+| `make test-ml` no se reconoce | GNU Make no está instalado o no está en PATH. | Usa el comando pytest de PowerShell indicado arriba o instala GNU Make. |
 
 ## Arquitectura
 
-El diagrama de llamadas está en
-[`docs/ml-service-architecture.md`](../docs/ml-service-architecture.md). El
-cliente habitual del servicio es `recommendation-service`, que prepara los
-perfiles y candidatos, llama por HTTP y decide cómo aplicar las reglas de
-negocio del producto.
+La aplicación Flutter no consume directamente el ML Service. El `recommendation-service` (Go) es el consumidor HTTP interno: prepara perfiles y candidatos, llama al ML Service y conserva la orquestación y reglas de negocio. El ML Service recibe JSON y devuelve resultados; no accede directamente a Supabase.
+
+Consulta el diagrama en [`docs/ml-service-architecture.md`](../docs/ml-service-architecture.md).
+
+## Documentos relacionados
+
+- [Arquitectura general](../docs/architecture.md)
+- [Guía de microservicios](../docs/guia-microservicios.md)
+- [Comandos de pruebas del ML Service](../Makefile)

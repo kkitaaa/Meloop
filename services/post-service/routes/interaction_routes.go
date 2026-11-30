@@ -5,18 +5,18 @@ import (
 	"github.com/meloop/post-service/controllers"
 )
 
-func SetupInteractionRoutes(router *gin.Engine, ctrl *controllers.InteractionController) {
-	// Grupo de rutas para publicaciones, que requerirían autenticación en el futuro
-	postsGroup := router.Group("/api/v1/posts")
-	{
-		postsGroup.POST("/:id/save", ctrl.SavePost)     // Guardar (RF-23)[cite: 8]
-		postsGroup.DELETE("/:id/save", ctrl.UnsavePost) // Quitar de guardados (RF-23)[cite: 8]
-		postsGroup.POST("/:id/share", ctrl.SharePost)   // Compartir contenido (RF-24)[cite: 8]
-	}
+func SetupInteractionRoutes(router *gin.Engine, ctrl *controllers.InteractionController, authMiddleware gin.HandlerFunc) {
+	protected := router.Group("")
+	protected.Use(authMiddleware)
+	setupInteractionRoutes(protected, ctrl)
+}
 
-	// Grupo de rutas para el perfil del usuario
-	usersGroup := router.Group("/api/v1/users")
-	{
-		usersGroup.GET("/me/saved", ctrl.GetSavedPosts) // Consultar lista de guardados (RF-23)[cite: 8]
-	}
+func setupInteractionRoutes(protected *gin.RouterGroup, ctrl *controllers.InteractionController) {
+	postsGroup := protected.Group("/api/v1/posts")
+	postsGroup.POST("/:id/save", ctrl.SavePost)
+	postsGroup.DELETE("/:id/save", ctrl.UnsavePost)
+	postsGroup.POST("/:id/share", ctrl.SharePost)
+
+	usersGroup := protected.Group("/api/v1/users")
+	usersGroup.GET("/me/saved", ctrl.GetSavedPosts)
 }
