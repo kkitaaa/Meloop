@@ -199,13 +199,14 @@ func (s *PostAndFeedSuite) SetupSuite() {
 
 	s.postRepo = repositories.NewPostRepository(sqlDB)
 	s.postService = services.NewPostService(s.postRepo)
+	s.postService.SetBlockedUsersProvider(suiteAllowAllBlockedUsers{})
 	postController := controllers.NewPostController(s.postService)
 
 	feedRepo := repositories.NewPostgresFeedRepository(db)
 	feedService := services.NewFeedService(feedRepo, nil, suiteAllowAllBlockedUsers{}, nil)
 	feedController := controllers.NewFeedController(feedService, 480*time.Millisecond)
 
-	interactionController := controllers.NewInteractionController()
+	interactionController := controllers.NewInteractionController(s.postService)
 
 	router := gin.New()
 	router.Use(gin.Recovery())
