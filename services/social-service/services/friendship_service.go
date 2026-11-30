@@ -3,13 +3,17 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 
+	"github.com/meloop/services/common/logging"
 	"github.com/meloop/social-service/models"
 	"github.com/meloop/social-service/repositories"
 )
 
 var (
+	ErrBlockNotFound          = errors.New("own block not found")
 	ErrSelfRequest            = errors.New("cannot send a friendship request to yourself")
 	ErrRequestConflict        = errors.New("friendship request already exists")
 	ErrBlocked                = errors.New("friendship requests are not allowed between these users")
@@ -19,7 +23,6 @@ var (
 	ErrRequestProcessed       = errors.New("friendship request was already processed")
 	ErrInvalidUser            = errors.New("authenticated user is required")
 	ErrSelfBlock              = errors.New("cannot block yourself")
-	ErrAlreadyBlocked         = errors.New("user is already blocked")
 	ErrFriendshipNotFound     = errors.New("friendship not found")
 	ErrNotFriends             = errors.New("users are not friends")
 	ErrNotAuthorized          = errors.New("user is not authorized for this operation")
@@ -27,23 +30,31 @@ var (
 	ErrNoMusicalPreferences   = errors.New("no musical preferences found for user")
 	ErrInsufficientCandidates = errors.New("insufficient candidates found for suggestions")
 	ErrNoCandidates           = errors.New("no candidates available for suggestions")
+	ErrSelfMutualFriends      = errors.New("cannot query mutual friends for yourself")
+	ErrInvalidPagination      = errors.New("invalid mutual-friends pagination")
 )
 
+const MaxMutualFriendsLimit = 100
+
 type EventPublisher interface {
-	PublishFriendAccepted(ctx context.Context, request *models.FriendRequest) error
+	PublishFriendRequestCancelled(ctx context.Context, request *models.FriendRequest) error
 }
 
 type FriendshipService interface {
+	ListBlocked(context.Context, string, int, *models.BlockCursor) (models.BlockPage, error)
 	SendRequest(ctx context.Context, senderID, receiverID string) (*models.FriendRequest, error)
 	ReceivedRequests(ctx context.Context, userID string) ([]models.FriendRequest, error)
 	SentRequests(ctx context.Context, userID string) ([]models.FriendRequest, error)
 	AcceptRequest(ctx context.Context, requestID string, receiverID string) (*models.FriendRequest, error)
 	RejectRequest(ctx context.Context, requestID string, receiverID string) (*models.FriendRequest, error)
 	CancelRequest(ctx context.Context, requestID string, senderID string) (*models.FriendRequest, error)
-	ListFriends(ctx context.Context, userID string) ([]models.Friend, error)
+	ListFriends(ctx context.Context, userID string, limit int, query string, cursor *models.FriendCursor) (models.FriendPage, error)
 	RemoveFriend(ctx context.Context, userID, targetID string) error
 	GetFriendProfile(ctx context.Context, userID, friendID string) (*models.FriendProfile, error)
+	GetMutualFriends(ctx context.Context, userID, targetID string, limit int, cursor string) (*models.MutualFriendsResponse, error)
 	BlockUser(ctx context.Context, blockerID, blockedID string) error
+	UnblockUser(ctx context.Context, blockerID, blockedID string) error
+	GetFriendsCount(ctx context.Context, userID string) (int, error)
 	ValidateInteraction(ctx context.Context, user1ID, user2ID string) error
 	GetFriendSuggestions(ctx context.Context, userID string) ([]models.FriendSuggestion, error)
 	ExcludeBlocked(ctx context.Context, userID string, candidateIDs []string) ([]string, error)
@@ -54,6 +65,9 @@ type friendshipService struct {
 	repo       repositories.FriendshipRepository
 	publisher  EventPublisher
 	compatRepo repositories.CompatibilityRepository
+	logger     interface {
+		Warn(string, ...any)
+	}
 }
 
 func NewFriendshipService(repo repositories.FriendshipRepository, publisher EventPublisher, compatRepo ...repositories.CompatibilityRepository) FriendshipService {
@@ -61,7 +75,12 @@ func NewFriendshipService(repo repositories.FriendshipRepository, publisher Even
 	if len(compatRepo) > 0 {
 		cr = compatRepo[0]
 	}
-	return &friendshipService{repo: repo, publisher: publisher, compatRepo: cr}
+	return &friendshipService{
+		repo:       repo,
+		publisher:  publisher,
+		compatRepo: cr,
+		logger:     logging.New("social-service"),
+	}
 }
 
 func (s *friendshipService) SendRequest(ctx context.Context, senderID, receiverID string) (*models.FriendRequest, error) {
@@ -74,7 +93,10 @@ func (s *friendshipService) SendRequest(ctx context.Context, senderID, receiverI
 		return nil, ErrSelfRequest
 	}
 	request, err := s.repo.CreatePending(ctx, senderID, receiverID)
-	return request, mapRepositoryError(err)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return request, nil
 }
 
 func (s *friendshipService) ReceivedRequests(ctx context.Context, userID string) ([]models.FriendRequest, error) {
@@ -96,9 +118,6 @@ func (s *friendshipService) AcceptRequest(ctx context.Context, requestID string,
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
-	if s.publisher != nil {
-		_ = s.publisher.PublishFriendAccepted(ctx, request)
-	}
 	return request, nil
 }
 
@@ -112,16 +131,16 @@ func (s *friendshipService) CancelRequest(ctx context.Context, requestID string,
 	return request, mapRepositoryError(err)
 }
 
-func (s *friendshipService) ListFriends(ctx context.Context, userID string) ([]models.Friend, error) {
+func (s *friendshipService) ListFriends(ctx context.Context, userID string, limit int, query string, cursor *models.FriendCursor) (models.FriendPage, error) {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
-		return nil, ErrInvalidUser
+		return models.FriendPage{}, ErrInvalidUser
 	}
-	friends, err := s.repo.ListFriends(ctx, userID)
+	page, err := s.repo.ListFriends(ctx, userID, limit, query, cursor)
 	if err != nil {
-		return nil, mapRepositoryError(err)
+		return models.FriendPage{}, mapRepositoryError(err)
 	}
-	return friends, nil
+	return page, nil
 }
 
 func (s *friendshipService) RemoveFriend(ctx context.Context, userID, targetID string) error {
@@ -147,6 +166,63 @@ func (s *friendshipService) GetFriendProfile(ctx context.Context, userID, friend
 	return profile, nil
 }
 
+func (s *friendshipService) GetMutualFriends(ctx context.Context, userID, targetID string, limit int, cursor string) (*models.MutualFriendsResponse, error) {
+	userID = strings.TrimSpace(userID)
+	targetID = strings.TrimSpace(targetID)
+	cursor = strings.TrimSpace(cursor)
+	if userID == "" || targetID == "" {
+		return nil, ErrInvalidUser
+	}
+	if userID == targetID {
+		return nil, ErrSelfMutualFriends
+	}
+	if limit <= 0 || limit > MaxMutualFriendsLimit || len(cursor) > 64 {
+		return nil, ErrInvalidPagination
+	}
+
+	query, err := s.repo.GetMutualFriendsQuery(ctx, userID, targetID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if !query.TargetExists {
+		return nil, ErrUserNotFound
+	}
+	blocked, err := s.repo.IsBlocked(ctx, userID, targetID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if blocked {
+		return nil, ErrBlocked
+	}
+
+	result := &models.MutualFriendsResponse{
+		Count:   query.Count,
+		Friends: []models.MutualFriend{},
+	}
+	isAllowed := query.Visibility == "PUBLICO" || (query.Visibility == "AMIGOS" && query.ViewerFriend)
+	if !isAllowed {
+		result.Hidden = true
+		return result, nil
+	}
+
+	pageIDs, hasMore, err := s.repo.GetMutualFriendsPage(ctx, userID, targetID, cursor, limit)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if len(pageIDs) == 0 {
+		return result, nil
+	}
+	if hasMore {
+		result.NextCursor = pageIDs[len(pageIDs)-1]
+	}
+
+	result.Friends, err = s.repo.ListMutualFriendProfiles(ctx, pageIDs)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return result, nil
+}
+
 func (s *friendshipService) BlockUser(ctx context.Context, blockerID, blockedID string) error {
 	blockerID = strings.TrimSpace(blockerID)
 	blockedID = strings.TrimSpace(blockedID)
@@ -156,8 +232,53 @@ func (s *friendshipService) BlockUser(ctx context.Context, blockerID, blockedID 
 	if blockerID == blockedID {
 		return ErrSelfBlock
 	}
-	err := s.repo.BlockUser(ctx, blockerID, blockedID)
-	return mapRepositoryError(err)
+	cancelledRequests, err := s.repo.BlockUser(ctx, blockerID, blockedID)
+	if err != nil {
+		return mapRepositoryError(err)
+	}
+	if s.publisher != nil {
+		for i := range cancelledRequests {
+			request := &cancelledRequests[i]
+			if err := s.publisher.PublishFriendRequestCancelled(ctx, request); err != nil {
+				if s.logger != nil {
+					s.logger.Warn("event_publish_failed", "event", "friend.request.cancelled", "request_id", request.ID, "error_type", fmt.Sprintf("%T", err), "delivery", "best_effort")
+				} else {
+					slog.Warn("event_publish_failed", "event", "friend.request.cancelled", "request_id", request.ID, "error_type", fmt.Sprintf("%T", err), "delivery", "best_effort")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (s *friendshipService) UnblockUser(ctx context.Context, blockerID, blockedID string) error {
+	blockerID = strings.TrimSpace(blockerID)
+	blockedID = strings.TrimSpace(blockedID)
+	if blockerID == "" || blockedID == "" {
+		return ErrInvalidUser
+	}
+	if blockerID == blockedID {
+		return ErrBlockNotFound
+	}
+	return mapRepositoryError(s.repo.UnblockUser(ctx, blockerID, blockedID))
+}
+
+func (s *friendshipService) ListBlocked(ctx context.Context, owner string, limit int, cursor *models.BlockCursor) (models.BlockPage, error) {
+	if strings.TrimSpace(owner) == "" {
+		return models.BlockPage{}, ErrInvalidUser
+	}
+	if limit < 1 || limit > 50 {
+		return models.BlockPage{}, ErrInvalidPagination
+	}
+	return s.repo.ListBlocked(ctx, owner, limit, cursor)
+}
+
+func (s *friendshipService) GetFriendsCount(ctx context.Context, userID string) (int, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return 0, ErrInvalidUser
+	}
+	return s.repo.GetAcceptedFriendsCount(ctx, userID)
 }
 
 func (s *friendshipService) ValidateInteraction(ctx context.Context, user1ID, user2ID string) error {
@@ -250,6 +371,8 @@ func mapRepositoryError(err error) error {
 		return ErrRequestConflict
 	case errors.Is(err, repositories.ErrBlocked):
 		return ErrBlocked
+	case errors.Is(err, repositories.ErrBlockNotFound):
+		return ErrBlockNotFound
 	case errors.Is(err, repositories.ErrRequestNotFound):
 		return ErrRequestNotFound
 	case errors.Is(err, repositories.ErrNotReceiver):
@@ -262,8 +385,6 @@ func mapRepositoryError(err error) error {
 		return ErrFriendshipNotFound
 	case errors.Is(err, repositories.ErrSelfBlock):
 		return ErrSelfBlock
-	case errors.Is(err, repositories.ErrAlreadyBlocked):
-		return ErrAlreadyBlocked
 	case errors.Is(err, repositories.ErrNotFriends):
 		return ErrNotFriends
 	case errors.Is(err, repositories.ErrNotAuthorized):
