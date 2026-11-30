@@ -7,13 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"bytes"
-	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/post-service/repositories"
@@ -39,8 +32,8 @@ type controllerPostRepositoryFake struct {
 	savedCalls    int
 }
 
-func (repo *controllerPostRepositoryFake) CreatePost(_ context.Context, authorID, content string, mediaURL *string) (*repositories.Post, error) {
-	repo.createArgs = []any{authorID, content, mediaURL}
+func (repo *controllerPostRepositoryFake) CreatePost(_ context.Context, params repositories.CreatePostParams) (*repositories.Post, error) {
+	repo.createArgs = []any{params.AuthorID, params.Content, params.UrlMultimedia}
 	return repo.post, repo.createErr
 }
 
@@ -49,7 +42,7 @@ func (repo *controllerPostRepositoryFake) UpdatePost(_ context.Context, postID, 
 	return repo.updateErr
 }
 
-func (*controllerPostRepositoryFake) DeletePost(context.Context, string, string) error { return nil }
+func (*controllerPostRepositoryFake) DeletePost(context.Context, string, string) (string, error) { return "", nil }
 func (repo *controllerPostRepositoryFake) GetPostByIDExcluding(_ context.Context, postID, _ string, _ []string) (*repositories.Post, error) {
 	if repo.postAccessErr != nil {
 		return nil, repo.postAccessErr
@@ -63,10 +56,7 @@ func (repo *controllerPostRepositoryFake) GetPostByIDExcluding(_ context.Context
 func (*controllerPostRepositoryFake) GetPostsByAuthorExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) {
 	return nil, nil
 }
-func (*controllerPostRepositoryFake) SearchPostsExcluding(context.Context, string, string, int, int, []string) ([]repositories.Post, error) {
-	return nil, nil
-}
-func (*controllerPostRepositoryFake) ListSearchPostAuthorIDs(context.Context, string) ([]string, error) {
+func (*controllerPostRepositoryFake) SearchPostsWithFilters(context.Context, repositories.PostSearchFilters) ([]repositories.Post, error) {
 	return nil, nil
 }
 func (*controllerPostRepositoryFake) ListSavedPostAuthorIDs(context.Context, string) ([]string, error) {
@@ -97,7 +87,9 @@ func (*controllerPostRepositoryFake) RemoveLike(context.Context, string, string)
 func newPostControllerRequest(method, path, body, userID string, repo *controllerPostRepositoryFake) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	controller := NewPostController(services.NewPostService(repo, testBlockedUsers{}))
+	service := services.NewPostService(repo)
+	service.SetBlockedUsersProvider(testBlockedUsers{})
+	controller := NewPostController(service)
 	route := path
 	if method == http.MethodPut {
 		route = "/posts/:id"
@@ -244,7 +236,8 @@ func TestInteractionControllerSavesAndSharesPost(t *testing.T) {
 func TestSaveBlockedPostReturnsForbidden(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	repo := &controllerPostRepositoryFake{}
-	service := services.NewPostService(repo, testBlockedUsersList{"author-1"})
+	service := services.NewPostService(repo)
+	service.SetBlockedUsersProvider(testBlockedUsersList{"author-1"})
 	controller := NewInteractionController(service)
 	router := gin.New()
 	router.POST("/posts/:id/save", func(c *gin.Context) {
@@ -262,7 +255,9 @@ func TestSaveBlockedPostReturnsForbidden(t *testing.T) {
 func TestGetSavedPostsValidatesPaginationBeforeRepositoryQuery(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	repo := &controllerPostRepositoryFake{}
-	controller := NewInteractionController(services.NewPostService(repo, testBlockedUsers{}))
+	service := services.NewPostService(repo)
+	service.SetBlockedUsersProvider(testBlockedUsers{})
+	controller := NewInteractionController(service)
 	router := gin.New()
 	router.GET("/v1/me/saved", func(c *gin.Context) {
 		c.Set("userID", "reader-1")
