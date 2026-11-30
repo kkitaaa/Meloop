@@ -18,6 +18,7 @@ import (
 )
 
 var (
+	ErrBlockNotFound      = errors.New("own block not found")
 	ErrRequestConflict    = errors.New("friendship request conflicts with an existing relationship")
 	ErrBlocked            = errors.New("friendship is blocked")
 	ErrRequestNotFound    = errors.New("friendship request not found")
@@ -32,6 +33,7 @@ var (
 )
 
 type FriendshipRepository interface {
+	ListBlocked(context.Context, string, int, *models.BlockCursor) (models.BlockPage, error)
 	CreatePending(ctx context.Context, senderID, receiverID string) (*models.FriendRequest, error)
 	ListReceived(ctx context.Context, userID string) ([]models.FriendRequest, error)
 	ListSent(ctx context.Context, userID string) ([]models.FriendRequest, error)
@@ -713,18 +715,55 @@ func (r *postgresFriendshipRepository) UnblockUser(ctx context.Context, blockerI
 	}
 	defer tx.Rollback(ctx)
 
-	_, err = tx.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		DELETE FROM bloqueo
 		WHERE id_usuario_bloqueador::text = $1 AND id_usuario_bloqueado::text = $2`, blockerID, blockedID)
 	if err != nil {
 		return err
 	}
 
+	if tag.RowsAffected() == 0 {
+		return ErrBlockNotFound
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	r.invalidateSocialCountCache(ctx, blockerID, blockedID)
 	return nil
+}
+
+func (r *postgresFriendshipRepository) ListBlocked(ctx context.Context, owner string, limit int, cursor *models.BlockCursor) (models.BlockPage, error) {
+	if r.pool == nil {
+		return models.BlockPage{}, errors.New("database connection pool is not initialized")
+	}
+	query := `SELECT u.id_usuario, u.username, p.foto_perfil, b.fecha_creacion
+		FROM bloqueo b JOIN usuario u ON u.id_usuario = b.id_usuario_bloqueado
+		LEFT JOIN perfil p ON p.id_usuario = u.id_usuario
+		WHERE b.id_usuario_bloqueador = $1`
+	args := []any{owner, limit + 1}
+	if cursor != nil {
+		query += ` AND (b.fecha_creacion, b.id_usuario_bloqueado) < ($3, $4)`
+		args = append(args, cursor.BlockedAt, cursor.ID)
+	}
+	rows, err := r.pool.Query(ctx, query+` ORDER BY b.fecha_creacion DESC, b.id_usuario_bloqueado DESC LIMIT $2`, args...)
+	if err != nil {
+		return models.BlockPage{}, err
+	}
+	defer rows.Close()
+	page := models.BlockPage{Users: []models.BlockedUser{}}
+	for rows.Next() {
+		var u models.BlockedUser
+		if err := rows.Scan(&u.ID, &u.Username, &u.AvatarURL, &u.BlockedAt); err != nil {
+			return models.BlockPage{}, err
+		}
+		if len(page.Users) == limit {
+			last := page.Users[limit-1]
+			page.Next = &models.BlockCursor{BlockedAt: last.BlockedAt, ID: last.ID}
+			break
+		}
+		page.Users = append(page.Users, u)
+	}
+	return page, rows.Err()
 }
 
 func (r *postgresFriendshipRepository) IsBlocked(ctx context.Context, user1ID, user2ID string) (bool, error) {

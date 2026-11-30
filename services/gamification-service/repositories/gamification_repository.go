@@ -21,12 +21,8 @@ var (
 
 type GamificationRepository interface {
 	AddExperience(ctx context.Context, userID string, amount int) (*models.ExperienceResult, error)
-	AddExperienceForEvent(
-		ctx context.Context,
-		eventID string,
-		userID string,
-		amount int,
-	) (*models.ExperienceResult, bool, error)
+	AddExperienceIdempotent(ctx context.Context, eventID, rewardType, userID string, amount int) (*models.ExperienceResult, bool, error)
+	AddExperienceForEvent(ctx context.Context, eventID, userID string, amount int) (*models.ExperienceResult, bool, error)
 	GetUserProgress(ctx context.Context, userID string) (*models.UserProgress, error)
 	ListRewards(ctx context.Context) ([]models.Reward, error)
 	CreateReward(ctx context.Context, reward *models.RewardCreateRequest) (*models.Reward, error)
@@ -42,37 +38,51 @@ func NewGamificationRepository(pool *pgxpool.Pool) GamificationRepository {
 	return &postgresGamificationRepository{pool: pool}
 }
 
-func (r *postgresGamificationRepository) AddExperience(
-	ctx context.Context,
-	userID string,
-	amount int,
-) (*models.ExperienceResult, error) {
-	result, _, err := r.addExperience(ctx, "", userID, amount)
+func (r *postgresGamificationRepository) ensureProcessedEventsTable(ctx context.Context) error {
+	if r.pool == nil {
+		return errors.New("database connection pool is not initialized")
+	}
+	_, err := r.pool.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS gamification_processed_events (
+			event_id VARCHAR(128) NOT NULL,
+			reward_type VARCHAR(64) NOT NULL,
+			user_id VARCHAR(64) NOT NULL,
+			xp_amount INT NOT NULL,
+			processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY (event_id, reward_type)
+		)
+	`)
+	return err
+}
+
+func (r *postgresGamificationRepository) AddExperience(ctx context.Context, userID string, amount int) (*models.ExperienceResult, error) {
+	result, _, err := r.addExperienceTx(ctx, "", "", userID, amount)
 	return result, err
 }
 
-// AddExperienceForEvent procesa un evento de RabbitMQ de manera idempotente.
-// Si el evento ya fue procesado, no vuelve a otorgar experiencia.
-func (r *postgresGamificationRepository) AddExperienceForEvent(
-	ctx context.Context,
-	eventID string,
-	userID string,
-	amount int,
-) (*models.ExperienceResult, bool, error) {
+func (r *postgresGamificationRepository) AddExperienceIdempotent(ctx context.Context, eventID, rewardType, userID string, amount int) (*models.ExperienceResult, bool, error) {
 	eventID = strings.TrimSpace(eventID)
-
+	rewardType = strings.TrimSpace(rewardType)
 	if eventID == "" {
-		return nil, false, errors.New("event ID is required")
+		result, err := r.AddExperience(ctx, userID, amount)
+		return result, false, err
 	}
-
-	return r.addExperience(ctx, eventID, userID, amount)
+	if rewardType == "" {
+		rewardType = "default"
+	}
+	if err := r.ensureProcessedEventsTable(ctx); err != nil {
+		return nil, false, fmt.Errorf("ensure processed events table: %w", err)
+	}
+	return r.addExperienceTx(ctx, eventID, rewardType, userID, amount)
 }
 
-func (r *postgresGamificationRepository) addExperience(
-	ctx context.Context,
-	eventID string,
-	userID string,
-	amount int,
+func (r *postgresGamificationRepository) AddExperienceForEvent(ctx context.Context, eventID, userID string, amount int) (*models.ExperienceResult, bool, error) {
+	result, alreadyProcessed, err := r.AddExperienceIdempotent(ctx, eventID, "default", userID, amount)
+	return result, !alreadyProcessed, err
+}
+
+func (r *postgresGamificationRepository) addExperienceTx(
+	ctx context.Context, eventID, rewardType, userID string, amount int,
 ) (*models.ExperienceResult, bool, error) {
 	if r.pool == nil {
 		return nil, false, errors.New("database connection pool is not initialized")
@@ -88,21 +98,21 @@ func (r *postgresGamificationRepository) addExperience(
 	}
 	defer tx.Rollback(ctx)
 
-	// Registrar el evento dentro de la misma transacción que otorgará los XP.
 	if eventID != "" {
 		tag, err := tx.Exec(ctx, `
-            INSERT INTO gamification_event_inbox (id_evento, id_usuario)
-            VALUES ($1, $2)
-            ON CONFLICT (id_evento) DO NOTHING
-        `, eventID, userID)
-
+			INSERT INTO gamification_processed_events (event_id, reward_type, user_id, xp_amount)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (event_id, reward_type) DO NOTHING`,
+			eventID, rewardType, userID, amount,
+		)
 		if err != nil {
-			return nil, false, fmt.Errorf("register gamification event: %w", err)
+			return nil, false, fmt.Errorf("record processed event: %w", err)
 		}
-
-		// El evento ya existe: no volver a otorgar experiencia.
 		if tag.RowsAffected() == 0 {
-			return nil, false, nil
+			if err := tx.Commit(ctx); err != nil {
+				return nil, false, fmt.Errorf("commit duplicate check: %w", err)
+			}
+			return &models.ExperienceResult{UserID: userID}, true, nil
 		}
 	}
 
@@ -175,18 +185,14 @@ func (r *postgresGamificationRepository) addExperience(
 		var rewards []models.Reward
 
 		for rows.Next() {
-			var reward models.Reward
-
-			if err := rows.Scan(
-				&reward.IDRecompensa,
-				&reward.Tipo,
-				&reward.IDNivel,
-			); err != nil {
-				rows.Close()
+			var rew models.Reward
+			if err := rows.Scan(&rew.IDRecompensa, &rew.Tipo, &rew.IDNivel); err != nil {
 				return nil, false, fmt.Errorf("scan reward: %w", err)
 			}
-
-			rewards = append(rewards, reward)
+			rewards = append(rewards, rew)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, false, fmt.Errorf("rewards iteration: %w", err)
 		}
 
 		if err := rows.Err(); err != nil {
@@ -246,7 +252,7 @@ func (r *postgresGamificationRepository) addExperience(
 		CurrentLevel:    newLevelNumber,
 		LeveledUp:       leveledUp,
 		UnlockedRewards: unlockedRewards,
-	}, true, nil
+	}, false, nil
 }
 
 func (r *postgresGamificationRepository) GetUserProgress(ctx context.Context, userID string) (*models.UserProgress, error) {

@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"fmt"
 	"log"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -12,8 +16,10 @@ import (
 	"gorm.io/gorm"
 
 	infraMinio "github.com/meloop/infrastructure/minio"
+	"github.com/meloop/post-service/config"
 	"github.com/meloop/post-service/controllers"
 	"github.com/meloop/post-service/messaging"
+	"github.com/meloop/post-service/middlewares"
 	"github.com/meloop/post-service/models"
 	"github.com/meloop/post-service/repositories"
 	"github.com/meloop/post-service/routes"
@@ -21,7 +27,63 @@ import (
 	"github.com/meloop/services/common/logging"
 )
 
+func loadDotEnvIfPresent(paths ...string) {
+	for _, path := range paths {
+		f, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		scanner := bufio.NewScanner(f)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			parts := strings.SplitN(line, "=", 2)
+			if len(parts) != 2 {
+				continue
+			}
+			key := strings.TrimSpace(parts[0])
+			val := strings.Trim(strings.TrimSpace(parts[1]), `"'`)
+			if (strings.HasPrefix(key, "REDIS_") || key == "AUTH_SERVICE_URL" || key == "SOCIAL_SERVICE_URL" || key == "SOCIAL_SERVICE_INTERNAL_TOKEN") && os.Getenv(key) == "" {
+				_ = os.Setenv(key, val)
+			}
+		}
+		_ = f.Close()
+	}
+}
+
+func newRedisClientFromEnv() (*redis.Client, string, error) {
+	if rawURL := strings.TrimSpace(os.Getenv("REDIS_URL")); rawURL != "" {
+		opts, err := redis.ParseURL(rawURL)
+		if err != nil {
+			return nil, rawURL, fmt.Errorf("REDIS_URL inválida: %w", err)
+		}
+		return redis.NewClient(opts), opts.Addr, nil
+	}
+
+	redisAddr := strings.TrimSpace(os.Getenv("REDIS_ADDR"))
+	if redisAddr == "" {
+		redisAddr = "localhost:6379"
+	}
+	redisDB := 0
+	if rawDB := strings.TrimSpace(os.Getenv("REDIS_DB")); rawDB != "" {
+		parsedDB, err := strconv.Atoi(rawDB)
+		if err != nil || parsedDB < 0 {
+			return nil, redisAddr, fmt.Errorf("REDIS_DB inválido (%q): debe ser un entero >= 0", rawDB)
+		}
+		redisDB = parsedDB
+	}
+	return redis.NewClient(&redis.Options{
+		Addr:     redisAddr,
+		Password: os.Getenv("REDIS_PASSWORD"),
+		DB:       redisDB,
+	}), redisAddr, nil
+}
+
 func main() {
+	loadDotEnvIfPresent(".env", "../.env", "../../.env")
+	cfg := config.Load()
 	// 1. Inicializar el logger
 	logger := logging.New("post-service")
 	logger.Info("service_started")
@@ -33,13 +95,7 @@ func main() {
 	}
 
 	// 3. Conectar a Supabase Local (PostgreSQL)
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbURL = os.Getenv("DB_URL")
-	}
-	if dbURL == "" {
-		dbURL = "postgresql://postgres:postgres@127.0.0.1:15422/postgres"
-	}
+	dbURL := cfg.DatabaseURL
 
 	db, err := gorm.Open(postgres.Open(dbURL), &gorm.Config{})
 	if err != nil {
@@ -73,9 +129,13 @@ func main() {
 	}
 
 	postRepo := repositories.NewPostRepository(sqlDB)
+	go services.RunMediaCleanup(outboxContext, postRepo, minioClient)
+	postService := services.NewPostService(postRepo, minioClient)
+	postController := controllers.NewPostController(postService)
+	interactionController := controllers.NewInteractionController()
 
 	// 8. Inyectar dependencias del nuevo FEED PRINCIPAL
-	redisURL := os.Getenv("REDIS_URL")
+	redisURL := cfg.RedisURL
 	if redisURL == "" {
 		if redisPassword := os.Getenv("REDIS_PASSWORD"); redisPassword != "" {
 			redisURL = "redis://:" + redisPassword + "@localhost:6379"
@@ -86,6 +146,9 @@ func main() {
 	redisOptions, err := redis.ParseURL(redisURL)
 	if err != nil {
 		log.Fatalf("Error al configurar Redis para el feed: %v", err)
+	}
+	if cfg.RedisPassword != "" {
+		redisOptions.Password = cfg.RedisPassword
 	}
 	redisTimeout := feedTimeout("FEED_REDIS_TIMEOUT", 50*time.Millisecond)
 	redisOptions.DialTimeout = redisTimeout
@@ -119,35 +182,56 @@ func main() {
 	feedService := services.NewFeedService(
 		repositories.NewPostgresFeedRepository(db, postgresTimeout),
 		repositories.NewRedisFeedSnapshotStore(redisClient, redisTimeout),
-		blockedUsers,
+		services.NewSocialFeedClientWithToken(socialServiceURL, os.Getenv("SOCIAL_SERVICE_INTERNAL_TOKEN"), socialTimeout),
 		services.NewHTTPFeedRecommendationProvider(recommendationServiceURL, recommendationTimeout),
 	)
+	feedService.SetWeights(cfg.FeedWeights)
+	feedService.SetCandidatePoolMax(cfg.FeedCandidatePoolMax)
 	feedController := controllers.NewFeedController(feedService, feedTimeout("FEED_REQUEST_TIMEOUT", 480*time.Millisecond))
 
-	// 8. Configurar Rutas
+	// 9. Configurar Redis para el limitador anti-spam.
+	rdb, redisAddr, err := newRedisClientFromEnv()
+	if err != nil {
+		if strings.EqualFold(os.Getenv("REDIS_REQUIRED"), "true") {
+			log.Fatalf("Error crítico en configuración de Redis: %v", err)
+		}
+		log.Printf("Advertencia: configuración de Redis inválida (%v); usando fallback anti-spam en memoria", err)
+		rdb = nil
+	}
+	if rdb != nil {
+		pingCtx, cancelPing := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := rdb.Ping(pingCtx).Err(); err != nil {
+			_ = rdb.Close()
+			rdb = nil
+			if strings.EqualFold(os.Getenv("REDIS_REQUIRED"), "true") {
+				cancelPing()
+				log.Fatalf("Error crítico: Redis (%s) no disponible: %v", redisAddr, err)
+			}
+			log.Printf("Advertencia: Redis (%s) no disponible; usando fallback anti-spam en memoria: %v", redisAddr, err)
+		} else {
+			defer rdb.Close()
+		}
+		cancelPing()
+	}
+
+	// 10. Configurar rutas y middlewares.
+	authValidator := middlewares.NewAuthServiceTokenValidator(authServiceURL)
 	router := gin.Default()
 	authMiddleware := controllers.AuthRequired(services.NewHTTPFeedIdentityVerifier(authServiceURL, authTimeout))
+	router.Use(middlewares.OptionalAuthMiddleware(authValidator))
+	router.Use(middlewares.AntiSpamMiddleware(rdb))
 
-	// Rutas de módulos (Mezclado: con middleware de tu rama y likeController de la rama main)
-	routes.SetupRoutes(
-		router,
-		authMiddleware,
-		feedController,
-		likeController,
-		commentController,
-		postController,
-		controllers.NewInteractionController(),
-		minioClient,
-	)
+	// Rutas protegidas con autenticaci?n y middlewares.
+	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, interactionController, minioClient)
+	routes.SetupCommentLikeRoutes(router, commentLikeController, authMiddleware)
 
 	commentLikeRoutes := router.Group("")
 	commentLikeRoutes.Use(authMiddleware)
 	commentLikeRoutes.POST("/comments/:id/likes", commentLikeController.AddLike)
 	commentLikeRoutes.DELETE("/comments/:id/likes", commentLikeController.RemoveLike)
 
-	// Nota: Tu puerto actual en este archivo es 8084
-	logger.Info("http_server_started", "port", "8084")
-	if err := router.Run(":8084"); err != nil {
+	logger.Info("http_server_started", "port", cfg.Port)
+	if err := router.Run(":" + cfg.Port); err != nil {
 		log.Fatalf("Error al iniciar el servidor web: %v", err)
 	}
 }

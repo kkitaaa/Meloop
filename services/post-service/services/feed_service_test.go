@@ -190,7 +190,55 @@ func TestGetFeedRejectsExpiredAndMalformedCursors(t *testing.T) {
 	}
 }
 
-func TestGetFeedFailsClosedWhenBlockedUsersUnavailable(t *testing.T) {
+func TestGetFeedRecentModeIsChronologicalAndCursorBoundToMode(t *testing.T) {
+	now := time.Now()
+	repo := &feedRepositoryFake{
+		candidates: []repositories.FeedCandidate{
+			{Post: repositories.Post{ID: "older", AuthorID: "author-old", CreatedAt: now.Add(-time.Hour), LikesCount: 100}},
+			{Post: repositories.Post{ID: "newer", AuthorID: "author-new", CreatedAt: now}},
+		},
+		posts: map[string]repositories.Post{
+			"older": {ID: "older", AuthorID: "author-old"},
+			"newer": {ID: "newer", AuthorID: "author-new"},
+		},
+	}
+	service := NewFeedService(repo, &feedSnapshotStoreFake{}, feedBlockFilterFake{}, nil)
+	page, err := service.GetFeedWithMode(context.Background(), "viewer", 1, "", models.FeedModeRecent)
+	if err != nil {
+		t.Fatalf("get recent feed: %v", err)
+	}
+	if len(page.Posts) != 1 || page.Posts[0].ID != "newer" || page.NextCursor == "" {
+		t.Fatalf("recent page = %+v, want newest post and cursor", page)
+	}
+	if _, err := service.GetFeedWithMode(context.Background(), "viewer", 1, page.NextCursor, models.FeedModePersonalized); !errors.Is(err, ErrFeedSnapshotExpired) {
+		t.Fatalf("cursor used in another mode error = %v, want expired snapshot", err)
+	}
+}
+
+func TestGetFeedRejectsUnknownMode(t *testing.T) {
+	service := NewFeedService(&feedRepositoryFake{}, &feedSnapshotStoreFake{}, feedBlockFilterFake{}, nil)
+	if _, err := service.GetFeedWithMode(context.Background(), "viewer", 20, "", "unknown"); !errors.Is(err, ErrInvalidFeedMode) {
+		t.Fatalf("unknown mode error = %v, want ErrInvalidFeedMode", err)
+	}
+}
+
+func TestGetFeedFallsBackToPostgresWhenSocialServiceFails(t *testing.T) {
+	socialServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		http.Error(writer, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer socialServer.Close()
+
+	repo := &feedRepositoryFake{
+		candidates: []repositories.FeedCandidate{
+			{Post: repositories.Post{ID: "allowed", AuthorID: "author-allowed"}},
+			{Post: repositories.Post{ID: "blocked", AuthorID: "author-blocked"}},
+		},
+		posts: map[string]repositories.Post{
+			"allowed": {ID: "allowed", AuthorID: "author-allowed"},
+			"blocked": {ID: "blocked", AuthorID: "author-blocked"},
+		},
+		blocked: map[string]bool{"author-blocked": true},
+	}
 	service := NewFeedService(
 		&feedRepositoryFake{},
 		&feedSnapshotStoreFake{},
