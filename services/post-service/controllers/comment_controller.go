@@ -24,8 +24,9 @@ type CommentController struct {
 		EnsureCanInteract(context.Context, string, string) error
 		EnsureCanInteractWithUser(context.Context, string, string) error
 	}
-	blockedUsers services.BlockedUsersProvider
-	notifyOutbox func()
+	blockedUsers      services.BlockedUsersProvider
+	notifyOutbox      func()
+	restrictionClient *services.PostingRestrictionChecker
 }
 
 func NewCommentController(
@@ -35,11 +36,17 @@ func NewCommentController(
 		EnsureCanInteractWithUser(context.Context, string, string) error
 	},
 	blockedUsers services.BlockedUsersProvider,
+	restrictionClient ...*services.PostingRestrictionChecker,
 ) *CommentController {
+	var checker *services.PostingRestrictionChecker
+	if len(restrictionClient) > 0 {
+		checker = restrictionClient[0]
+	}
 	return &CommentController{
-		service:      service,
-		postAccess:   postAccess,
-		blockedUsers: blockedUsers,
+		service:           service,
+		postAccess:        postAccess,
+		blockedUsers:      blockedUsers,
+		restrictionClient: checker,
 	}
 }
 
@@ -101,6 +108,9 @@ func (controller *CommentController) CreateComment(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
 		return
 	}
+	if !enforcePostingAllowed(c, controller.restrictionClient, authorID) {
+		return
+	}
 	if err := controller.postAccess.EnsureCanInteract(c.Request.Context(), authorID, postID); err != nil {
 		writeCommentAccessError(c, err)
 		return
@@ -154,6 +164,9 @@ func (controller *CommentController) CreateReply(c *gin.Context) {
 
 	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
+		return
+	}
+	if !enforcePostingAllowed(c, controller.restrictionClient, authorID) {
 		return
 	}
 	if err := controller.postAccess.EnsureCanInteract(c.Request.Context(), authorID, postID); err != nil {

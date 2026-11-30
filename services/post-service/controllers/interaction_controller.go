@@ -15,7 +15,8 @@ import (
 )
 
 type InteractionController struct {
-	service *services.PostService
+	service           *services.PostService
+	restrictionClient *services.PostingRestrictionChecker
 }
 
 func NewInteractionController(service ...*services.PostService) *InteractionController {
@@ -24,6 +25,10 @@ func NewInteractionController(service ...*services.PostService) *InteractionCont
 		controller.service = service[0]
 	}
 	return controller
+}
+
+func (ctrl *InteractionController) SetRestrictionChecker(checker *services.PostingRestrictionChecker) {
+	ctrl.restrictionClient = checker
 }
 
 // SavePost permite al usuario guardar una publicación (RF-23)
@@ -119,6 +124,9 @@ func parseSavedPostsPagination(c *gin.Context) (int, int, bool) {
 func (ctrl *InteractionController) SharePost(c *gin.Context) {
 	userID := c.GetString("userID")
 	if !ctrl.ready(c, userID) {
+		return
+	}
+	if !enforcePostingAllowed(c, ctrl.restrictionClient, userID) {
 		return
 	}
 	var req struct {

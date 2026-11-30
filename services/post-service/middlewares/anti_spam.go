@@ -20,6 +20,13 @@ const (
 	BlockDuration   = 15 * time.Minute
 )
 
+// AntiSpamConfig permite configurar límites desde config o pruebas sin alterar los valores por defecto de RN-03.
+type AntiSpamConfig struct {
+	MaxInteractions int
+	WindowDuration  time.Duration
+	BlockDuration   time.Duration
+}
+
 // slidingWindowScript ejecuta atómicamente la verificación de bloqueo, limpieza de ventana móvil de 60 min,
 // conteo, registro y renovación de TTL en Redis.
 var slidingWindowScript = redis.NewScript(`
@@ -56,18 +63,41 @@ type RateLimiter interface {
 	AllowInteraction(ctx context.Context, userID string, now time.Time) (allowed bool, retryAfter time.Duration, err error)
 }
 
-// MemorySlidingWindowLimiter mantiene la ventana deslizante de 60 min y bloqueo de 15 min en memoria local
+// MemorySlidingWindowLimiter mantiene la ventana deslizante y el bloqueo en memoria local
 // como respaldo operativo cuando Redis no está disponible.
 type MemorySlidingWindowLimiter struct {
-	mu      sync.Mutex
-	events  map[string][]time.Time
-	blocked map[string]time.Time
+	mu              sync.Mutex
+	events          map[string][]time.Time
+	blocked         map[string]time.Time
+	maxInteractions int
+	windowDuration  time.Duration
+	blockDuration   time.Duration
 }
 
 func NewMemorySlidingWindowLimiter() *MemorySlidingWindowLimiter {
+	return NewMemorySlidingWindowLimiterWithConfig(AntiSpamConfig{})
+}
+
+func NewMemorySlidingWindowLimiterWithConfig(cfg AntiSpamConfig) *MemorySlidingWindowLimiter {
+	maxInteractions := cfg.MaxInteractions
+	if maxInteractions <= 0 {
+		maxInteractions = MaxInteractions
+	}
+	windowDuration := cfg.WindowDuration
+	if windowDuration <= 0 {
+		windowDuration = WindowDuration
+	}
+	blockDuration := cfg.BlockDuration
+	if blockDuration <= 0 {
+		blockDuration = BlockDuration
+	}
+
 	return &MemorySlidingWindowLimiter{
-		events:  make(map[string][]time.Time),
-		blocked: make(map[string]time.Time),
+		events:          make(map[string][]time.Time),
+		blocked:         make(map[string]time.Time),
+		maxInteractions: maxInteractions,
+		windowDuration:  windowDuration,
+		blockDuration:   blockDuration,
 	}
 }
 
@@ -82,7 +112,7 @@ func (m *MemorySlidingWindowLimiter) AllowInteraction(_ context.Context, userID 
 		delete(m.blocked, userID)
 	}
 
-	cutoff := now.Add(-WindowDuration)
+	cutoff := now.Add(-m.windowDuration)
 	existing := m.events[userID]
 	active := existing[:0]
 	for _, ts := range existing {
@@ -91,10 +121,10 @@ func (m *MemorySlidingWindowLimiter) AllowInteraction(_ context.Context, userID 
 		}
 	}
 
-	if len(active) >= MaxInteractions {
+	if len(active) >= m.maxInteractions {
 		m.events[userID] = active
-		m.blocked[userID] = now.Add(BlockDuration)
-		return false, BlockDuration, nil
+		m.blocked[userID] = now.Add(m.blockDuration)
+		return false, m.blockDuration, nil
 	}
 
 	m.events[userID] = append(active, now)
@@ -103,11 +133,36 @@ func (m *MemorySlidingWindowLimiter) AllowInteraction(_ context.Context, userID 
 
 // RedisSlidingWindowLimiter implementa RateLimiter usando Redis y ejecución atómica con Lua
 type RedisSlidingWindowLimiter struct {
-	rdb *redis.Client
+	rdb             *redis.Client
+	maxInteractions int
+	windowDuration  time.Duration
+	blockDuration   time.Duration
 }
 
 func NewRedisSlidingWindowLimiter(rdb *redis.Client) *RedisSlidingWindowLimiter {
-	return &RedisSlidingWindowLimiter{rdb: rdb}
+	return NewRedisSlidingWindowLimiterWithConfig(rdb, AntiSpamConfig{})
+}
+
+func NewRedisSlidingWindowLimiterWithConfig(rdb *redis.Client, cfg AntiSpamConfig) *RedisSlidingWindowLimiter {
+	maxInteractions := cfg.MaxInteractions
+	if maxInteractions <= 0 {
+		maxInteractions = MaxInteractions
+	}
+	windowDuration := cfg.WindowDuration
+	if windowDuration <= 0 {
+		windowDuration = WindowDuration
+	}
+	blockDuration := cfg.BlockDuration
+	if blockDuration <= 0 {
+		blockDuration = BlockDuration
+	}
+
+	return &RedisSlidingWindowLimiter{
+		rdb:             rdb,
+		maxInteractions: maxInteractions,
+		windowDuration:  windowDuration,
+		blockDuration:   blockDuration,
+	}
 }
 
 func (l *RedisSlidingWindowLimiter) AllowInteraction(ctx context.Context, userID string, now time.Time) (bool, time.Duration, error) {
@@ -124,9 +179,9 @@ func (l *RedisSlidingWindowLimiter) AllowInteraction(ctx context.Context, userID
 		l.rdb,
 		[]string{blockKey, windowKey},
 		now.UnixMilli(),
-		WindowDuration.Milliseconds(),
-		MaxInteractions,
-		BlockDuration.Milliseconds(),
+		l.windowDuration.Milliseconds(),
+		l.maxInteractions,
+		l.blockDuration.Milliseconds(),
 		memberID,
 	).Int64Slice()
 	if err != nil {
@@ -216,9 +271,14 @@ func isInteractionRequest(method, rawPath string) bool {
 // AntiSpamMiddleware aplica el límite móvil de 50 interacciones en 60 minutos con bloqueo de 15 minutos (RF-64, CU-08 E1),
 // degradando automáticamente a memoria local si Redis queda inaccesible.
 func AntiSpamMiddleware(rdb *redis.Client) gin.HandlerFunc {
+	return AntiSpamMiddlewareWithConfig(rdb, AntiSpamConfig{})
+}
+
+// AntiSpamMiddlewareWithConfig permite configurar límites y ventanas manteniendo fallback resiliente en memoria.
+func AntiSpamMiddlewareWithConfig(rdb *redis.Client, cfg AntiSpamConfig) gin.HandlerFunc {
 	limiter := NewResilientSlidingWindowLimiter(
-		NewRedisSlidingWindowLimiter(rdb),
-		NewMemorySlidingWindowLimiter(),
+		NewRedisSlidingWindowLimiterWithConfig(rdb, cfg),
+		NewMemorySlidingWindowLimiterWithConfig(cfg),
 	)
 	return AntiSpamMiddlewareWithLimiter(limiter, time.Now)
 }

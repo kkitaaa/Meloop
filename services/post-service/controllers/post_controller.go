@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/meloop/post-service/models"
@@ -13,11 +14,40 @@ import (
 )
 
 type PostController struct {
-	postService *services.PostService
+	postService       *services.PostService
+	restrictionClient *services.PostingRestrictionChecker
 }
 
-func NewPostController(postService *services.PostService) *PostController {
-	return &PostController{postService: postService}
+func NewPostController(postService *services.PostService, restrictionClient ...*services.PostingRestrictionChecker) *PostController {
+	var checker *services.PostingRestrictionChecker
+	if len(restrictionClient) > 0 {
+		checker = restrictionClient[0]
+	}
+	return &PostController{
+		postService:       postService,
+		restrictionClient: checker,
+	}
+}
+
+func enforcePostingAllowed(c *gin.Context, checker *services.PostingRestrictionChecker, userID string) bool {
+	if checker == nil || userID == "" {
+		return true
+	}
+	status, err := checker.CheckPostingAllowed(c.Request.Context(), userID)
+	if err == nil && status != nil && status.Restricted {
+		untilStr := ""
+		if status.Until != nil {
+			untilStr = status.Until.UTC().Format(time.RFC3339)
+		} else if status.UntilRaw != "" {
+			untilStr = status.UntilRaw
+		}
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "POSTING_RESTRICTED",
+			"until": untilStr,
+		})
+		return false
+	}
+	return true
 }
 
 type CreatePostRequest struct {
@@ -33,12 +63,16 @@ type UpdatePostRequest struct {
 
 const maxPostRequestBytes = 16 << 20
 
-// CreatePost maneja la creación transaccional de publicaciones (RF-16, PST-02, RN-04)
+// CreatePost maneja la creación transaccional de publicaciones (RF-16, PST-02, RN-04, RN-13)
 func (ctrl *PostController) CreatePost(c *gin.Context) {
 	// 1. El autor sale estrictamente del contexto autenticado (PST-02), nunca del body
 	authorID := strings.TrimSpace(c.GetString("userID"))
 	if authorID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "usuario no autenticado"})
+		return
+	}
+
+	if !enforcePostingAllowed(c, ctrl.restrictionClient, authorID) {
 		return
 	}
 
@@ -107,7 +141,6 @@ func (ctrl *PostController) CreatePost(c *gin.Context) {
 		return
 	}
 
-	// El evento post.created se escribe en el Outbox dentro de la transacción del repositorio.
 	c.JSON(http.StatusCreated, post)
 }
 
