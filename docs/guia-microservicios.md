@@ -588,7 +588,7 @@ no hay puerto ni endpoint que probar todavía.
 Puedes comprobar que cada módulo compila con:
 
 ```powershell
-Set-Location services\chat-service
+Set-Location services\moderation-service
 go mod download
 go test ./...
 go run .

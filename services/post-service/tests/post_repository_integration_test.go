@@ -81,6 +81,14 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 	err = db.QueryRowContext(ctx, `SELECT texto FROM publicacion WHERE id_publicacion = $1`, post.ID).Scan(&persistedContent)
 	require.NoError(t, err)
 	require.Equal(t, "persisted post", persistedContent)
+	require.ErrorIs(t, repository.DeletePost(ctx, post.ID, readerID), repositories.ErrUnauthorized)
+	err = db.QueryRowContext(ctx, `SELECT texto FROM publicacion WHERE id_publicacion = $1`, post.ID).Scan(&persistedContent)
+	require.NoError(t, err)
+	require.Equal(t, "persisted post", persistedContent)
+
+	missingPostID := uuid.NewString()
+	require.ErrorIs(t, repository.UpdatePost(ctx, missingPostID, authorID, "missing edit"), repositories.ErrPostNotFound)
+	require.ErrorIs(t, repository.DeletePost(ctx, missingPostID, authorID), repositories.ErrPostNotFound)
 
 	_, err = repository.GetPostByIDExcluding(ctx, post.ID, readerID, []string{authorID})
 	require.ErrorIs(t, err, repositories.ErrPostNotFound)
@@ -120,24 +128,20 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, savedPosts)
 
-	_, err = db.ExecContext(ctx, `
-		UPDATE configuracion_privacidad
-		SET visibilidad_publicaciones = 'AMIGOS'
-		WHERE id_privacidad = $1
-	`, privacyID)
+	_, err = db.ExecContext(ctx, `UPDATE configuracion_privacidad SET visibilidad_publicaciones = 'AMIGOS' WHERE id_privacidad = $1`, privacyID)
 	require.NoError(t, err)
 	_, err = repository.GetPostByIDExcluding(ctx, post.ID, readerID, nil)
 	require.ErrorIs(t, err, repositories.ErrPostNotFound)
-	_, err = db.ExecContext(ctx, `
-		INSERT INTO amistad (id_amistad, id_usuario_1, id_usuario_2, estado)
-		VALUES ($1, $2, $3, 'ACEPTADA')
-	`, uuid.NewString(), authorID, readerID)
+	_, err = db.ExecContext(ctx, `INSERT INTO amistad (id_amistad, id_usuario_1, id_usuario_2, estado) VALUES ($1, $2, $3, 'ACEPTADA')`, uuid.NewString(), authorID, readerID)
 	require.NoError(t, err)
 	_, err = repository.GetPostByIDExcluding(ctx, post.ID, readerID, nil)
 	require.NoError(t, err)
 	savedPosts, err = repository.GetSavedPosts(ctx, readerID, nil, 10, 0)
 	require.NoError(t, err)
 	require.Len(t, savedPosts, 1)
+
+	require.Error(t, repository.AddLike(ctx, missingPostID, readerID))
+	require.Error(t, repository.SavePost(ctx, readerID, missingPostID))
 
 	require.NoError(t, repository.UnsavePost(ctx, readerID, post.ID))
 	require.ErrorIs(t, repository.UnsavePost(ctx, readerID, post.ID), repositories.ErrSavedPostNotFound)
@@ -150,4 +154,16 @@ func TestPostgresPostLifecyclePersistsPostAndInteractions(t *testing.T) {
 	err = db.QueryRowContext(ctx, `SELECT texto FROM publicacion WHERE id_publicacion = $1`, post.ID).Scan(&persistedContent)
 	require.NoError(t, err)
 	require.Equal(t, "edited post", persistedContent)
+
+	require.NoError(t, repository.DeletePost(ctx, post.ID, authorID))
+	var deletedAt sql.NullTime
+	err = db.QueryRowContext(ctx, `
+		SELECT texto, deleted_at
+		FROM publicacion WHERE id_publicacion = $1
+	`, post.ID).Scan(&persistedContent, &deletedAt)
+	require.NoError(t, err)
+	require.Equal(t, "edited post", persistedContent)
+	require.True(t, deletedAt.Valid, "deleted post must retain its moderation tombstone")
+	_, err = repository.GetPostAuthorID(ctx, post.ID)
+	require.ErrorIs(t, err, sql.ErrNoRows, "deleted posts must remain unavailable to normal interactions")
 }

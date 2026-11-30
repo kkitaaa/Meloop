@@ -132,17 +132,10 @@ func ValidateClientMediaURL(rawURL string, authorID string, minioHost string) (s
 	}
 
 	cleanHost := strings.TrimSpace(minioHost)
-	if cleanHost != "" && strings.EqualFold(parsed.Host, cleanHost) {
-		if _, ok := ExtractOwnedMinioObjectKey(trimmed, authorID, cleanHost); !ok {
-			return "", fmt.Errorf("%w: %v", ErrInvalidPostInput, ErrUnauthorizedMediaAccess)
-		}
-		return trimmed, nil
-	}
-
+	bucketName := strings.TrimSpace(authorID)
 	if cleanHost == "" && strings.Contains(parsed.Path, "/"+bucketName+"/") {
 		return "", fmt.Errorf("%w: %v", ErrInvalidPostInput, ErrUnauthorizedMediaAccess)
 	}
-
 	return trimmed, nil
 }
 
@@ -156,12 +149,10 @@ type CreatePostInput struct {
 }
 
 // compensateUploadedMedia elimina de MinIO el objeto recién subido usando un contexto independiente y acotado
-// con reintentos, para que una cancelación del cliente HTTP no deje archivos huérfanos.
 func (s *PostService) compensateUploadedMedia(ownerID, mediaURL string) {
 	if mediaURL == "" || s.storage == nil {
 		return
 	}
-
 	var lastErr error
 	for attempt := 1; attempt <= compensationMaxAttempts; attempt++ {
 		compCtx, cancel := context.WithTimeout(context.Background(), compensationAttemptTTL)
@@ -175,33 +166,26 @@ func (s *PostService) compensateUploadedMedia(ownerID, mediaURL string) {
 			time.Sleep(time.Duration(attempt) * compensationRetryDelay)
 		}
 	}
-
 	log.Printf("[CreatePost] Error en compensación MinIO tras %d intentos (%s): %v", compensationMaxAttempts, mediaURL, lastErr)
 }
 
-// CreatePost ejecuta: validar -> validar música -> subir a MinIO -> insertar en transacción -> compensar si falla (RF-16)
+// CreatePost valida, sube los adjuntos e inserta la publicación de forma transaccional.
 func (s *PostService) CreatePost(ctx context.Context, input CreatePostInput) (*repositories.Post, error) {
-	// 1. Validar contenido / adjuntos
 	content := strings.TrimSpace(input.Content)
 	hasMediaURL := len(input.MediaURLs) > 0 && strings.TrimSpace(input.MediaURLs[0]) != ""
 	hasMediaFile := input.MediaFile != nil
 	hasMusic := input.MusicReference != nil && strings.TrimSpace(input.MusicReference.ReferenceID) != ""
-
 	if content == "" && !hasMediaURL && !hasMediaFile && !hasMusic {
 		return nil, fmt.Errorf("%w: la publicación debe contener texto, multimedia o una referencia musical", ErrInvalidPostInput)
 	}
-
-	// 2. Validar referencia musical (RN-04, MU-07) antes de subir archivos o abrir transacción
 	if input.MusicReference != nil {
 		if err := ValidateMusicReferences([]models.MusicReference{*input.MusicReference}); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidPostInput, err)
 		}
 	}
 
-	// 3. Subir archivo a MinIO si viene en la petición o validar URL enviada por el cliente
 	var finalMediaURL *string
 	var uploadedInThisRequest string
-
 	if hasMediaFile {
 		if s.storage == nil {
 			log.Printf("[CreatePost] Almacenamiento multimedia no configurado")
@@ -230,24 +214,74 @@ func (s *PostService) CreatePost(ctx context.Context, input CreatePostInput) (*r
 		finalMediaURL = &validatedURL
 	}
 
-	// 4. Insertar en PostgreSQL dentro de una transacción
 	post, err := s.repo.CreatePost(ctx, repositories.CreatePostParams{
-		AuthorID:      input.AuthorID,
-		Content:       content,
-		UrlMultimedia: finalMediaURL,
-		Music:         input.MusicReference,
+		AuthorID: input.AuthorID, Content: content, UrlMultimedia: finalMediaURL, Music: input.MusicReference,
 	})
 	if err != nil {
 		log.Printf("[CreatePost] Falló inserción transaccional en PostgreSQL: %v", err)
-
-		// 5. Compensación con contexto independiente y reintentos para no dejar huérfanos en MinIO
 		if uploadedInThisRequest != "" {
 			s.compensateUploadedMedia(input.AuthorID, uploadedInThisRequest)
 		}
-
 		return nil, ErrInternalPostCreation
 	}
+	return post, nil
+}
+	}
 
+	cleanHost := strings.TrimSpace(minioHost)
+	if cleanHost != "" && strings.EqualFold(parsed.Host, cleanHost) {
+		if _, ok := ExtractOwnedMinioObjectKey(trimmed, authorID, cleanHost); !ok {
+			return "", fmt.Errorf("%w: %v", ErrInvalidPostInput, ErrUnauthorizedMediaAccess)
+		}
+		return trimmed, nil
+	}
+	var musicReferenceID *string
+	if musicID != "" {
+		musicReferenceID = &musicID
+	}
+
+	if content == "" && !hasMediaURL && !hasMediaFile && !hasMusic {
+		return nil, fmt.Errorf("%w: la publicación debe contener texto, multimedia o una referencia musical", ErrInvalidPostInput)
+	}
+	if input.MusicReference != nil {
+		if err := ValidateMusicReferences([]models.MusicReference{*input.MusicReference}); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidPostInput, err)
+		}
+	}
+
+	var finalMediaURL *string
+	var uploadedInThisRequest string
+	if hasMediaFile {
+		if s.storage == nil {
+			log.Printf("[CreatePost] Almacenamiento multimedia no configurado")
+			return nil, ErrInternalPostCreation
+		}
+		uploadedURL, err := s.storage.Upload(ctx, input.AuthorID, input.MediaFile)
+		if err != nil {
+			return nil, ErrInternalPostCreation
+		}
+		uploadedInThisRequest = uploadedURL
+		finalMediaURL = &uploadedURL
+	} else if hasMediaURL {
+		minioHost := ""
+		if s.storage != nil {
+			minioHost = s.storage.EndpointHost()
+		}
+		validatedURL, err := ValidateClientMediaURL(input.MediaURLs[0], input.AuthorID, minioHost)
+		if err != nil {
+			return nil, err
+		}
+		finalMediaURL = &validatedURL
+	}
+	post, err := s.repo.CreatePost(ctx, repositories.CreatePostParams{
+		AuthorID: input.AuthorID, Content: content, UrlMultimedia: finalMediaURL, Music: input.MusicReference,
+	})
+	if err != nil {
+		if uploadedInThisRequest != "" {
+			s.compensateUploadedMedia(input.AuthorID, uploadedInThisRequest)
+		}
+		return nil, ErrInternalPostCreation
+	}
 	return post, nil
 }
 

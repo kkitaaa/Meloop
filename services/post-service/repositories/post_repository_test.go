@@ -100,5 +100,6 @@ func TestCreatePostInsertsAndScansCreatedPost(t *testing.T) {
 	require.Equal(t, mediaURL, connector.args[4].Value)
 	require.Equal(t, "author-1", post.AuthorID)
 	require.Equal(t, "post content", post.Content)
+	require.Equal(t, &musicID, post.MusicID)
 	require.Equal(t, mediaURL, *post.UrlMultimedia)
 }

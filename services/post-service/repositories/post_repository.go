@@ -121,8 +121,6 @@ func (r *SQLPostRepository) ensureUniqueMusicIndex(ctx context.Context) error {
 // resolveOrInsertSong resuelve de forma atómica y concurrente una referencia musical usando ON CONFLICT (spotify_id)
 func resolveOrInsertSong(ctx context.Context, tx *sql.Tx, music *models.MusicReference) (string, error) {
 	refID := strings.TrimSpace(music.ReferenceID)
-
-	// Si el cliente envió directamente un id_cancion ya existente, reutilizarlo
 	var existingByPK string
 	err := tx.QueryRowContext(ctx, `SELECT id_cancion FROM cancion WHERE id_cancion = $1`, refID).Scan(&existingByPK)
 	if err == nil {
@@ -137,8 +135,6 @@ func resolveOrInsertSong(ctx context.Context, tx *sql.Tx, music *models.MusicRef
 	if titulo == "" {
 		titulo = refID
 	}
-	artista := "Artista Meloop"
-
 	var resolvedID string
 	upsertSongQuery := `
 		INSERT INTO cancion (id_cancion, spotify_id, titulo, artista_nombre)
@@ -147,14 +143,13 @@ func resolveOrInsertSong(ctx context.Context, tx *sql.Tx, music *models.MusicRef
 		DO UPDATE SET spotify_id = EXCLUDED.spotify_id
 		RETURNING id_cancion
 	`
-	if err := tx.QueryRowContext(ctx, upsertSongQuery, newCancionID, refID, titulo, artista).Scan(&resolvedID); err != nil {
+	if err := tx.QueryRowContext(ctx, upsertSongQuery, newCancionID, refID, titulo, "Artista Meloop").Scan(&resolvedID); err != nil {
 		return "", fmt.Errorf("error registrando referencia musical: %w", err)
 	}
-
 	return resolvedID, nil
 }
 
-// CreatePost inserta la publicación (y su referencia en cancion si aplica) dentro de una transacción SQL (RF-16)
+// CreatePost inserta la publicación y su referencia musical dentro de una transacción SQL.
 func (r *SQLPostRepository) CreatePost(ctx context.Context, params CreatePostParams) (*Post, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -181,23 +176,9 @@ func (r *SQLPostRepository) CreatePost(ctx context.Context, params CreatePostPar
 		VALUES ($1, $2, $3, $4, $5, NOW())
 		RETURNING id_publicacion, id_usuario, id_cancion, texto, url_multimedia, fecha_creacion
 	`
-
 	var post Post
-	err = tx.QueryRowContext(
-		ctx,
-		insertPostQuery,
-		newPostID,
-		params.AuthorID,
-		resolvedCancionID,
-		params.Content,
-		params.UrlMultimedia,
-	).Scan(
-		&post.ID,
-		&post.AuthorID,
-		&post.MusicID,
-		&post.Content,
-		&post.UrlMultimedia,
-		&post.CreatedAt,
+	err = tx.QueryRowContext(ctx, insertPostQuery, newPostID, params.AuthorID, resolvedCancionID, params.Content, params.UrlMultimedia).Scan(
+		&post.ID, &post.AuthorID, &post.MusicID, &post.Content, &post.UrlMultimedia, &post.CreatedAt,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("error insertando publicación: %w", err)
@@ -216,74 +197,68 @@ func (r *SQLPostRepository) CreatePost(ctx context.Context, params CreatePostPar
 	if err := insertSQLOutbox(ctx, tx, "post.created", eventID, payload); err != nil {
 		return nil, fmt.Errorf("insert post.created outbox event: %w", err)
 	}
-
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("error confirmando transacción: %w", err)
 	}
 	tx = nil
-
 	return &post, nil
 }
 
-// classifyOwnershipFailure determina si 0 filas afectadas se debe a post inexistente (404) o sin permisos (403)
-func (r *SQLPostRepository) classifyOwnershipFailure(ctx context.Context, postID string) error {
-	var ownerID string
-	query := `SELECT id_usuario FROM publicacion WHERE id_publicacion = $1`
-
-	err := r.db.QueryRowContext(ctx, query, postID).Scan(&ownerID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrPostNotFound
-		}
-		return fmt.Errorf("error al verificar publicación: %w", err)
-	}
-
-	return ErrUnauthorized
-}
-
-// UpdatePost modifica el contenido de una publicación de forma atómica (RF-17)
-func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID string, authorID string, newContent string) error {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("iniciar actualización de publicación: %w", err)
-	}
-	defer tx.Rollback()
-
+func (r *SQLPostRepository) verifyOwnership(ctx context.Context, tx *sql.Tx, postID, authorID string) (time.Time, error) {
 	var ownerID string
 	var createdAt time.Time
-	err = tx.QueryRowContext(ctx, `SELECT id_usuario, fecha_creacion FROM publicacion WHERE id_publicacion = $1 FOR UPDATE`, postID).Scan(&ownerID, &createdAt)
+	err := tx.QueryRowContext(ctx, `SELECT id_usuario, fecha_creacion FROM publicacion WHERE id_publicacion = $1 AND deleted_at IS NULL FOR UPDATE`, postID).Scan(&ownerID, &createdAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrPostNotFound
+		return time.Time{}, ErrPostNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("consultar publicación para actualizar: %w", err)
+		return time.Time{}, fmt.Errorf("error al verificar la autoría de la publicación: %w", err)
 	}
 	if ownerID != authorID {
-		return ErrUnauthorized
+		return time.Time{}, ErrUnauthorized
+	}
+	return createdAt, nil
+}
+
+// UpdatePost modifica el contenido de una publicación de forma transaccional (RF-17).
+func (r *SQLPostRepository) UpdatePost(ctx context.Context, postID, authorID, newContent string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("error al iniciar la actualización de la publicación: %w", err)
+	}
+	defer tx.Rollback()
+	createdAt, err := r.verifyOwnership(ctx, tx, postID, authorID)
+	if err != nil {
+		return err
 	}
 	if time.Since(createdAt) > 24*time.Hour {
 		return ErrEditWindowExpired
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE publicacion SET texto = $1 WHERE id_publicacion = $2`, newContent, postID); err != nil {
+	result, err := tx.ExecContext(ctx, `UPDATE publicacion SET texto = $1, edited_at = NOW() WHERE id_publicacion = $2 AND id_usuario = $3 AND deleted_at IS NULL`, newContent, postID, authorID)
+	if err != nil {
 		return fmt.Errorf("error al actualizar la publicación: %w", err)
 	}
-	return tx.Commit()
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("error al verificar filas actualizadas: %w", err)
+	}
+	if rowsAffected == 0 {
+		return ErrPostNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("error al confirmar la actualización de la publicación: %w", err)
+	}
+	return nil
 }
 
-// DeletePost elimina atómicamente una publicación y retorna su url_multimedia para limpieza en MinIO (RF-18)
-func (r *SQLPostRepository) DeletePost(ctx context.Context, postID string, authorID string) (string, error) {
+// DeletePost marca la publicación como eliminada y devuelve su URL multimedia para la limpieza.
+func (r *SQLPostRepository) DeletePost(ctx context.Context, postID, authorID string) (string, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return "", fmt.Errorf("iniciar eliminación de publicación: %w", err)
+		return "", fmt.Errorf("error al iniciar la eliminación de la publicación: %w", err)
 	}
 	defer tx.Rollback()
-
-	query := `
-		DELETE FROM publicacion 
-		WHERE id_publicacion = $1 AND id_usuario = $2
-		RETURNING COALESCE(url_multimedia, '')
-	`
-
+	query := `UPDATE publicacion SET deleted_at = NOW() WHERE id_publicacion = $1 AND id_usuario = $2 AND deleted_at IS NULL RETURNING COALESCE(url_multimedia, '')`
 	var mediaURL string
 	err = tx.QueryRowContext(ctx, query, postID, authorID).Scan(&mediaURL)
 	if err != nil {
@@ -340,8 +315,7 @@ func (r *SQLPostRepository) ListPendingMediaCleanup(ctx context.Context, limit i
 }
 
 func (r *SQLPostRepository) MarkMediaCleanupComplete(ctx context.Context, eventID string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE event_outbox SET fecha_publicacion = NOW(), ultimo_error = ''
-		WHERE productor = 'post-media-cleanup' AND id_evento = $1 AND fecha_publicacion IS NULL`, eventID)
+	_, err := r.db.ExecContext(ctx, `UPDATE event_outbox SET fecha_publicacion = NOW(), ultimo_error = '' WHERE productor = 'post-media-cleanup' AND id_evento = $1 AND fecha_publicacion IS NULL`, eventID)
 	return err
 }
 
@@ -349,8 +323,7 @@ func (r *SQLPostRepository) MarkMediaCleanupRejected(ctx context.Context, eventI
 	if len(message) > 1000 {
 		message = message[:1000]
 	}
-	_, err := r.db.ExecContext(ctx, `UPDATE event_outbox SET fecha_publicacion = NOW(), ultimo_error = $1
-		WHERE productor = 'post-media-cleanup' AND id_evento = $2 AND fecha_publicacion IS NULL`, message, eventID)
+	_, err := r.db.ExecContext(ctx, `UPDATE event_outbox SET fecha_publicacion = NOW(), ultimo_error = $1 WHERE productor = 'post-media-cleanup' AND id_evento = $2 AND fecha_publicacion IS NULL`, message, eventID)
 	return err
 }
 
@@ -364,16 +337,14 @@ func (r *SQLPostRepository) RecordMediaCleanupFailure(ctx context.Context, event
 	}
 	defer tx.Rollback()
 	var attempts int
-	err = tx.QueryRowContext(ctx, `SELECT intentos FROM event_outbox
-		WHERE productor = 'post-media-cleanup' AND id_evento = $1 AND fecha_publicacion IS NULL FOR UPDATE`, eventID).Scan(&attempts)
+	err = tx.QueryRowContext(ctx, `SELECT intentos FROM event_outbox WHERE productor = 'post-media-cleanup' AND id_evento = $1 AND fecha_publicacion IS NULL FOR UPDATE`, eventID).Scan(&attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE event_outbox SET intentos = $1, proximo_intento = $2, ultimo_error = $3
-		WHERE productor = 'post-media-cleanup' AND id_evento = $4`, attempts+1, time.Now().UTC().Add(outbox.RetryDelay(attempts)), message, eventID)
+	_, err = tx.ExecContext(ctx, `UPDATE event_outbox SET intentos = $1, proximo_intento = $2, ultimo_error = $3 WHERE productor = 'post-media-cleanup' AND id_evento = $4`, attempts+1, time.Now().UTC().Add(outbox.RetryDelay(attempts)), message, eventID)
 	if err != nil {
 		return err
 	}
@@ -389,6 +360,7 @@ func (r *SQLPostRepository) classifyPostMutation(ctx context.Context, postID str
 		return ErrPostNotFound
 	}
 	return ErrPostNotOwned
+}
 }
 
 // GetPostByID obtiene un post por su ID
@@ -415,6 +387,7 @@ func (r *SQLPostRepository) GetPostByIDExcluding(ctx context.Context, postID, re
 			GROUP BY id_publicacion
 		) l ON p.id_publicacion = l.id_publicacion
 		WHERE p.id_publicacion = $1
+			AND p.deleted_at IS NULL
 			AND p.id_usuario::text <> ALL($3::text[])
 			AND (
 				p.id_usuario = $2
@@ -478,6 +451,7 @@ func (r *SQLPostRepository) GetPostsByAuthorExcluding(ctx context.Context, autho
 			GROUP BY id_publicacion
 		) l ON p.id_publicacion = l.id_publicacion
 		WHERE p.id_usuario = $1
+			AND p.deleted_at IS NULL
 			AND p.id_usuario::text <> ALL($5::text[])
 		ORDER BY p.fecha_creacion DESC
 		LIMIT $3 OFFSET $4
@@ -648,6 +622,8 @@ func (r *SQLPostRepository) SearchPostsWithFilters(ctx context.Context, filters 
 			GROUP BY id_publicacion
 		) cm ON p.id_publicacion = cm.id_publicacion
 		WHERE %s
+			AND p.deleted_at IS NULL
+			AND p.id_usuario::text <> ALL($5::text[])
 		ORDER BY p.fecha_creacion DESC
 		LIMIT %s OFFSET %s
 	`, strings.Join(conditions, " AND "), limitArg, offsetArg)
@@ -763,7 +739,7 @@ func (r *SQLPostRepository) ListSavedPostAuthorIDs(ctx context.Context, userID s
 
 func (r *SQLPostRepository) GetPostAuthorID(ctx context.Context, postID string) (string, error) {
 	var authorID string
-	err := r.db.QueryRowContext(ctx, `SELECT id_usuario FROM publicacion WHERE id_publicacion = $1`, postID).Scan(&authorID)
+	err := r.db.QueryRowContext(ctx, `SELECT id_usuario FROM publicacion WHERE id_publicacion = $1 AND deleted_at IS NULL`, postID).Scan(&authorID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", sql.ErrNoRows
 	}
@@ -832,6 +808,7 @@ func (r *SQLPostRepository) GetSavedPosts(ctx context.Context, userID string, ex
 			GROUP BY id_publicacion
 		) l ON l.id_publicacion = p.id_publicacion
 		WHERE saved.user_id = $1
+			AND p.deleted_at IS NULL
 			AND p.id_usuario::text <> ALL($2::text[])
 			AND (
 				p.id_usuario = $1

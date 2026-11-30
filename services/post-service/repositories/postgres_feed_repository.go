@@ -81,6 +81,7 @@ func (r *PostgresFeedRepository) ListCandidates(ctx context.Context, userID stri
 			FROM comentario GROUP BY id_publicacion
 		) c ON c.id_publicacion = p.id_publicacion
 		WHERE p.fecha_creacion >= NOW() - INTERVAL '7 days'
+			AND p.deleted_at IS NULL
 			AND (
 				p.id_usuario = ?
 				OR UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'PUBLICO'
@@ -286,6 +287,7 @@ func (r *PostgresFeedRepository) GetPostsByIDs(ctx context.Context, userID strin
 			FROM comentario GROUP BY id_publicacion
 		) cm ON cm.id_publicacion = p.id_publicacion
 		WHERE p.id_publicacion IN (%s)
+			AND p.deleted_at IS NULL
 			AND (
 				p.id_usuario = ?
 				OR UPPER(TRIM(COALESCE(privacy.visibilidad_publicaciones, 'PUBLICO'))) = 'PUBLICO'

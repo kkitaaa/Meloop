@@ -183,7 +183,8 @@ func (r *PostgresCommentRepository) RecordOutboxFailure(ctx context.Context, eve
 func (r *PostgresCommentRepository) GetThreadedComments(postID string, cursor time.Time, limit int, excludedUserIDs []string) ([]models.Comment, error) {
 	var comments []models.Comment
 
-	query := r.db.Where("id_publicacion = ? AND id_comentario_padre IS NULL", postID)
+	// Query base: Solo comentarios principales activos del post.
+	query := r.db.Where("id_publicacion = ? AND id_comentario_padre IS NULL AND deleted_at IS NULL", postID)
 
 	if !cursor.IsZero() {
 		query = query.Where("fecha_creacion < ?", cursor)
@@ -193,7 +194,7 @@ func (r *PostgresCommentRepository) GetThreadedComments(postID string, cursor ti
 
 	// Ejecutar consulta principal y hacer Preload de las respuestas (también filtrando respuestas de usuarios excluidos)
 	preloadQuery := func(db *gorm.DB) *gorm.DB {
-		return db.Where("id_usuario::text <> ALL(?::text[])", postgresTextArray(excludedUserIDs)).
+		return db.Where("id_usuario::text <> ALL(?::text[]) AND deleted_at IS NULL", postgresTextArray(excludedUserIDs)).
 			Order("fecha_creacion ASC")
 	}
 
@@ -206,12 +207,29 @@ func (r *PostgresCommentRepository) GetThreadedComments(postID string, cursor ti
 	return comments, err
 }
 
+func (r *PostgresCommentRepository) GetCommentAuthorID(commentID string) (string, error) {
+	var authorID string
+	err := r.db.Model(&models.Comment{}).Select("id_usuario").Where("id_comentario = ? AND deleted_at IS NULL", commentID).Take(&authorID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", ErrCommentNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return authorID, nil
+}
+
 func (r *PostgresCommentRepository) ListCommentAuthorIDs(postID string) ([]string, error) {
 	var authorIDs []string
 	err := r.db.Model(&models.Comment{}).
 		Distinct("id_usuario").
 		Where("id_publicacion = ?", postID).
 		Pluck("id_usuario", &authorIDs).Error
+	if err != nil {
+		return nil, err
+	}
+	return authorIDs, nil
+}
 	if err != nil {
 		return nil, err
 	}

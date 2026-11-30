@@ -179,6 +179,13 @@ func main() {
 	interactionController := controllers.NewInteractionController(postService)
 	likeController := controllers.NewLikeController(likeService, postService)
 	commentController := controllers.NewCommentController(commentService, postService, blockedUsers)
+	postController := controllers.NewPostController(postService)
+	moderationContentController := controllers.NewModerationContentController(
+		services.NewModerationContentService(
+			repositories.NewPostgresModerationContentRepository(sqlDB),
+			blockedUsers,
+		),
+	)
 
 	// Compartir se habilita cuando chat-service está desplegado y configurado.
 	chatServiceURL := strings.TrimSpace(os.Getenv("CHAT_SERVICE_URL"))
@@ -232,9 +239,10 @@ func main() {
 	router.Use(middlewares.OptionalAuthMiddleware(authValidator))
 	router.Use(middlewares.AntiSpamMiddleware(rdb))
 
-	// Rutas protegidas con autenticaci?n y middlewares.
+	// Rutas protegidas con autenticación y middlewares.
 	routes.SetupRoutes(router, authMiddleware, feedController, likeController, commentController, postController, interactionController, minioClient)
 	routes.SetupCommentLikeRoutes(router, commentLikeController, authMiddleware)
+	routes.SetupInternalContentRoutes(router, moderationContentController, os.Getenv("POST_SERVICE_INTERNAL_TOKEN"))
 
 	commentLikeRoutes := router.Group("")
 	commentLikeRoutes.Use(authMiddleware)

@@ -1,97 +1,84 @@
 import http from 'k6/http';
-import { check, sleep } from 'k6';
+import { check } from 'k6';
+
+const BASE_SERVICE_URL = (__ENV.POST_SERVICE_URL || 'http://localhost:8084').replace(/\/+$/, '');
+const BASE_URL = `${BASE_SERVICE_URL}/api/v1/posts`;
+const AUTHOR_USER_ID = __ENV.AUTHOR_USER_ID || '';
+const AUTHOR_TOKEN = __ENV.AUTHOR_TOKEN || '';
+const INTRUDER_USER_ID = __ENV.INTRUDER_USER_ID || '';
+const INTRUDER_TOKEN = __ENV.INTRUDER_TOKEN || '';
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+for (const [name, value] of Object.entries({ AUTHOR_USER_ID, AUTHOR_TOKEN, INTRUDER_USER_ID, INTRUDER_TOKEN })) {
+    if (!value) throw new Error(`Missing required environment variable: ${name}`);
+}
+if (!UUID_PATTERN.test(AUTHOR_USER_ID) || !UUID_PATTERN.test(INTRUDER_USER_ID)) {
+    throw new Error('AUTHOR_USER_ID and INTRUDER_USER_ID must be valid UUIDs');
+}
+if (AUTHOR_USER_ID === INTRUDER_USER_ID) {
+    throw new Error('AUTHOR_USER_ID and INTRUDER_USER_ID must identify different users');
+}
 
 http.setResponseCallback(http.expectedStatuses(200, 201, 401, 403, 404));
 
 export const options = {
     vus: 1,
-    iterations: 5,
+    iterations: 1,
     thresholds: {
         http_req_failed: ['rate<0.01'],
         checks: ['rate==1.0'],
     },
 };
 
-const BASE_URL = 'http://localhost:8084/api/v1/posts';
+const headersFor = (token, spoofedUserID) => {
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    if (spoofedUserID) headers['X-User-ID'] = spoofedUserID;
+    return headers;
+};
 
 export default function () {
-    const authorHeaders = {
-        'Content-Type': 'application/json',
-        'X-User-ID': '1',
-    };
-    const intruderHeaders = {
-        'Content-Type': 'application/json',
-        'X-User-ID': '999',
-    };
-    const anonHeaders = {
-        'Content-Type': 'application/json',
-    };
+    const originalContent = `k6 seguridad ${Date.now()}`;
+    const authorHeaders = headersFor(AUTHOR_TOKEN);
+    const intruderHeaders = headersFor(INTRUDER_TOKEN, AUTHOR_USER_ID);
+    const spoofedAnonymousHeaders = { 'X-User-ID': AUTHOR_USER_ID };
+    const createResponse = http.post(BASE_URL, JSON.stringify({ content: originalContent }), { headers: authorHeaders });
+    check(createResponse, { 'author creates a post with HTTP 201': (response) => response.status === 201 });
+    if (createResponse.status !== 201) throw new Error(`Post creation failed with HTTP ${createResponse.status}`);
 
-    // 1. Crear post temporal con autor legítimo
-    const createRes = http.post(
-        BASE_URL,
-        JSON.stringify({ content: 'Publicación inicial k6' }),
-        { headers: authorHeaders }
-    );
-    const created = JSON.parse(createRes.body);
-    const postId = created.id;
+    const createdPost = createResponse.json();
+    const postID = createdPost && createdPost.id;
+    check(createResponse, { 'created post belongs to the authenticated author': () => Boolean(postID) && createdPost.author_id === AUTHOR_USER_ID });
+    if (!postID || createdPost.author_id !== AUTHOR_USER_ID) throw new Error('The created post ID or authenticated author does not match');
 
-    check(createRes, {
-        '1. Post creado con 201 y tiene ID UUID': (r) => r.status === 201 && Boolean(postId),
-    });
+    const unauthenticatedEdit = http.put(`${BASE_URL}/${postID}`, JSON.stringify({ content: 'unauthenticated edit' }), { headers: spoofedAnonymousHeaders });
+    const unauthenticatedDelete = http.del(`${BASE_URL}/${postID}`, null, { headers: spoofedAnonymousHeaders });
+    check(unauthenticatedEdit, { 'unauthenticated edit is rejected with HTTP 401': (response) => response.status === 401 });
+    check(unauthenticatedDelete, { 'unauthenticated delete is rejected with HTTP 401': (response) => response.status === 401 });
 
-    // 2. Sin identidad (sin X-User-ID) -> 401
-    const unauthPut = http.put(
-        `${BASE_URL}/${postId}`,
-        JSON.stringify({ content: 'Intento sin header' }),
-        { headers: anonHeaders }
-    );
-    const unauthDel = http.del(`${BASE_URL}/${postId}`, null, { headers: anonHeaders });
+    const forbiddenEdit = http.put(`${BASE_URL}/${postID}`, JSON.stringify({ content: 'forged edit' }), { headers: intruderHeaders });
+    check(forbiddenEdit, { 'different authenticated user cannot edit despite forged X-User-ID': (response) => response.status === 403 });
+    const postAfterForbiddenEdit = http.get(`${BASE_URL}/${postID}`, { headers: authorHeaders });
+    check(postAfterForbiddenEdit, { 'rejected edit leaves original content unchanged': (response) => response.status === 200 && response.json('content') === originalContent });
 
-    check(unauthPut, { '2a. PUT sin X-User-ID rechazado con 401': (r) => r.status === 401 });
-    check(unauthDel, { '2b. DELETE sin X-User-ID rechazado con 401': (r) => r.status === 401 });
+    const forbiddenDelete = http.del(`${BASE_URL}/${postID}`, null, { headers: intruderHeaders });
+    check(forbiddenDelete, { 'different authenticated user cannot delete despite forged X-User-ID': (response) => response.status === 403 });
+    const postAfterForbiddenDelete = http.get(`${BASE_URL}/${postID}`, { headers: authorHeaders });
+    check(postAfterForbiddenDelete, { 'rejected delete leaves original content unchanged': (response) => response.status === 200 && response.json('content') === originalContent });
 
-    // 3. Otro usuario (no autor) -> 403
-    const forbiddenPut = http.put(
-        `${BASE_URL}/${postId}`,
-        JSON.stringify({ content: 'Intento de intruso' }),
-        { headers: intruderHeaders }
-    );
-    const forbiddenDel = http.del(`${BASE_URL}/${postId}`, null, { headers: intruderHeaders });
+    const missingPostID = '00000000-0000-0000-0000-000000000000';
+    const missingEdit = http.put(`${BASE_URL}/${missingPostID}`, JSON.stringify({ content: 'missing edit' }), { headers: authorHeaders });
+    const missingDelete = http.del(`${BASE_URL}/${missingPostID}`, null, { headers: authorHeaders });
+    check(missingEdit, { 'editing a missing post returns HTTP 404': (response) => response.status === 404 });
+    check(missingDelete, { 'deleting a missing post returns HTTP 404': (response) => response.status === 404 });
 
-    check(forbiddenPut, { '3a. PUT de otro usuario rechazado con 403': (r) => r.status === 403 });
-    check(forbiddenDel, { '3b. DELETE de otro usuario rechazado con 403': (r) => r.status === 403 });
+    const updatedContent = `${originalContent} (edited by author)`;
+    const authorizedEdit = http.put(`${BASE_URL}/${postID}`, JSON.stringify({ content: updatedContent }), { headers: authorHeaders });
+    check(authorizedEdit, { 'author can edit their own post with HTTP 200': (response) => response.status === 200 });
+    const postAfterAuthorizedEdit = http.get(`${BASE_URL}/${postID}`, { headers: authorHeaders });
+    check(postAfterAuthorizedEdit, { 'authorized edit persists the new content': (response) => response.status === 200 && response.json('content') === updatedContent });
 
-    // 4. Post inexistente -> 404
-    const missingId = '00000000-0000-0000-0000-000000000000';
-    const notFoundPut = http.put(
-        `${BASE_URL}/${missingId}`,
-        JSON.stringify({ content: 'No existe' }),
-        { headers: authorHeaders }
-    );
-    check(notFoundPut, { '4. PUT a post inexistente retorna 404': (r) => r.status === 404 });
-
-    // 5. Edición legítima del autor -> 200 y verificación con GET
-    const updatedText = 'Contenido actualizado por su autor';
-    const validPut = http.put(
-        `${BASE_URL}/${postId}`,
-        JSON.stringify({ content: updatedText }),
-        { headers: authorHeaders }
-    );
-    check(validPut, { '5a. PUT del autor retorna 200': (r) => r.status === 200 });
-
-    const getAfterPut = http.get(`${BASE_URL}/${postId}`, { headers: authorHeaders });
-    check(getAfterPut, {
-        '5b. GET confirma contenido actualizado': (r) =>
-            r.status === 200 && JSON.parse(r.body).content === updatedText,
-    });
-
-    // 6. Eliminación legítima del autor -> 200 y verificación 404 en GET
-    const validDel = http.del(`${BASE_URL}/${postId}`, null, { headers: authorHeaders });
-    check(validDel, { '6a. DELETE del autor retorna 200': (r) => r.status === 200 });
-
-    const getAfterDel = http.get(`${BASE_URL}/${postId}`, { headers: authorHeaders });
-    check(getAfterDel, { '6b. GET confirma post eliminado (404)': (r) => r.status === 404 });
-
-    sleep(0.5);
+    const authorizedDelete = http.del(`${BASE_URL}/${postID}`, null, { headers: authorHeaders });
+    check(authorizedDelete, { 'author can delete their own post with HTTP 200': (response) => response.status === 200 });
+    const postAfterAuthorizedDelete = http.get(`${BASE_URL}/${postID}`, { headers: authorHeaders });
+    check(postAfterAuthorizedDelete, { 'authorized delete removes the post with HTTP 404': (response) => response.status === 404 });
 }

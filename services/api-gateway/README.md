@@ -29,8 +29,8 @@ operaciones que realmente existen en cada destino están descritas en OpenAPI.
 | Pública | `ANY /auth` y `ANY /auth/*any` | `auth-service`, conservando `/auth` | `AUTH_SERVICE_URL` |
 
 El enrutador todavía no publica rutas `/v1` para Auth, Social ni Recomendaciones,
-ni rutas para Publicaciones, Música, Chat, Notificaciones generales o
-Gamificación. Las preferencias de notificación y el inventario existentes son
+ni rutas para Publicaciones, Música, Notificaciones generales o Gamificación.
+Las preferencias de notificación y el inventario existentes son
 operaciones del prefijo de Usuarios.
 
 La ruta versionada de social-service reenvía `/v1/social/...` sin reescrituras;

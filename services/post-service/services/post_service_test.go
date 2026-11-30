@@ -40,7 +40,7 @@ type postRepositoryFake struct {
 }
 
 func (repo *postRepositoryFake) CreatePost(_ context.Context, params repositories.CreatePostParams) (*repositories.Post, error) {
-	repo.createArgs = []any{params.AuthorID, params.Content, params.UrlMultimedia}
+	repo.createArgs = []any{params.AuthorID, params.Content, (*string)(nil), params.UrlMultimedia}
 	if repo.createErr != nil {
 		return nil, repo.createErr
 	}
@@ -176,19 +176,20 @@ func serviceWithBlockedUsers(repo PostRepository, provider BlockedUsersProvider)
 
 func TestCreatePostPersistsContentAndMediaURL(t *testing.T) {
 	mediaURL := "https://cdn.example/post.png"
-	wantPost := &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", UrlMultimedia: &mediaURL}
+	musicID := "song-1"
+	wantPost := &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", MusicID: &musicID, UrlMultimedia: &mediaURL}
 	repo := &postRepositoryFake{post: wantPost}
 	service := NewPostService(repo)
 
 	post, err := service.CreatePost(context.Background(), CreatePostInput{
-		AuthorID:  "author-1",
-		Content:   "hello",
+		AuthorID: "author-1",
+		Content:  "hello",
 		MediaURLs: []string{mediaURL},
 	})
 
 	require.NoError(t, err)
 	assert.Equal(t, wantPost, post)
-	assert.Equal(t, []any{"author-1", "hello", &mediaURL}, repo.createArgs)
+	assert.Equal(t, []any{"author-1", "hello", &musicID, &mediaURL}, repo.createArgs)
 }
 
 func TestCreatePostRejectsEmptyContentAndMasksRepositoryError(t *testing.T) {
@@ -203,7 +204,7 @@ func TestCreatePostRejectsEmptyContentAndMasksRepositoryError(t *testing.T) {
 	post, err = service.CreatePost(context.Background(), CreatePostInput{AuthorID: "author-1", Content: "content"})
 	require.ErrorIs(t, err, ErrInternalPostCreation)
 	assert.Nil(t, post)
-	assert.Equal(t, []any{"author-1", "content", (*string)(nil)}, repo.createArgs)
+	assert.Equal(t, []any{"author-1", "content", (*string)(nil), (*string)(nil)}, repo.createArgs)
 }
 
 func TestEditPostValidatesAndUpdatesContent(t *testing.T) {
@@ -215,8 +216,8 @@ func TestEditPostValidatesAndUpdatesContent(t *testing.T) {
 	require.NoError(t, service.EditPost(context.Background(), "post-1", "author-1", "edited"))
 	assert.Equal(t, []any{"post-1", "author-1", "edited"}, repo.updateArgs)
 
-	repo.updateErr = repositories.ErrPostNotFoundOrUnauthorized
-	assert.ErrorIs(t, service.EditPost(context.Background(), "post-1", "author-1", "new"), repositories.ErrPostNotFoundOrUnauthorized)
+	repo.updateErr = repositories.ErrUnauthorized
+	assert.ErrorIs(t, service.EditPost(context.Background(), "post-1", "author-1", "new"), repositories.ErrUnauthorized)
 }
 
 func TestLikeSaveAndShareRespectBlockedIdentity(t *testing.T) {

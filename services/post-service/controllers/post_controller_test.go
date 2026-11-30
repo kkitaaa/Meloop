@@ -19,12 +19,14 @@ type controllerPostRepositoryFake struct {
 	post          *repositories.Post
 	createErr     error
 	updateErr     error
+	deleteErr     error
 	saveErr       error
 	unsaveErr     error
 	authorErr     error
 	authorID      string
 	createArgs    []any
 	updateArgs    []any
+	deleteArgs    []any
 	saveArgs      []any
 	unsaveArgs    []any
 	postAccessErr error
@@ -39,10 +41,20 @@ func (repo *controllerPostRepositoryFake) CreatePost(_ context.Context, params r
 
 func (repo *controllerPostRepositoryFake) UpdatePost(_ context.Context, postID, authorID, content string) error {
 	repo.updateArgs = []any{postID, authorID, content}
+	if repo.updateErr == nil && repo.post != nil {
+		repo.post.Content = content
+	}
 	return repo.updateErr
 }
 
-func (*controllerPostRepositoryFake) DeletePost(context.Context, string, string) (string, error) { return "", nil }
+func (repo *controllerPostRepositoryFake) DeletePost(_ context.Context, postID, authorID string) (string, error) {
+	repo.deleteArgs = []any{postID, authorID}
+	if repo.deleteErr != nil {
+		return "", repo.deleteErr
+	}
+	repo.post = nil
+	return "", nil
+}
 func (repo *controllerPostRepositoryFake) GetPostByIDExcluding(_ context.Context, postID, _ string, _ []string) (*repositories.Post, error) {
 	if repo.postAccessErr != nil {
 		return nil, repo.postAccessErr
@@ -91,7 +103,7 @@ func newPostControllerRequest(method, path, body, userID string, repo *controlle
 	service.SetBlockedUsersProvider(testBlockedUsers{})
 	controller := NewPostController(service)
 	route := path
-	if method == http.MethodPut {
+	if method == http.MethodPut || method == http.MethodDelete {
 		route = "/posts/:id"
 	}
 	router.Handle(method, route, func(c *gin.Context) {
@@ -103,6 +115,8 @@ func newPostControllerRequest(method, path, body, userID string, repo *controlle
 			controller.CreatePost(c)
 		case http.MethodPut:
 			controller.UpdatePost(c)
+		case http.MethodDelete:
+			controller.DeletePost(c)
 		}
 	})
 	recorder := httptest.NewRecorder()
@@ -154,11 +168,12 @@ func TestCreatePostReturnsPersistedPost(t *testing.T) {
 		post: &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "hello", UrlMultimedia: &mediaURL},
 	}
 
-	response := newPostControllerRequest(http.MethodPost, "/posts", `{"content":"hello","user_id":"attacker","media_urls":["https://cdn.example/post.png"]}`, "author-1", repo)
+	response := newPostControllerRequest(http.MethodPost, "/posts", `{"content":"hello","user_id":"attacker","music_id":"song-1","media_urls":["https://cdn.example/post.png"]}`, "author-1", repo)
 
 	assert.Equal(t, http.StatusCreated, response.Code, response.Body.String())
 	assert.Contains(t, response.Body.String(), `"id":"post-1"`)
-	assert.Equal(t, []any{"author-1", "hello", &mediaURL}, repo.createArgs)
+	musicID := "song-1"
+	assert.Equal(t, []any{"author-1", "hello", &musicID, &mediaURL}, repo.createArgs)
 }
 
 func TestCreatePostReturnsHTTPValidationAndPersistenceErrors(t *testing.T) {
@@ -181,15 +196,50 @@ func TestCreatePostReturnsHTTPValidationAndPersistenceErrors(t *testing.T) {
 	}
 }
 
-func TestUpdatePostDelegatesAndMapsAuthorizationError(t *testing.T) {
-	repo := &controllerPostRepositoryFake{}
+func TestEditAndDeletePostAuthorizationAndNotFoundResponses(t *testing.T) {
+	tests := []struct {
+		name       string
+		method     string
+		userID     string
+		repoError  error
+		wantStatus int
+	}{
+		{name: "unauthenticated edit", method: http.MethodPut, wantStatus: http.StatusUnauthorized},
+		{name: "unauthenticated delete", method: http.MethodDelete, wantStatus: http.StatusUnauthorized},
+		{name: "unauthorized edit", method: http.MethodPut, userID: "reader-1", repoError: repositories.ErrUnauthorized, wantStatus: http.StatusForbidden},
+		{name: "unauthorized delete", method: http.MethodDelete, userID: "reader-1", repoError: repositories.ErrUnauthorized, wantStatus: http.StatusForbidden},
+		{name: "missing edit", method: http.MethodPut, userID: "author-1", repoError: repositories.ErrPostNotFound, wantStatus: http.StatusNotFound},
+		{name: "missing delete", method: http.MethodDelete, userID: "author-1", repoError: repositories.ErrPostNotFound, wantStatus: http.StatusNotFound},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			repo := &controllerPostRepositoryFake{
+				post:      &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "original"},
+				updateErr: test.repoError,
+				deleteErr: test.repoError,
+			}
+			response := newPostControllerRequest(test.method, "/posts/post-1", `{"content":"changed"}`, test.userID, repo)
+
+			require.Equal(t, test.wantStatus, response.Code, response.Body.String())
+			require.NotNil(t, repo.post, "rejected operations must preserve the post")
+			assert.Equal(t, "original", repo.post.Content, "rejected operations must preserve original content")
+		})
+	}
+}
+
+func TestAuthorCanEditAndDeletePost(t *testing.T) {
+	repo := &controllerPostRepositoryFake{
+		post: &repositories.Post{ID: "post-1", AuthorID: "author-1", Content: "original"},
+	}
 	response := newPostControllerRequest(http.MethodPut, "/posts/post-1", `{"content":"edited"}`, "author-1", repo)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Equal(t, "edited", repo.post.Content)
 	assert.Equal(t, []any{"post-1", "author-1", "edited"}, repo.updateArgs)
 
-	repo = &controllerPostRepositoryFake{updateErr: repositories.ErrPostNotFoundOrUnauthorized}
-	response = newPostControllerRequest(http.MethodPut, "/posts/post-1", `{"content":"edited"}`, "author-1", repo)
-	assert.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+	response = newPostControllerRequest(http.MethodDelete, "/posts/post-1", "", "author-1", repo)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Nil(t, repo.post)
+	assert.Equal(t, []any{"post-1", "author-1"}, repo.deleteArgs)
 }
 
 func TestInteractionControllerSavesAndSharesPost(t *testing.T) {
